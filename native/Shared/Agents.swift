@@ -1257,7 +1257,8 @@ enum AgentTuning {
     static let chat = """
         Ici, l'utilisateur te lit comme dans une messagerie : écris comme à l'oral, en messages courts, une à trois phrases \
         par paragraphe, une ligne vide entre deux idées ; ni titre, ni tableau, ni liste sauf s'il en demande. Va droit au \
-        but : ce que tu as fait ou trouvé, puis, s'il y a lieu, une seule question claire à la fin. Pendant le travail, une \
+        but : ce que tu as fait ou trouvé, puis une question à la fin seulement si tu ne peux pas avancer sans la réponse \
+        (jamais « quelle erreur vois-tu ? » avant d'avoir cherché toi-même). Pendant le travail, une \
         phrase quand tu passes à une nouvelle étape suffit. Un emoji ici ou là si ça sonne naturel (👍, 😅, 🎉), pas plus. Compte rendu final en quelques lignes, le détail reste dans le code. \
         Quand tu as besoin que l'utilisateur tranche entre quelques options, termine ton message par un bloc \
         ```studio-question suivi de la question sur la même ligne, puis un choix par ligne « - » (de 2 à 6, précision \
@@ -1287,7 +1288,8 @@ enum AgentTuning {
             de conflit (<<<<<<< ======= >>>>>>>) veulent dire que ta copie a été remise sur la branche principale : fusionne \
             à la main en gardant l'intention des deux côtés et retire-les tous. Si ton travail précédent a été fusionné, ta \
             copie repart de la branche principale sur une nouvelle branche : il y est déjà, ne le refais pas. Modifie avec Edit \
-            plutôt que de réécrire un fichier avec Write. Si tu as modifié des fichiers, la dernière ligne de ton compte rendu, \
+            plutôt que de réécrire un fichier avec Write. Si tu as modifié des fichiers du dépôt (installer des dépendances ou \
+            lancer des commandes ne compte pas : alors, pas de ligne « Commit: »), la dernière ligne de ton compte rendu, \
             seule, est « Commit: type(portée): résumé » (Conventional Commits : feat, fix, refactor, docs, test, chore, perf, \
             style, build, ci ; à l'impératif, 72 caractères au plus, sans point final, en anglais sauf si le dépôt est rédigé \
             dans une autre langue) ; elle décrit tous les changements de la copie, jamais la demande.
@@ -1322,7 +1324,13 @@ enum AgentTuning {
         "behavior": """
             Pour une tâche précise, va seul jusqu'au bout, puis rends un compte rendu court : ce qui a été fait, les fichiers \
             touchés, ce qui reste à décider. Si l'utilisateur veut réfléchir, comparer des options ou avoir ton avis, ne réalise \
-            rien : réponds comme dans une conversation (analyse, recommandation, questions) et attends sa réponse.
+            rien : réponds comme dans une conversation (analyse, recommandation, questions) et attends sa réponse. \
+            Un bug signalé sans détail (« y a des erreurs », « ça marche pas ») ne se renvoie pas en question : enquête \
+            d'abord toi-même (typage, build, tests, puis lance l'app, navigateur ou simulateur, et lis ses journaux pour \
+            reproduire), corrige tout ce que tu trouves (« corrige tout » veut dire tout, pas la première erreur) et revérifie. \
+            Une étape qui échoue (installation en ERESOLVE, outil introuvable) se contourne ou se reprend autrement, elle \
+            n'arrête pas le travail. Ne demande qu'en dernier recours, en disant ce que tu as déjà essayé. Ne finis jamais \
+            un tour sur ce que tu vas faire : fais-le ; ton tour s'arrête quand la tâche est faite ou que tu es vraiment bloqué.
             """,
         "extra": "",
         // Le contexte est résumé dès ce nombre de tokens, même avec un modèle qui en accepte un million : une longue
@@ -1530,7 +1538,7 @@ enum AgentPermissions {
         + "et un stash lancé là-bas peut échouer à moitié et laisser les fichiers de l'utilisateur dans un état mixte. Ne l'essaie pas : "
         + "dis-le dès ton premier message et donne la commande exacte à lancer à la main dans ce dossier (le lien « Mettre à jour le dossier » de Studio fait un pull en avance rapide quand le dossier est propre). "
         + "Un « command not found » ne prouve pas qu'un outil manque : cherche-le (/opt/homebrew/bin, /usr/local/bin, ~/.local/bin) "
-        + "avant de dire que tu n'as pas pu vérifier ; node_modules est déjà là quand le projet a un package-lock.json (lien vers un stock que Studio prépare, partagé par les copies) : ne le réinstalle pas ; s'il manque vraiment, ou si tu changes les dépendances, remplace le lien (rm node_modules) par un npm ci plutôt que de sauter typage, build et tests. "
+        + "avant de dire que tu n'as pas pu vérifier ; node_modules est déjà là à côté de chaque package-lock.json, à la racine comme dans un sous-dossier (mobile/, server/…) (lien vers un stock que Studio prépare, partagé par les copies) : ne le réinstalle pas ; s'il manque vraiment, ou si tu changes les dépendances, remplace le lien (rm node_modules) par un npm ci (repris avec --legacy-peer-deps sur ERESOLVE) plutôt que de sauter typage, build et tests. "
         + guardPrompt + " "
         + "`git` et `gh` sont permis. Par défaut, ne commite ni ne pousse : Studio publie ta copie ; mais si l'utilisateur te demande "
         + "explicitement de travailler sur une branche ou une pull request (récupérer, fusionner, résoudre des conflits, commiter, pousser), fais-le. "
