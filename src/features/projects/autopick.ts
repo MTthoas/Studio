@@ -7,7 +7,10 @@ export const AUTO = 'auto';
 
 /** Niveaux de l'orchestrateur. Chaque consigne est rangée dans un niveau ; le niveau donne le modèle (`routes`). */
 export type Tier = 'light' | 'standard' | 'deep' | 'ui';
-export interface Pick { /** Modèle du niveau, tel que l'agent l'accepte (`opus`, `claude-fable-5-2`, `ollama/<nom>`…). */ model: string; effort: 'low' | 'medium' | 'high'; why: string; tier: Tier }
+export interface Pick {
+  /** Modèle du niveau, tel que l'agent l'accepte (`opus`, `claude-fable-5-2`, `ollama/<nom>`…). */ model: string; effort: 'low' | 'medium' | 'high'; why: string; tier: Tier;
+  /** Réponse courte dans un fil : la conversation garde son modèle et son effort (rien n'est envoyé). */ keep?: boolean;
+}
 
 // ---------- Routage : quel modèle pour quel niveau ----------
 // L'orchestrateur ne connaît que des niveaux ; le modèle de chacun se règle (fenêtre « Auto » du Salon) et peut être
@@ -15,7 +18,7 @@ export interface Pick { /** Modèle du niveau, tel que l'agent l'accepte (`opus`
 // serveur du projet, un modèle ajouté par « Autre modèle… ». Un nouveau moteur n'a donc rien à changer ici.
 /** Niveaux dans l'ordre d'affichage : clé, nom, ce qu'on y range. */
 export const TIERS: [Tier, string, string][] = [['light', 'Léger', 'question, retouche, réponse courte'], ['standard', 'Courant', 'tâche habituelle, erreur à corriger'],
-  ['deep', 'Profond', 'architecture, refonte, consigne longue'], ['ui', 'Interface', 'écran complexe : modèle requis']];
+  ['deep', 'Profond', 'architecture, refonte, bug à chercher, consigne longue'], ['ui', 'Interface', 'écran complexe : modèle requis']];
 const ROUTES = 'studio.orchestrator.routes';
 const BASE: Record<Tier, string> = { light: 'haiku', standard: 'sonnet', deep: 'opus', ui: 'opus' };
 let routed: Record<Tier, string> | null = null;
@@ -53,6 +56,9 @@ export function uiTask(text: string): 0 | 1 | 2 {
   const words = t.split(/\s+/).length, lines = t.split('\n').filter(l => /^\s*([-*•]|\d+[.)])\s/.test(l)).length;
   return (hits >= 2 && (words >= 18 || lines >= 2)) || (REDO.test(t) && words >= 8) ? 2 : 1;
 }
+// Signalement de bug. Sans trace ni extrait, l'agent doit enquêter (installer, compiler, lancer, lire les journaux) : un
+// petit modèle s'arrêtait à « quelle erreur vois-tu ? » (fil du 29 nov. 2026). « message d'erreur » n'en est pas un.
+const BUG = vocab("bugs?|bugu\\p{L}*|bogues?|plant\\p{L}*|crash\\p{L}*|freez\\p{L}*|erreurs|(?:(?:une|cette|des|ces) |l[’'])erreurs?|y a (?:une|des) erreurs?|r[ée]gressions?|cass[ée]e?s?|ne (?:marche|fonctionne|d[ée]marre|compile|build|charge|s[’']?affiche|s[’']?ouvre|se lance) (?:pas|plus)|marche (?:pas|plus)|[ée]cran blanc|page blanche|d[ée]bug\\p{L}*");
 const ACK = /^\s*(?:ok|oui|non|vas-y|go|continue|parfait|merci|top|c'?est bon|d'accord|valide|fais-le|lance)[\s!.]*$/iu;
 
 /** Modèle et effort pour `text`. `read` : mode Analyser ; `reply` : réponse dans une conversation déjà lancée. */
@@ -61,7 +67,10 @@ export function pickFor(text: string, { read = false, reply = false } = {}): Pic
   const lines = t.split('\n').filter(l => /^\s*([-*•]|\d+[.)])\s/.test(l)).length;
   const code = (t.match(/```/g) ?? []).length >= 2 || /\b(error|exception|stack ?trace|traceback|at .+:\d+)\b/i.test(t);
   const r = routes(), on = (tier: Tier, effort: Pick['effort'], why: string): Pick => ({ model: r[tier], effort, why, tier });
-  if (reply && (ACK.test(t) || words <= 4)) return on('light', 'low', 'réponse courte');
+  const keep = (): Pick => ({ ...on('standard', 'medium', 'réponse dans le fil : il garde son modèle'), keep: true });
+  if (reply && ACK.test(t)) return keep();
+  if (BUG.test(t)) return code ? on('standard', 'high', 'erreur à corriger') : on('deep', 'high', 'bug à chercher : enquête');
+  if (reply && words <= 4) return keep();
   // Interface complexe : le modèle requis passe avant toute économie.
   if (uiTask(t) === 2) return on('ui', 'high', 'interface complexe : modèle requis');
   const heavy = HEAVY.test(t), light = LIGHT.test(t);

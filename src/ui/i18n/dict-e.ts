@@ -48,7 +48,7 @@ export default {
   'Interface': 'Interface',
   'question, retouche, réponse courte': 'question, small tweak, short reply',
   'tâche habituelle, erreur à corriger': 'everyday task, error to fix',
-  'architecture, refonte, consigne longue': 'architecture, redesign, long prompt',
+  'architecture, refonte, bug à chercher, consigne longue': 'architecture, redesign, bug hunt, long prompt',
   'écran complexe : modèle requis': 'complex screen: required model',
   'interface complexe : modèle requis': 'complex interface: required model',
   // Skills

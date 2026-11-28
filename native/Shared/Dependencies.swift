@@ -1,7 +1,7 @@
 // Dépendances JavaScript des copies isolées. Une copie neuve n'a pas de node_modules : chaque agent les réinstallait
 // (minutes, demande de confirmation du garde, et des milliers de lignes de sortie dans son contexte). Studio les
 // prépare une fois par version du verrou, dans `<.git commun>/studio-deps/<empreinte de package-lock.json>/node_modules`,
-// et relie `node_modules` de chaque copie à ce stock (lien symbolique). Le .git commun est lisible et inscriptible
+// et relie `node_modules` de chaque copie (racine et sous-dossiers qui ont leur verrou) à ce stock (lien symbolique). Le .git commun est lisible et inscriptible
 // depuis la bulle de l'agent. Le stock se remplit par clonage APFS du node_modules du dépôt principal quand son verrou
 // est le même, sinon par `npm ci --ignore-scripts` lancé par Studio (hors bulle, d'où l'absence de scripts).
 #if os(macOS)
@@ -9,29 +9,60 @@ import Foundation
 import CryptoKit
 
 extension ProjectFolders {
-    /// Relie `node_modules` de la copie `wt` (du dépôt `dir`) au stock partagé, en le préparant s'il manque.
-    /// Sans effet sans package-lock.json, ou si la copie a déjà ses node_modules. Ne fait jamais échouer la copie.
+    /// Relie `node_modules` de la copie `wt` (du dépôt `dir`) au stock partagé, en le préparant s'il manque : à la racine
+    /// et dans chaque sous-dossier qui a son propre package-lock.json (`mobile/`, `server/`, `apps/web/`…), sans quoi
+    /// l'agent d'un dépôt à plusieurs paquets trouvait sa copie sans dépendances. Sans effet sans package-lock.json, ou
+    /// si le dossier a déjà ses node_modules. Ne fait jamais échouer la copie.
     func linkDependencies(_ wt: String, repo dir: String) {
-        let fm = FileManager.default
-        let lock = wt + "/package-lock.json", link = wt + "/node_modules"
-        guard let data = fm.contents(atPath: lock), (try? fm.destinationOfSymbolicLink(atPath: link)) == nil,
-              !fm.fileExists(atPath: link),
+        let dirs = lockDirs(wt)
+        guard !dirs.isEmpty,
               let common = git(["rev-parse", "--git-common-dir"], in: dir)?.trimmingCharacters(in: .whitespacesAndNewlines), !common.isEmpty
         else { return }
         let gitDir = common.hasPrefix("/") ? common : dir + "/" + common
         let root = gitDir + "/studio-deps"
+        depsLock.lock(); defer { depsLock.unlock() }
+        for rel in dirs { linkOne(wt, rel: rel, repo: dir, root: root) }
+        pruneStores(root, keep: max(4, dirs.count * 2))
+    }
+
+    /// Dossiers de la copie (chemins relatifs, "" = racine) qui ont un package-lock.json : la racine, puis jusqu'à deux
+    /// niveaux, hors dossiers cachés et node_modules ; six au plus.
+    private func lockDirs(_ wt: String) -> [String] {
+        let fm = FileManager.default
+        let has = { (rel: String) in fm.fileExists(atPath: (rel.isEmpty ? wt : wt + "/" + rel) + "/package-lock.json") }
+        func subs(_ rel: String) -> [String] {
+            ((try? fm.contentsOfDirectory(atPath: rel.isEmpty ? wt : wt + "/" + rel)) ?? []).sorted()
+                .filter { !$0.hasPrefix(".") && $0 != "node_modules" }
+                .map { rel.isEmpty ? $0 : rel + "/" + $0 }
+                .filter { var d: ObjCBool = false; return fm.fileExists(atPath: wt + "/" + $0, isDirectory: &d) && d.boolValue }
+        }
+        var out = has("") ? [""] : []
+        for a in subs("") where out.count < 6 {
+            if has(a) { out.append(a) } else { out += subs(a).filter(has) }
+        }
+        return Array(out.prefix(6))
+    }
+
+    /// Relie `<rel>/node_modules` de la copie au stock de son verrou.
+    private func linkOne(_ wt: String, rel: String, repo dir: String, root: String) {
+        let fm = FileManager.default
+        let base = rel.isEmpty ? wt : wt + "/" + rel, main = rel.isEmpty ? dir : dir + "/" + rel
+        let link = base + "/node_modules"
+        guard let data = fm.contents(atPath: base + "/package-lock.json"), (try? fm.destinationOfSymbolicLink(atPath: link)) == nil,
+              !fm.fileExists(atPath: link)
+        else { return }
         let key = SHA256.hash(data: data).map { String(format: "%02x", $0) }.joined().prefix(16)
         let store = root + "/" + key, modules = store + "/node_modules"
-        depsLock.lock(); defer { depsLock.unlock() }
-        if !fm.fileExists(atPath: modules) && !fillStore(store, lock: data, wt: wt, repo: dir) { return }
+        if !fm.fileExists(atPath: modules) && !fillStore(store, lock: data, wt: base, repo: main) { return }
         guard (try? fm.createSymbolicLink(atPath: link, withDestinationPath: modules)) != nil else { return }
         try? fm.setAttributes([.modificationDate: Date()], ofItemAtPath: store)
         // Le lien ne doit jamais paraître dans les changements de la copie (« node_modules/ » ne couvre pas un lien).
-        if !gitRun(["check-ignore", "-q", "node_modules"], in: wt).ok { exclude(dir, line: "/node_modules") }
-        pruneStores(root, keep: 4)
+        let path = rel.isEmpty ? "node_modules" : rel + "/node_modules"
+        if !gitRun(["check-ignore", "-q", path], in: wt).ok { exclude(dir, line: "/" + path) }
     }
 
-    /// Prépare `store/node_modules` : clone du node_modules du dépôt principal s'il a le même verrou, sinon `npm ci`.
+    /// Prépare `store/node_modules` : clone du node_modules du dépôt principal s'il a le même verrou, sinon `npm ci`
+    /// (repris avec `--legacy-peer-deps` si des dépendances pairs se contredisent : ERESOLVE laissait la copie sans rien).
     private func fillStore(_ store: String, lock: Data, wt: String, repo dir: String) -> Bool {
         let fm = FileManager.default
         let tmp = store + ".tmp-" + UUID().uuidString.prefix(8)
@@ -46,7 +77,8 @@ extension ProjectFolders {
             for f in ["package.json", "package-lock.json", ".npmrc"] where fm.fileExists(atPath: wt + "/" + f) {
                 try? fm.copyItem(atPath: wt + "/" + f, toPath: tmp + "/" + f)
             }
-            ok = run(npm, ["ci", "--ignore-scripts", "--no-audit", "--no-fund", "--loglevel=error"], in: tmp, timeout: 300)
+            let ci = ["ci", "--ignore-scripts", "--no-audit", "--no-fund", "--loglevel=error"]
+            ok = run(npm, ci, in: tmp, timeout: 300) || run(npm, ci + ["--legacy-peer-deps"], in: tmp, timeout: 300)
         }
         guard ok, fm.fileExists(atPath: tmp + "/node_modules") else { return false }
         try? fm.removeItem(atPath: store)

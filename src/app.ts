@@ -232,7 +232,7 @@ document.addEventListener('pointerdown', e => { // dès l'appui : le clic ne sui
 type Zone = 'home' | 'write' | 'pilot' | 'more' | 'none';
 const ZONES: Record<Zone, { label: string; icon: string; side: boolean }> = {
   home: { label: 'Accueil', icon: 'home', side: false }, write: { label: 'Écrire', icon: 'notes', side: true },
-  pilot: { label: 'Salon', icon: 'sparkle', side: true }, more: { label: 'Plus', icon: 'more', side: true }, none: { label: '', icon: '', side: false },
+  pilot: { label: 'Salon', icon: 'star', side: true }, more: { label: 'Plus', icon: 'more', side: true }, none: { label: '', icon: '', side: false },
 };
 const ZONE_OF: Record<string, Zone> = { home: 'home', settings: 'none', all: 'write', tag: 'write', journal: 'write', ephemeral: 'write', inbox: 'write', today: 'write', projets: 'pilot', planner: 'pilot', workspace: 'pilot', claude: 'pilot', agents: 'pilot', tasks: 'pilot' };
 const zoneOf = (type: string): Zone => ZONE_OF[type] ?? 'more';

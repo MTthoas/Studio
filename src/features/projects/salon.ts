@@ -1107,12 +1107,12 @@ const picked = (): saved.Choice => ({ model: sel('model')?.value ?? '', effort: 
 function resolved(text: string, isReply: boolean): saved.Choice {
   const c = picked(); if (c.model !== AUTO) return c;
   const a = pickFor(text, { read: sel('mode')?.value === 'read', reply: isReply });
-  return { model: a.model, effort: c.effort || a.effort };
+  return a.keep ? { model: '', effort: c.effort } : { model: a.model, effort: c.effort || a.effort };
 }
 function showAuto(): void {
   const box = root?.querySelector<HTMLElement>('[data-sl-auto]'), text = root?.querySelector<HTMLTextAreaElement>('.sl-comp textarea')?.value.trim() ?? ''; if (!box) return;
   const on = picked().model === AUTO && !!text, id = curId();
-  let t = ''; if (on) { const a = pickFor(text, { read: sel('mode')?.value === 'read', reply: !!id }), l = autoLabel(a); t = `${l.model}${picked().effort ? '' : ` · ${l.effort}`}`; box.title = `Auto : ${a.why}`; }
+  let t = ''; if (on) { const a = pickFor(text, { read: sel('mode')?.value === 'read', reply: !!id }), l = autoLabel(a); t = a.keep ? 'modèle du fil' : `${l.model}${picked().effort ? '' : ` · ${l.effort}`}`; box.title = `Auto : ${a.why}`; }
   if (box.textContent !== tr(t)) box.textContent = t;
   box.hidden = !on;
 }
