@@ -471,7 +471,7 @@ final class ProjectFolders {
         // connues, et la page redemande dès qu'elle est finie (`fetching`). Avec `fresh` (la page sait par GitHub
         // qu'une PR vient d'être fusionnée), on relit d'abord, pour remettre la copie sur la branche principale.
         var fetching = false
-        if fresh { fetchIfStale(dir, every: 0) } else { fetching = fetchIfStale(dir, background: true) }
+        if fresh { fetchIfStale(dir, every: 0); _ = syncMain(id, fetch: false) } else { fetching = fetchIfStale(dir, background: true) }
         // Les autres dépôts du projet : relus en arrière-plan, la page redemande tant que ce n'est pas fini.
         for o in otherRepos(id).found where fetchIfStale(o.dir, background: true) { fetching = true }
         let raw = git(["worktree", "list", "--porcelain"], in: dir) ?? ""
@@ -661,6 +661,24 @@ final class ProjectFolders {
         if let b = git(["symbolic-ref", "-q", "--short", "refs/remotes/origin/HEAD"], in: dir)?.trimmingCharacters(in: .whitespacesAndNewlines), !b.isEmpty { return b }
         for b in ["origin/main", "origin/master"] where gitRun(["rev-parse", "-q", "--verify", b], in: dir).ok { return b }
         return "HEAD"
+    }
+
+    /// Met le dossier principal du projet à jour sur la branche principale distante, sans jamais rien écraser :
+    /// seulement s'il est sur cette branche, sans fichier modifié ni non suivi, et en avance rapide (`merge --ff-only`).
+    /// Sinon il n'y touche pas et dit pourquoi (`skipped`). `fetch` relit d'abord le dépôt distant.
+    func syncMain(_ id: String, fetch: Bool = true) -> [String: Any] {
+        guard let dir = path(id), isRepo(dir) else { return ["ok": false, "message": "Dépôt Git introuvable."] }
+        let base = baseRef(dir, fetch: fetch)
+        guard base != "HEAD", let br = currentBranch(dir), base == "origin/" + br else {
+            return ["ok": true, "skipped": "Le dossier du projet n'est pas sur la branche principale : rien n'a été touché."]
+        }
+        let dirty = (git(["status", "--porcelain"], in: dir) ?? "").split(separator: "\n").map(String.init)
+        if !dirty.isEmpty {
+            return ["ok": true, "skipped": "Le dossier du projet a des changements locaux : rien n'a été touché.", "files": Array(dirty.prefix(8))]
+        }
+        let r = gitRun(["merge", "--ff-only", "-q", base], in: dir, timeout: 60)
+        guard r.ok else { return ["ok": true, "skipped": "Mise à jour impossible en avance rapide (la branche locale a des commits à elle) : \(Self.gitError(r.err))"] }
+        return ["ok": true, "branch": br, "head": (git(["rev-parse", "--short", "HEAD"], in: dir) ?? "").trimmingCharacters(in: .whitespacesAndNewlines)]
     }
 
     /// Dépôt tout neuf, sans aucun commit : `HEAD` ne désigne rien et `git worktree add` échoue (« invalid reference: HEAD »).

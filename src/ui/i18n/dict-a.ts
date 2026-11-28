@@ -1438,6 +1438,8 @@ export default {
   'Travail isolé de ton dossier, rangé par étape': 'Work isolated from your folder, sorted by stage',
   'Supprimer plusieurs copies d’un coup': 'Delete several copies at once',
   'Faire le ménage': 'Clean up',
+  'Mettre à jour le dossier': 'Update the folder',
+  'Met le dossier du projet à jour sur la branche principale (avance rapide), sans rien écraser': 'Brings the project folder up to date with the main branch (fast-forward only), overwriting nothing',
   'Tout ce que Claude Code a fait dans ce projet': 'Everything Claude Code has done in this project',
   'Sessions': 'Sessions',
   'Supprimer plusieurs conversations terminées d’un coup': 'Delete several finished conversations at once',
