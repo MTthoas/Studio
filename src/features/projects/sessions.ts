@@ -896,7 +896,7 @@ function listHTML(list: Session[]): string {
   return `${flow}
     ${running.length ? `<h3 class="ss-h">Au travail <span>${running.length}</span></h3><div class="ag-runs">${running.map(runCard).join('')}</div>` : ''}
     ${recent.length ? `<h3 class="ss-h">Terminés récemment${recent.length > 1 ? `<button class="link-btn ss-h-act" data-ag="hide-runs">Retirer les terminés</button>` : ''}</h3><div class="ag-runs">${recent.map(runCard).join('')}</div>` : ''}
-    ${trees.length ? `<h3 class="ss-h" title="Travail isolé de ton dossier, rangé par étape">Copies des agents${!remote && trees.some(treeIdle) ? `<button class="link-btn ss-h-act" data-ag="clean-trees" title="Supprimer plusieurs copies d’un coup">Faire le ménage</button>` : ''}</h3><div class="ag-groups">${familyHTML}${groups}</div>` : ''}
+    ${trees.length ? `<h3 class="ss-h" title="Travail isolé de ton dossier, rangé par étape">Copies des agents${!remote ? `<button class="link-btn ss-h-act" data-ag="syncmain" data-wt="" title="Met le dossier du projet à jour sur la branche principale (avance rapide), sans rien écraser">Mettre à jour le dossier</button>` : ''}${!remote && trees.some(treeIdle) ? `<button class="link-btn ss-h-act" data-ag="clean-trees" title="Supprimer plusieurs copies d’un coup">Faire le ménage</button>` : ''}</h3><div class="ag-groups">${familyHTML}${groups}</div>` : ''}
     <h3 class="ss-h" title="Tout ce que Claude Code a fait dans ce projet">Sessions <span>${list.length}</span>${canClean ? `<button class="link-btn ss-h-act" data-ag="clean" title="Supprimer plusieurs conversations terminées d’un coup">Faire le ménage</button>` : ''}</h3>
     ${list.length ? `<p class="ss-sum">${usage.fmt(tot.output)} tokens écrits · ${usage.fmt(tot.input)} lus</p>` : ''}
     <div class="ss-list">${list.map(s => {
@@ -1612,6 +1612,12 @@ export async function copyAct(p: Project, act: string, wt: string, box: HTMLElem
     const r = await native.call('agent', 'mergechild', { project: p.id, worktree: wt }, 120000);
     if (r.ok) keepMerged(wt);
     toast(r.ok ? String(r.message ?? `Agent ${g?.slot ?? ''} fusionné dans la branche mère`) : r.message === 'Action inconnue.' ? 'Mets à jour l’app Studio pour Mac.' : r.message ?? 'Fusion impossible.');
+    return true;
+  }
+  if (act === 'syncmain') {
+    const r = await native.call('agent', 'syncmain', { project: p.id }, 90000);
+    const files = Array.isArray(r.files) && r.files.length ? ` (${(r.files as string[]).map(f => f.trim()).join(', ')})` : '';
+    toast(!r.ok ? String(r.message ?? 'Impossible.') : r.message === 'Action inconnue.' ? 'Mets à jour l’app Studio pour Mac.' : r.skipped ? `${String(r.skipped)}${files}` : `Dossier du projet à jour (${String(r.head ?? '')}).`);
     return true;
   }
   if (act === 'newbranch') {
