@@ -105,13 +105,15 @@ final class SSHKeys {
         // La clé publique se déduit de la privée ; -P "" échoue au lieu de demander une phrase de passe.
         var r = Servers.exec("/usr/bin/ssh-keygen", ["-y", "-P", "", "-f", url.path])
         var pass: Data?
-        defer { pass?.resetBytes(in: 0..<(pass?.count ?? 0)) }
+        // Efface la phrase en mémoire ; la taille est lue avant, sinon Swift refuse deux accès simultanés à `pass`.
+        func wipe() { if let n = pass?.count { pass?.resetBytes(in: 0..<n) } }
+        defer { wipe() }
         if r.status != 0, r.out.lowercased().contains("passphrase") {
             // Clé protégée : la phrase est tapée dans une fenêtre du Mac et passée à ssh-keygen sur l'entrée standard.
             var hint = ""
             while true {
                 guard let p = Self.askPassphrase(file: url.lastPathComponent, hint: hint) else { return ["ok": false, "cancelled": true] }
-                pass?.resetBytes(in: 0..<(pass?.count ?? 0)); pass = p
+                wipe(); pass = p
                 r = Servers.exec("/usr/bin/ssh-keygen", ["-y", "-f", url.path], input: p + Data("\n".utf8),
                                  env: ["PATH": "/usr/bin:/bin", "HOME": NSHomeDirectory(), "SSH_ASKPASS_REQUIRE": "never"])
                 if r.status == 0 || !r.out.lowercased().contains("passphrase") { break }
