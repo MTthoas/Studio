@@ -57,3 +57,4 @@ Colonnes et onglets du Salon : salon.md. Goûts de l'utilisateur : voir aussi ag
 - **Piège deux fenêtres** : le store est relu de localStorage avant chaque marquage ; le créneau est marqué AVANT l'appel au pont.
 - **Créneau** : `nextSlot` = dichotomie sur `ai.lastSlot`.
 - **Distinct des automatisations** : celles-ci (`hub.tick`) restent l'IA de Studio avec ses outils de notes.
+- Barre de projets (`src/features/projbar.ts`, `css/projbar.css`) : 8 projets récents en onglets glissables (MIME `application/x-studio-tab`), ⌘1…⌘9 (⌘9 = dernier), ⌃Tab/⌃⇧Tab ; ⌘K ouvre la palette (Projets, fils du Salon, Récents).

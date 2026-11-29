@@ -1,0 +1,107 @@
+/* Barre des projets (src/features/projbar.ts) : la première des deux barres, sur toute la largeur, au-dessus du rail et de la
+   barre de la vue (.toolbar). Une ligne de plus dans la grille de #app (`body.pb-on`, posée au montage) ; le tiroir de terminaux
+   (terminal.css) descend d'une ligne. Onglets = mêmes codes que .tmd-tab : fond plein pour la sélection, jamais de trait d'accent.
+   Fenêtre Mac sans fullSizeContentView : la page commence sous la barre de titre, aucun retrait pour les feux. */
+
+/* ---------- Grille : barre des projets | rail, barre, liste, contenu (| terminaux) ---------- */
+:root body.pb-on #app { grid-template-rows: auto minmax(0, 1fr); padding-top: 0; }
+:root body.pb-on #projbar { grid-row: 1; grid-column: 1 / -1; }
+:root body.pb-on :is(#rail, #sidebar, #list, #main) { grid-row: 2; }
+:root body.pb-on.tmd-on #app { grid-template-rows: auto minmax(0, 1fr) auto; }
+:root body.pb-on.tmd-on :is(#rail, #sidebar, #list) { grid-row: 2 / span 2; }
+:root body.pb-on.tmd-on #main { grid-row: 2; }
+:root body.pb-on.tmd-on #tmd { grid-row: 3; }
+:root body.pb-on.tmd-on.tmd-max #app { grid-template-rows: auto 0 minmax(0, 1fr); }
+:root body.focus #projbar { display: none; }
+:root body.focus.pb-on #app { grid-template-rows: 0 minmax(0, 1fr); padding-top: 8px; }
+
+/* ---------- Barre ---------- */
+#projbar { min-width: 0; height: 40px; display: flex; align-items: center; gap: 6px; padding: 6px 0 6px 8px; -webkit-user-select: none; user-select: none; }
+#projbar:empty { display: none; }
+.pb-scroll { flex: 1; min-width: 0; height: 100%; display: flex; align-items: center; gap: 8px; overflow-x: auto; overflow-y: hidden; scrollbar-width: none; overscroll-behavior-x: contain; }
+.pb-scroll::-webkit-scrollbar { display: none; }
+/* Fondu des bords quand des onglets dépassent (classes posées par le script au défilement). */
+.pb-scroll.fade-r { -webkit-mask-image: linear-gradient(90deg, #000 calc(100% - 28px), transparent); mask-image: linear-gradient(90deg, #000 calc(100% - 28px), transparent); }
+.pb-scroll.fade-l { -webkit-mask-image: linear-gradient(90deg, transparent, #000 28px); mask-image: linear-gradient(90deg, transparent, #000 28px); }
+.pb-scroll.fade-l.fade-r { -webkit-mask-image: linear-gradient(90deg, transparent, #000 28px, #000 calc(100% - 28px), transparent); mask-image: linear-gradient(90deg, transparent, #000 28px, #000 calc(100% - 28px), transparent); }
+.pb-tabs { display: flex; align-items: center; gap: 2px; height: 100%; }
+
+/* ---------- Onglet ---------- */
+.pb-tab {
+  position: relative; flex: none; display: inline-flex; align-items: center; gap: 7px; height: 28px; max-width: 220px; padding: 0 6px 0 8px;
+  border-radius: var(--r); color: var(--text-2); font-size: var(--t-2); cursor: pointer;
+  transition: background-color var(--mo-d2, .12s) var(--mo-out, ease), color var(--mo-d2, .12s) var(--mo-out, ease), opacity var(--mo-d2, .12s) var(--mo-out, ease);
+}
+.pb-tab:hover { background: var(--hover); color: var(--text); }
+.pb-tab.sel { background: var(--active); color: var(--text); font-weight: 500; }
+.pb-tab:active { scale: .98; }
+.pb-tab:focus-visible { outline: 2px solid color-mix(in srgb, var(--text) 55%, transparent); outline-offset: -2px; }
+.pb-tile { flex: none; }
+.pb-pin { flex: none; display: inline-grid; color: var(--text-3); }
+.pb-pin .ic { width: 11px; height: 11px; }
+.pb-name { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+/* Agents au travail : le point vert qui pulse, comme .ss-live.on et .rail-dot.live. */
+.pb-live { flex: none; width: 7px; height: 7px; border-radius: 50%; background: var(--c-green); animation: vc-pulse 1.4s ease-in-out infinite; }
+/* Fils qui attendent l'utilisateur : compteur orange (texte foncé vers --text pour rester lisible sur le clair). */
+.pb-wait {
+  flex: none; min-width: 18px; height: 17px; padding: 0 5px; display: inline-grid; place-items: center; border-radius: 9px;
+  font-size: var(--t-1); font-weight: 600; font-variant-numeric: tabular-nums; line-height: 1;
+  color: color-mix(in srgb, var(--c-orange) 78%, var(--text)); background: color-mix(in srgb, var(--c-orange) 15%, transparent);
+}
+/* ⌘n toujours affiché (gris, discret) ; plus net au survol, au focus et sur l'onglet choisi. */
+.pb-key { flex: none; display: inline-flex; opacity: .75; transition: opacity var(--mo-d2, .12s) var(--mo-out, ease); }
+.pb-key kbd { padding: 1px 3px; min-width: 0; font-size: 11px; }
+.pb-tab:is(:hover, :focus-visible, .sel) .pb-key { opacity: 1; }
+.pb-sep { flex: none; width: 1px; height: 16px; margin: 0 5px; background: var(--border-2); }
+
+/* Glisser-déposer : l'onglet tenu pâlit, un trait marque la place. */
+.pb-tab.pb-dragging { opacity: .45; }
+.pb-tab.pb-before::before, .pb-tab.pb-after::after { content: ""; position: absolute; top: 4px; bottom: 4px; width: 2px; border-radius: 1px; background: var(--text-3); pointer-events: none; }
+.pb-tab.pb-before::before { left: -2px; }
+.pb-tab.pb-after::after { right: -2px; }
+
+/* ---------- « + Ouvrir ⌘K » ---------- */
+.pb-open {
+  flex: none; display: inline-flex; align-items: center; gap: 6px; height: 28px; padding: 0 6px 0 8px; margin-right: 8px; border-radius: var(--r);
+  color: var(--text-2); font-size: var(--t-2); cursor: pointer; transition: background-color var(--mo-d2, .12s) var(--mo-out, ease), color var(--mo-d2, .12s) var(--mo-out, ease);
+}
+.pb-open .ic { width: 14px; height: 14px; }
+.pb-open kbd { padding: 1px 3px; min-width: 0; font-size: 11px; }
+.pb-open:hover { background: var(--hover); color: var(--text); }
+.pb-open:focus-visible { outline: 2px solid color-mix(in srgb, var(--text) 55%, transparent); outline-offset: -2px; }
+
+/* ---------- États : chargement, vide, erreur ---------- */
+.pb-skel { flex: none; width: 96px; height: 18px; border-radius: var(--r); background: linear-gradient(90deg, var(--active), var(--hover), var(--active)); background-size: 200% 100%; animation: skel 1.4s ease-in-out infinite; opacity: .6; }
+.pb-skel:nth-child(2) { width: 120px; } .pb-skel:nth-child(3) { width: 80px; }
+.pb-empty, .pb-err { margin: 0 0 0 4px; flex: none; font-size: var(--t-1); color: var(--text-3); white-space: nowrap; }
+.pb-err { color: var(--danger); }
+.pb-create { flex: none; height: 24px; padding: 0 8px; border-radius: var(--r); font-size: var(--t-1); color: var(--text-2); border: 1px solid var(--border-2); cursor: pointer; }
+.pb-create:hover { background: var(--hover); color: var(--text); }
+.pb-create:focus-visible { outline: 2px solid color-mix(in srgb, var(--text) 55%, transparent); outline-offset: 1px; }
+
+/* ---------- Palette (⌘K) : pastille du projet à la place de l'icône, « au travail » en vert ---------- */
+.pal-item .pal-tile { flex: none; }
+.pal-item .pal-live { color: var(--c-green); font-weight: 500; }
+
+/* ---------- Fenêtres étroites ---------- */
+@media (max-width: 900px) {
+  .pb-tab { max-width: 160px; }
+}
+@media (max-width: 640px) {
+  /* La barre prend l'encoche ; la barre de la vue, juste dessous, n'en a plus besoin. */
+  #projbar { height: calc(40px + env(safe-area-inset-top, 0px)); padding-top: calc(6px + env(safe-area-inset-top, 0px)); border-bottom: 1px solid var(--border); }
+  :root body.pb-on :is(.toolbar, .list-head) { padding-top: 0; height: 48px; }
+  .pb-key, .pb-open > span, .pb-open kbd { display: none; }
+  .pb-open { padding: 0 8px; }
+  .pb-tab { max-width: 140px; padding: 0 8px; }
+}
+@media (hover: none) { .pb-key { display: none; } }
+
+/* ---------- Mouvement réduit, impression ---------- */
+@media (prefers-reduced-motion: reduce) {
+  .pb-live, .pb-skel { animation: none; }
+  .pb-tab, .pb-open, .pb-key { transition: none; }
+  .pb-tab:active { scale: 1; }
+}
+:root[data-motion="off"] .pb-skel { animation: none; }
+@media print { #projbar { display: none !important; } }

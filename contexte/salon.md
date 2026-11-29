@@ -67,3 +67,5 @@ Lignes ≤ 300 car., mots-clés en tête. Champ, routage, fils, cache, bulles : 
 - Activité : séries sur un même axe de 30 jours, couleur du projet pour les commits seulement ; `data-ch` (commits, tokens, tasks, ci) = accroches de `dashboard()`.
 - Lignes +/− : `ClaudeSessions.lineDelta` (`Sessions.swift`) donne `add`/`del` par action et `lines` par session ; dans `Agents.swift` (agents sur serveur) `actions` n'a que des chaînes, `add`/`del` y sont du texte.
 - **Suppression groupée** (`sessions.ts`) : conversations par `cleanUp` (`data-ag="clean"`), copies par `cleanTrees` (`data-ag="clean-trees"`, ne propose que `treeIdle`) ; une copie se supprime par l'action `agent` `discard`.
+- Bureau (onglet colonne `office`) : `officeOf()`/`officeIn()` dans salon.ts traduisent le fil en `OfficeState` pour `office.ts` (canvas 2D, 8 sous-agents max) ; journal `.sl-ojr` = 8 derniers événements. Piège : ne pas fixer la hauteur de l'hôte `.sl-office`, le canvas se dimensionne seul.
+- Modes du Salon : ⌥⌘1/2/4 (⌘1…⌘9 sont pris par la barre de projets).
