@@ -517,7 +517,8 @@ button.sl-pub-chip:hover { color: var(--text); background: var(--hover); }
 }
 @media (max-width: 719px) {
   .sl-box, .sl-box.sl-solo { display: flex; flex-direction: column; height: auto; }
-  .sl-side { max-height: 260px; border-right: 0; border-bottom: 1px solid var(--border); }
+  .sl-side { max-height: min(420px, 60dvh); border-right: 0; border-bottom: 1px solid var(--border); }
+  .sl-side .sl-list { min-height: 140px; }
   .sl-center { height: max(420px, 70dvh); }
   .sl-meta, .sl-head .btn span:not(.sl-stack) { display: none; }
   .sl-card { flex-wrap: wrap; }
@@ -774,17 +775,18 @@ button.sl-auto:active { scale: var(--mo-press); }
 
 /* ---- Onglet Code de la vue Design (codeview.ts) : activité des agents, puis le diff de la copie façon GitHub. ---- */
 .cv { flex: 1; min-height: 0; display: flex; flex-direction: column; container: cv / inline-size; }
-/* Bande d'activité : une puce par agent, défile en largeur si l'équipe est nombreuse. */
-.cv-strip { flex: none; display: flex; gap: 6px; padding: 8px 14px; overflow-x: auto; scrollbar-width: none; border-bottom: 1px solid var(--border); }
-.cv-strip::-webkit-scrollbar { display: none; }
-.cv-who { flex: none; display: flex; align-items: center; gap: 7px; max-width: 340px; margin: 0; padding: 3px 10px 3px 3px; border: 1px solid var(--border); border-radius: 99px; font-size: var(--t-1); }
+/* Bande d'activité : une puce par agent, qui passe à la ligne quand la colonne est étroite (plus de puce coupée au bord) ;
+   le texte de l'étape se tronque dans la puce, jamais la puce elle-même. */
+.cv-strip { flex: none; display: flex; flex-wrap: wrap; gap: 6px; padding: 8px 14px; min-width: 0; border-bottom: 1px solid var(--border); }
+.cv-strip .cv-who { flex: 0 1 auto; min-width: 0; display: flex; align-items: center; gap: 7px; max-width: min(340px, 100%); margin: 0; padding: 3px 10px 3px 3px; border: 1px solid var(--border); border-radius: 99px; font-size: var(--t-1); }
 .cv-who[data-state="work"] { border-color: color-mix(in srgb, var(--c-green) 40%, var(--border)); background: color-mix(in srgb, var(--c-green) 6%, transparent); }
 .cv-who[data-state="done"] { color: var(--text-3); }
 .cv-who > .sl-av { width: 22px; height: 22px; }
-.cv-who > b { flex: none; font-weight: 600; color: var(--text); }
-.cv-who .lv-now { flex: 1 1 auto; align-items: center; gap: 6px; }
+.cv-who > b { flex: 0 1 auto; min-width: 0; max-width: 9em; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-weight: 600; color: var(--text); }
+.cv-who .lv-now { flex: 1 1 auto; min-width: 0; align-items: center; gap: 6px; }
 .cv-who .lv-now b { font-size: var(--t-1); font-weight: 500; color: var(--text-2); }
-.cv-who .lv-now code { max-width: 160px; }
+.cv-who .lv-now code { max-width: 160px; min-width: 0; }
+@container cv (max-width: 520px) { .cv-strip .cv-who { flex: 1 1 100%; max-width: 100%; } .cv-who .lv-now code { max-width: none; } }
 .cv-who[data-state="done"] .lv-now, .cv-who[data-state="done"] .lv-dot { display: none; }
 .cv-who .lv-clock { flex: none; font: var(--t-1) var(--mono); color: var(--text-3); font-variant-numeric: tabular-nums; }
 .cv-diff { display: flex; flex-direction: column; gap: 10px; min-width: 0; min-height: 0; overflow: hidden auto; padding: 12px 14px 16px; }
@@ -856,3 +858,42 @@ button.sl-auto:active { scale: var(--mo-press); }
 .cv-none .ic { width: 18px; height: 18px; flex: none; }
 @media (prefers-reduced-motion: reduce) { .cv-l.cv-new { animation: none; } }
 /* Les fichiers de chaque agent sont déjà dans le diff, juste dessous : la carte garde l'étape, le chrono et les outils. */
+
+/* ---------- Un seul Salon pour tous les projets ---------- */
+/* Puces de filtre par projet : une ligne qui défile, « Tous » d'abord, la pastille de chaque projet devant son nom. */
+.sl-scope { display: flex; gap: 4px; padding: 0 10px 6px; overflow-x: auto; scrollbar-width: none; }
+.sl-scope::-webkit-scrollbar { display: none; }
+.sl-scope:empty { display: none; }
+.sl-pjchip { flex: none; display: inline-flex; align-items: center; gap: 6px; max-width: 150px; height: 26px; padding: 0 9px; border-radius: 13px; font: 500 var(--t-1) var(--font); color: var(--text-2); background: transparent; border: 1px solid var(--border); transition: background var(--mo-d1), color var(--mo-d1), scale var(--mo-d2) var(--mo-out); }
+.sl-pjchip span { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.sl-pjchip i { flex: none; width: 8px; height: 8px; border-radius: 50%; background: var(--pj, var(--text-3)); }
+.sl-pjchip:hover { background: var(--hover); color: var(--text); }
+.sl-pjchip:active { scale: var(--mo-press-row); }
+.sl-pjchip.on { background: var(--active); color: var(--text); border-color: transparent; font-weight: 600; }
+.sl-pjchip:focus-visible { outline: none; box-shadow: 0 0 0 2px var(--accent-soft); }
+.sl-all { display: inline-grid; place-items: center; width: 22px; height: 22px; flex: none; border-radius: 6px; background: var(--hover); color: var(--c-violet); font-style: normal; }
+.sl-all .ic { width: 13px; height: 13px; }
+/* Sous-ligne d'un fil : la pastille du projet, son nom, puis l'état. */
+.sl-pjdot { display: inline-block; width: 7px; height: 7px; margin-right: 5px; border-radius: 50%; background: var(--pj, var(--text-3)); vertical-align: 0; }
+.sl-row-s b { font-weight: 600; color: var(--text-2); }
+.sl-row[style*="--pj"] .sl-dot { box-shadow: 0 0 0 2px color-mix(in srgb, var(--pj) 35%, transparent); }
+/* Modes du centre : un fil, côte à côte, grille, Auto. */
+.sl-modes { display: inline-flex; flex: none; gap: 2px; padding: 2px; border-radius: 8px; background: var(--hover); }
+.sl-mode-b { min-width: 28px; height: 26px; padding: 0 8px; border-radius: 6px; font: 600 var(--t-1) var(--font); color: var(--text-2); transition: background var(--mo-d1), color var(--mo-d1); }
+.sl-mode-b:hover { color: var(--text); }
+.sl-mode-b.on { background: var(--bg); color: var(--text); box-shadow: 0 1px 2px rgb(0 0 0 / .12); }
+.sl-mode-b:focus-visible { outline: none; box-shadow: 0 0 0 2px var(--accent-soft); }
+/* Côte à côte, grille et Auto : la grille des agents (features/workspace.ts) remplace le centre et la colonne de droite. */
+.sl-grid { display: none; flex-direction: column; min-width: 0; min-height: 0; grid-column: 2; background: var(--bg); }
+.sl-gridbox { flex: 1; min-height: 0; display: flex; flex-direction: column; }
+.sl-box.sl-multi .sl-center, .sl-box.sl-multi .sl-now { display: none; }
+.sl-box.sl-multi .sl-grid { display: flex; }
+.sl-grid .sl-head { display: flex; align-items: center; padding-left: 4px; font-size: var(--t-3); }
+.sl-grid > .sl-top { border-bottom: 1px solid var(--border); }
+.aw-embed .aw { grid-template-columns: minmax(0, 1fr); }
+@media (max-width: 719px) {
+  .sl-box.sl-multi .sl-grid { height: max(420px, 70dvh); }
+  .sl-pjchip { max-width: 120px; }
+  .sl-top .sl-modes { margin-left: auto; }
+}
+@media (max-width: 480px) { .sl-mode-b { min-width: 24px; padding: 0 6px; } }

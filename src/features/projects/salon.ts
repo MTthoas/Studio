@@ -1,14 +1,21 @@
-// Salon d'un projet : l'équipe d'agents du projet vue comme une discussion, pas comme un terminal.
-// Ce n'est PAS un nouveau protocole : ce sont les mêmes données que l'onglet Claude Code, l'Espace agents et le fil
+// Salon : l'équipe d'agents des projets vue comme une discussion, pas comme un terminal.
+// Ce n'est PAS un nouveau protocole : ce sont les mêmes données que l'onglet Claude Code, l'ancien Espace agents et le fil
 // « Échanges » (conversations du Mac, sous-agents, tableau d'équipe, copie du travail), présentées autrement.
-//   - un Salon PAR PROJET : rien ne vient d'un autre projet (tous les caches sont rattachés à l'id du projet monté) ;
+//   - UN seul Salon pour tous les projets : la liste de gauche mêle les fils de tous les projets (« À toi », « Au travail »,
+//     « Récents »), chacun avec la pastille de son projet ; des puces en haut filtrent sur un projet (⌥1…9). L'onglet Salon
+//     d'un projet est ce même composant, filtre posé sur ce projet ;
+//   - un fil appartient toujours à un projet : tout ce qu'on fait sur un fil (répondre, archiver, publier) utilise le projet
+//     du fil, jamais le filtre. L'état de chaque projet est gardé à part (`states`, borné) : rien ne se mélange ;
+//   - le projet du fil ouvert est le « projet actif » (`S`, `p`) ; les autres projets sont relus plus lentement en arrière-plan ;
+//   - le centre montre un fil (⌘1), deux côte à côte (⌘2), une grille de quatre (⌘4) ou Auto (les agents qui travaillent
+//     s'ouvrent seuls) : les grilles sont celles de features/workspace.ts, embarquées ici ;
 //   - les agents ne se parlent qu'au sein d'UNE consigne : l'agent principal (Moka) et ses sous-agents ; les messages
 //     du tableau venus d'autres agents d'un groupe (« Agent 2 ») sont ignorés ici ;
 //   - les agents portent des prénoms (`persona`), déterministes : le même sous-agent a toujours le même prénom ;
 //   - pas de détail technique (outils, fichiers lus, commandes) : « Vue technique » ouvre l'onglet Claude Code.
 // Disposition : à gauche les fils, au centre la discussion et le champ, à droite « En ce moment ». Relecture toutes les
-// 2,5 s tant que le Salon est à l'écran (la liste des fils, plus lente, toutes les 30 s) ; le fil est mis à jour bloc par
-// bloc (syncFeed) et le champ n'est jamais redessiné : texte tapé, défilement et blocs dépliés restent en place.
+// 2,5 s tant que le Salon est à l'écran (la liste des fils, plus lente, toutes les 30 s ; les autres projets, 10 à 60 s) ; le
+// fil est mis à jour bloc par bloc (syncFeed) et le champ n'est jamais redessiné : texte tapé, défilement et blocs dépliés restent en place.
 // Styles : css/salon.css (préfixe `sl-`). Tout ce qui vient du Mac passe par `esc()`.
 import * as bridge from '../../integrations/remote.ts';
 import * as quota from '../../integrations/quota.ts';
@@ -35,8 +42,9 @@ import * as model from './model.ts';
 import * as noteseal from '../../integrations/noteseal.ts';
 import * as ai from '../../integrations/ai.ts';
 import { startAgent, reply } from '../workspace.ts';
+import * as grid from '../workspace.ts';
 import { esc } from '../../lib/markdown.ts';
-import { icon, need, rel, toast, target, paintIfChanged, morphIfChanged, modal, popover } from '../../ui/kit.ts';
+import { hue, icon, need, rel, toast, target, paintIfChanged, morphIfChanged, modal, popover, menu } from '../../ui/kit.ts';
 import type { Block, Session, Action, AgentRun, Queued, Worktree, SubAgent } from './sessions.ts';
 import type { BoardMsg } from './team.ts';
 import type { Project } from './model.ts';
@@ -91,7 +99,7 @@ function setAlias(base: string, name: string): void {
 // ---------- État (rattaché à un projet : remis à zéro quand on en monte un autre) ----------
 interface Tok { input: number; output: number; cacheRead: number; cacheWrite: number }
 interface Detail { actions: Action[]; tokens?: Tok; subagents?: SubAgent[]; live?: boolean; worktree?: string; models?: string[]; files?: string[]; lines?: { add: number; del: number }; message?: string }
-interface Thread { id: string; s: Session; group: 'work' | 'mine' | 'recent'; act: number }
+interface Thread { id: string; pid: string; s: Session; group: 'work' | 'mine' | 'recent'; act: number }
 interface Who extends Persona { id: string; base: string; model?: string; me?: boolean; look?: string }
 const TICK = 2500, TICK_WORK = 1200, SEEN = 'studio.salon.seen', MORE = 8, TEAM_OFF = 'studio.salon.teamOff';
 const ms = (iso?: string): number => Date.parse(iso || '') || 0;
@@ -102,6 +110,15 @@ const keepSeen = (): void => { try { localStorage.setItem(SEEN, JSON.stringify(s
 interface State { pid: string; sessions: Session[]; runs: AgentRun[]; queued: Queued[]; trees: Worktree[]; treesRead: boolean; loaded: boolean; detail: Map<string, Detail>; board: Map<string, BoardMsg[]> }
 const blank = (pid: string): State => ({ pid, sessions: [], runs: [], queued: [], trees: [], treesRead: false, loaded: false, detail: new Map(), board: new Map() });
 let S: State = blank('');
+/** Filtre de la liste : '' = tous les projets, sinon l'id d'un projet. Gardé d'une visite à l'autre. */
+const SCOPE = 'studio.salon.scope';
+let scope: string = (() => { try { return localStorage.getItem(SCOPE) ?? ''; } catch { return ''; } })();
+const keepScope = (): void => { try { localStorage.setItem(SCOPE, scope); } catch { /* stockage bloqué */ } };
+/** Projets du Salon : ceux qui ont des agents (pas les projets de réseaux sociaux), en nombre borné. */
+const STATES_MAX = 24;
+const projs = (): Project[] => model.projects().filter(x => x.kind !== 'social').slice(0, STATES_MAX);
+/** Pastille d'un projet : sa teinte, sinon une teinte stable tirée de son id. */
+const pjColor = (pid: string): string => { const h = model.byId(pid)?.hue; return `var(--c-${h && /^[a-z]+$/.test(h) ? h : hue(pid)})`; };
 
 // ---------- Cache ----------
 // Le Salon s'affiche tout de suite avec ce qu'il a lu la dernière fois, puis se met à jour en arrière-plan :
@@ -156,13 +173,16 @@ document.addEventListener('visibilitychange', () => { if (document.hidden && sav
 const CHOSEN = 'studio.salon.chosen';
 const chosen = new Map<string, string>((() => { try { return Object.entries(JSON.parse(localStorage.getItem(CHOSEN) || '{}') as Record<string, string>); } catch { return []; } })());
 function choose(pid: string, id: string): void {
-  chosen.set(pid, id);
+  chosen.set(pid, id); curAll = { pid, id };
   // Un lancement pas encore devenu conversation (`run:`) ne survit pas à l'app : on ne le retient pas.
-  if (!id.startsWith('run:')) try { localStorage.setItem(CHOSEN, JSON.stringify(Object.fromEntries(chosen))); } catch { /* plein */ }
+  if (!id.startsWith('run:')) try { localStorage.setItem(CHOSEN, JSON.stringify(Object.fromEntries(chosen))); localStorage.setItem(CUR_ALL, `${pid}\0${id}`); } catch { /* plein */ }
 }
+/** Fil ouvert quand le filtre est « Tous » (le fil et son projet), retenu d'une visite à l'autre. */
+const CUR_ALL = 'studio.salon.curAll';
+let curAll: { pid: string; id: string } | null = (() => { try { const [a = '', b = ''] = (localStorage.getItem(CUR_ALL) ?? '').split('\0'); return a ? { pid: a, id: b } : null; } catch { return null; } })();
 /** Retour au choix automatique du fil (celui au travail, sinon le plus récent). */
 function unchoose(pid: string): void {
-  chosen.delete(pid);
+  chosen.delete(pid); if (curAll?.pid === pid) curAll = null;
   try { localStorage.setItem(CHOSEN, JSON.stringify(Object.fromEntries(chosen))); } catch { /* plein */ }
 }
 /** Brouillon du champ, par fil (`<projet>/<fil>`, fil vide = nouvelle consigne) : dans drafts.ts, comme ceux de Claude Code. */
@@ -201,25 +221,35 @@ let prof = '', profAt: { box: DOMRect; side: DOMRect | null } | null = null;
 /** Monte l'état du projet : celui gardé en mémoire, sinon l'instantané du disque, sinon rien (première visite). */
 function reset(pid: string): void {
   if (S.pid && S.pid !== pid) toDisk();
-  S = states.get(pid) ?? fromDisk(pid) ?? blank(pid); states.set(pid, S);
+  S = stFor(pid);
   moreOpen = false; shown = ''; last = { sessions: 0, trees: 0, detail: 0, board: 0 }; prof = '';
 }
 
+/** État d'un projet : en mémoire, sinon l'instantané du disque, sinon vide. Les plus récemment servis restent (STATES_MAX au plus). */
+function stFor(pid: string): State {
+  const st = states.get(pid) ?? fromDisk(pid) ?? blank(pid);
+  states.delete(pid); states.set(pid, st);
+  for (const k of states.keys()) { if (states.size <= STATES_MAX) break; if (k !== S.pid && k !== pid) states.delete(k); }
+  return st;
+}
+/** L'état du projet d'un fil. */
+const stOf = (t: Thread): State => t.pid === S.pid ? S : stFor(t.pid);
+
 // ---------- Lecture ----------
-function threads(): Thread[] {
-  const known = new Set(S.sessions.map(s => s.id));
+function threads(st: State = S): Thread[] {
+  const known = new Set(st.sessions.map(s => s.id));
   // Un agent qui vient d'être lancé : affiché tout de suite d'après son lancement, avant que le Mac ait lu ses journaux.
-  const fresh = S.runs.filter(r => !known.has(r.session || `run:${r.run}`) && (live(r) || Date.now() - ms(r.finished || r.started) < 36e5))
+  const fresh = st.runs.filter(r => !known.has(r.session || `run:${r.run}`) && (live(r) || Date.now() - ms(r.finished || r.started) < 36e5))
     .map((r): Session => ({ id: r.session || `run:${r.run}`, title: r.prompt, firstPrompt: r.prompt, branch: '', worktree: r.worktree, started: r.started, updated: r.finished || r.started, active: r.finished || r.started, live: live(r), models: [], prompts: 1, lastPrompt: r.prompt, tokens: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0 }, tools: {}, files: [] }));
-  return [...S.sessions, ...fresh].map((s): Thread => {
-    const mine = S.runs.filter(r => r.session === s.id || `run:${r.run}` === s.id), last = mine.reduce<AgentRun | undefined>((a, r) => !a || ms(r.started) > ms(a.started) ? r : a, undefined);
-    const act = ms(s.active || s.updated), w = s.worktree ? S.trees.find(t => t.name === s.worktree) : undefined;
+  return [...st.sessions, ...fresh].map((s): Thread => {
+    const mine = st.runs.filter(r => r.session === s.id || `run:${r.run}` === s.id), last = mine.reduce<AgentRun | undefined>((a, r) => !a || ms(r.started) > ms(a.started) ? r : a, undefined);
+    const act = ms(s.active || s.updated), w = s.worktree ? st.trees.find(t => t.name === s.worktree) : undefined;
     // Le dernier mot est une question : le tour est fini pour l'utilisateur, même si le processus met encore une
     // minute à sortir (résultat, nettoyage). On ne la garde pas « au travail », elle est à lui tout de suite.
-    const dt = S.detail.get(s.id), tail = dt?.actions[dt.actions.length - 1];
+    const dt = st.detail.get(s.id), tail = dt?.actions[dt.actions.length - 1];
     const asking = !!tail && tail.kind !== 'prompt' && !tail.kind.startsWith('tool:') && asks(tail.text) && !awake(s.id) && !(dt?.subagents ?? []).some(x => x.live);
     const group = asking ? 'mine' : working(s, mine) || awake(s.id) ? 'work' : last?.status === 'error' || (w && copyStage(w) === 'review') || (act > (seen[s.id] ?? 0) && Date.now() - act < 3 * 864e5) ? 'mine' : 'recent';
-    return { id: s.id, s, group, act };
+    return { id: s.id, pid: st.pid, s, group, act };
   }).sort((a, b) => b.act - a.act);
 }
 function curId(th = threads()): string {
@@ -231,31 +261,31 @@ function curId(th = threads()): string {
 }
 async function loadSessions(pid: string): Promise<void> {
   const r = await bridge.call('project', 'sessions', { project: pid }, 20000);
-  if (pid !== S.pid || !r.ok) return;
+  if (!r.ok) return;
+  const st = stFor(pid);
   // Conversations Codex (OpenAI) : à part dans la réponse (`codex`), seul le Salon les montre.
-  S.sessions = [...(r.found ? (r.sessions as Session[] | undefined) ?? [] : []), ...((r.codex as Session[] | undefined) ?? [])];
+  st.sessions = [...(r.found ? (r.sessions as Session[] | undefined) ?? [] : []), ...((r.codex as Session[] | undefined) ?? [])];
   // Première ouverture : l'existant compte comme lu, sinon « À toi » serait rempli d'anciennes conversations.
-  if (firstUse) { for (const x of S.sessions) if (!x.live) seen[x.id] = ms(x.active || x.updated); keepSeen(); firstUse = false; }
-  S.loaded = true;
+  if (firstUse) { for (const x of st.sessions) if (!x.live) seen[x.id] = ms(x.active || x.updated); keepSeen(); firstUse = false; }
+  st.loaded = true;
 }
 async function loadDetail(pid: string, id: string): Promise<void> {
   const d = await bridge.call('project', 'session', { project: pid, session: id }, 20000);
-  if (pid !== S.pid) return;
-  S.detail.set(id, d.ok ? { ...(d as unknown as Partial<Detail>), actions: (d.actions as Action[] | undefined) ?? [] } : { actions: [], message: d.message ?? 'Conversation introuvable.' });
+  stFor(pid).detail.set(id, d.ok ? { ...(d as unknown as Partial<Detail>), actions: (d.actions as Action[] | undefined) ?? [] } : { actions: [], message: d.message ?? 'Conversation introuvable.' });
 }
 async function loadTrees(pid: string): Promise<void> {
   const r = await bridge.call('agent', 'worktrees', { project: pid }, 30000);
-  if (pid === S.pid && r.ok) { S.trees = (r.worktrees as Worktree[] | undefined) ?? []; S.treesRead = true; }
+  if (r.ok) { const st = stFor(pid); st.trees = (r.worktrees as Worktree[] | undefined) ?? []; st.treesRead = true; }
 }
 async function loadBoard(pid: string, wt: string): Promise<void> {
   const r = await bridge.call('agent', 'board', { project: pid, worktree: wt }, 10000);
-  if (pid === S.pid && r.ok && Array.isArray(r.messages)) S.board.set(wt, r.messages as BoardMsg[]);
+  if (r.ok && Array.isArray(r.messages)) stFor(pid).board.set(wt, r.messages as BoardMsg[]);
 }
 async function refresh(): Promise<void> {
   if (!root?.isConnected || !p) { stop(); return; }
   if (document.hidden || refreshing) return; // fenêtre cachée ou tour précédent pas fini : on saute, le suivant rattrape tout
   refreshing = true;
-  try { await refreshOnce(p.id); } finally { refreshing = false; }
+  try { focus(); await refreshOnce(p.id); } finally { refreshing = false; }
 }
 /** Lit une source sans faire attendre les autres ni l'affichage : une seule lecture à la fois par clé, puis le Salon se repeint. */
 function inBackground(key: string, load: () => Promise<void>): void {
@@ -265,7 +295,7 @@ function inBackground(key: string, load: () => Promise<void>): void {
 }
 /** Ouvre un fil sans attendre le tour de relecture : sa conversation est lue tout de suite (ou déjà là, par le survol). */
 function fetchThread(pid: string, id: string): void {
-  if (!id || id.startsWith('run:') || pid !== S.pid) return;
+  if (!id || id.startsWith('run:')) return;
   inBackground(`d:${id}`, () => loadDetail(pid, id));
 }
 async function refreshOnce(pid: string): Promise<void> {
@@ -285,14 +315,16 @@ async function refreshOnce(pid: string): Promise<void> {
   if (c?.startsWith('run:')) { const r = S.runs.find(x => `run:${x.run}` === c); if (r?.session) { choose(pid, r.session); shown = `${pid}/${r.session}`; fetchThread(pid, r.session); } }
   const id = curId(), wt = real(id) ? S.detail.get(id)?.worktree : undefined;
   if (wt && (!S.board.has(wt) || now - last.board > (work0 ? 2400 : 8e3))) { last.board = now; inBackground(`b:${wt}`, () => loadBoard(pid, wt)); }
+  others(now);
   saveSoon();
   paint();
 }
 /** Arrête la relecture périodique (appelé quand on quitte l'onglet ; elle s'arrête aussi seule si le Salon n'est plus à l'écran). */
-export function stop(): void { clearTimeout(timer); timer = undefined; clearTimeout(fastTimer); fastTimer = undefined; if (techTimer !== undefined) { clearInterval(techTimer); techTimer = undefined; } if (saveTimer) toDisk(); }
+export function stop(): void { stopTimers(); grid.stop(); gridKey = ''; }
+function stopTimers(): void { clearTimeout(timer); timer = undefined; clearTimeout(fastTimer); fastTimer = undefined; if (techTimer !== undefined) { clearInterval(techTimer); techTimer = undefined; } if (saveTimer) toDisk(); }
 /** Relecture en boucle : plus serrée quand le fil ouvert travaille (ses messages arrivent en une seconde). */
 function start(): void {
-  stop(); last = { sessions: 0, trees: 0, detail: 0, board: 0 };
+  stopTimers(); last = { sessions: 0, trees: 0, detail: 0, board: 0 };
   const loop = (): void => {
     if (!root?.isConnected || !p) { stop(); return; }
     void refresh();
@@ -300,6 +332,140 @@ function start(): void {
     timer = setTimeout(loop, work ? TICK_WORK : TICK);
   };
   loop();
+}
+
+// ---------- Les autres projets (filtre « Tous ») ----------
+/** Projets qui ne sont pas à l'écran : lus plus lentement (`agent list` ~10 s, fils ~45 s, copies ~60 s), trois appels au plus en même temps. */
+const SLOW = { list: 10e3, sessions: 45e3, trees: 60e3 }, FLIGHT = 3;
+const slowAt = new Map<string, { list: number; sessions: number; trees: number }>();
+let flight = 0;
+async function loadRuns(pid: string): Promise<void> {
+  const l = await bridge.call('agent', 'list', { project: pid }, 10000);
+  if (l.ok) { const st = stFor(pid); st.runs = (l.runs as AgentRun[] | undefined) ?? []; st.queued = (l.queued as Queued[] | undefined) ?? []; }
+}
+function others(now: number): void {
+  if (scope) return;
+  for (const pr of projs()) {
+    if (pr.id === S.pid) continue;
+    const st = stFor(pr.id), at = slowAt.get(pr.id) ?? { list: 0, sessions: 0, trees: 0 }; slowAt.set(pr.id, at);
+    const run = (k: 'list' | 'sessions' | 'trees', load: () => Promise<void>): void => {
+      if (flight >= FLIGHT) return;
+      at[k] = now; flight++;
+      void load().catch(() => undefined).finally(() => { flight--; if (root?.isConnected) paint(); });
+    };
+    if (now - at.sessions > SLOW.sessions || !st.loaded && now - at.sessions > 5e3) run('sessions', () => loadSessions(pr.id));
+    if (now - at.list > SLOW.list) run('list', () => loadRuns(pr.id));
+    if (st.loaded && (now - at.trees > SLOW.trees || !st.treesRead && now - at.trees > 5e3)) run('trees', () => loadTrees(pr.id));
+  }
+}
+
+// ---------- Fil ouvert, projet actif, filtre ----------
+/** Fils de la liste : ceux du projet filtré, ou ceux de tous les projets, du plus récent au plus ancien. */
+function byPid(list: Thread[]): Map<string, string[]> {
+  const m = new Map<string, string[]>();
+  for (const t of list) m.set(t.pid, [...m.get(t.pid) ?? [], t.id]);
+  return m;
+}
+function listThreads(): Thread[] {
+  if (scope) return threads();
+  return projs().flatMap(pr => threads(pr.id === S.pid ? S : stFor(pr.id))).sort((a, b) => b.act - a.act);
+}
+/** Le projet du fil ouvert devient le projet actif (`S`, `p`) : tout le reste du Salon travaille sur lui, sans rien savoir du filtre. */
+function activate(pid: string): void {
+  const proj = model.byId(pid);
+  if (!root || !proj || (S.pid === pid && p?.id === pid)) return;
+  const ta = root.querySelector<HTMLTextAreaElement>('.sl-comp textarea');
+  if (ta && shown) drafts.set(shown, ta.value); // le brouillon du fil quitté est gardé avant que `reset` oublie sa clé
+  reset(pid); p = proj;
+  if (bridge.local() && !infra.knownServers(pid).length) void infra.list(proj).then(() => { if (root?.isConnected && p === proj) paint(); }).catch(() => undefined);
+}
+/** Règle le fil ouvert et le projet actif d'après le filtre : un projet filtré est actif ; avec « Tous », c'est le projet du fil retenu
+ *  (sinon, au choix automatique : celui qui travaille, puis celui qui attend une réponse, puis le plus récent). */
+function focus(): void {
+  if (!root) return;
+  if (scope && !model.byId(scope)) { scope = ''; keepScope(); }
+  if (scope) { if (S.pid !== scope) activate(scope); return; }
+  const all = listThreads();
+  const c = curAll;
+  if (c && c.id && !c.id.startsWith('run:') && !all.some(t => t.pid === c.pid && t.id === c.id) && stFor(c.pid).loaded) curAll = null;
+  if (!curAll || !model.byId(curAll.pid)) {
+    const vis = all.filter(t => t.group === 'work' || !archived.isArchived(t.pid, t.id));
+    const hit = vis.find(t => t.group === 'work') ?? vis.find(t => t.group === 'mine') ?? vis[0];
+    curAll = hit ? { pid: hit.pid, id: hit.id } : null; // en mémoire seulement : persisté au premier clic
+  }
+  if (!curAll) return;
+  if (S.pid !== curAll.pid) activate(curAll.pid);
+  chosen.set(curAll.pid, curAll.id);
+}
+/** Ouvre un fil (`id` vide = nouvelle consigne) de son projet : le projet du fil devient actif, quel que soit le filtre. */
+function select(pid: string, id: string): void {
+  choose(pid, id);
+  if (S.pid !== pid) activate(pid);
+  paint(); fetchThread(pid, id); void refresh();
+  if (id && !id.startsWith('run:') && mode !== '1') grid.show(pid, id);
+}
+/** Filtre posé depuis le Salon (puces, ⌥1…9) : un projet, ou '' pour tous. */
+function setScopeLive(x: string): void {
+  if (x === scope) return;
+  scope = x; keepScope(); moreOpen = false; paint(); void refresh();
+}
+/** Filtre posé de l'extérieur (barre latérale, palette) avant d'ouvrir le Salon. */
+export function setScope(x: string): void { scope = x && model.byId(x) ? x : ''; keepScope(); if (root?.isConnected) { paint(); void refresh(); } }
+/** Ouvre le Salon sur tous les projets, dans le mode donné (⇧⌘A et la palette : la grille de quatre). */
+export function openAll(m: Mode = '4'): void {
+  scope = ''; keepScope(); setMode(m, false);
+  const pid = p?.id ?? (() => { try { return localStorage.getItem('studio.salon.last') ?? ''; } catch { return ''; } })();
+  const to = model.byId(pid)?.id ?? projs()[0]?.id ?? '';
+  if (root?.isConnected) { paint(); void refresh(); } else void go(to, 'salon');
+}
+/** Fil ouvert (projet et fil) : la barre latérale s'en sert pour marquer la ligne choisie. */
+export const current = (): { pid: string; id: string; all: boolean } => ({ pid: S.pid, id: curId(), all: !scope });
+/** Mode du centre : un fil, deux côte à côte, quatre en grille, ou Auto (les agents qui travaillent ouvrent leur vue). */
+export type Mode = '1' | '2' | '4' | 'auto';
+const MODE = 'studio.salon.mode';
+let mode: Mode = ((): Mode => { try { const v = localStorage.getItem(MODE); return v === '2' || v === '4' || v === 'auto' ? v : '1'; } catch { return '1'; } })();
+let gridKey = '';
+const MODES: [Mode, string, string][] = [['1', '1', 'Un fil (⌘1)'], ['2', '2', 'Côte à côte (⌘2)'], ['4', '4', 'Grille de quatre (⌘4)'], ['auto', 'Auto', 'Ouvre d’office les agents qui travaillent']];
+const modesHTML = (): string => MODES.map(([k, l, t]) => `<button type="button" class="sl-mode-b${k === mode ? ' on' : ''}" data-sl="mode" data-m="${k}" aria-pressed="${k === mode}" title="${esc(t)}">${l}</button>`).join('');
+function setMode(m: Mode, repaint = true): void {
+  mode = m; try { localStorage.setItem(MODE, m); } catch { /* stockage bloqué */ }
+  if (repaint && root?.isConnected) paint();
+}
+/** Pose la grille embarquée (features/workspace.ts) quand le mode n'est pas « un fil » ; la retire sinon. */
+function syncMode(): void {
+  if (!root) return;
+  const multi = mode !== '1', box = root.querySelector<HTMLElement>('[data-sl-gridbox]');
+  root.classList.toggle('sl-multi', multi);
+  for (const b of root.querySelectorAll<HTMLElement>('[data-sl-modes]')) paintIfChanged(b, modesHTML());
+  if (!box) return;
+  if (!multi) { if (gridKey) { grid.stop(); box.replaceChildren(); gridKey = ''; } return; }
+  if (gridKey !== mode) { gridKey = mode; grid.mount(box, { layout: mode === '2' ? 2 : 4, auto: mode === 'auto' }); }
+}
+/** Puces du filtre : « Tous » puis un projet chacune (⌥0, ⌥1…⌥9), avec la pastille du projet. */
+function scopeHTML(): string {
+  const ps = projs(); if (ps.length < 2) return '';
+  const chip = (id: string, label: string, key: number): string => `<button type="button" class="sl-pjchip${scope === id ? ' on' : ''}" data-sl="scope" data-p="${esc(id)}" aria-pressed="${scope === id}" title="${esc(`${label}${key < 10 ? ` (⌥${key})` : ''}`)}">${id ? `<i style="--pj:${pjColor(id)}" aria-hidden="true"></i>` : ''}<span>${esc(label)}</span></button>`;
+  return chip('', 'Tous', 0) + ps.map((x, i) => chip(x.id, x.name, i + 1)).join('');
+}
+/** « Nouveau fil » : le projet se choisit au clavier (1…9, Entrée). Filtré sur un projet, c'est lui, sans question. */
+function newThread(anchor?: Element | null): void {
+  const to = (pid: string): void => {
+    if (mode !== '1') setMode('1', false);
+    select(pid, ''); if (root) need('.sl-comp textarea', root).focus();
+  };
+  if (scope) { to(scope); return; }
+  const ps = projs(); if (!ps.length) return;
+  if (ps.length === 1) { to(ps[0]?.id ?? ''); return; }
+  const dflt = (() => { try { return localStorage.getItem('studio.salon.last') ?? ''; } catch { return ''; } })() || p?.id || '';
+  const at = anchor ?? root;
+  if (!at) return;
+  menu(at, [{ label: 'Nouveau fil dans…' }, ...ps.slice(0, 9).map((x, i) => ({ label: x.name, hint: String(i + 1), checked: x.id === dflt, run: () => to(x.id) }))]);
+  const onKey = (e: KeyboardEvent): void => {
+    if (!document.querySelector('.menu-backdrop')) { document.removeEventListener('keydown', onKey, true); return; }
+    const k = Number(e.key), hit = ps[k - 1];
+    if (k >= 1 && k <= 9 && hit && !e.metaKey && !e.ctrlKey && !e.altKey) { e.preventDefault(); e.stopPropagation(); document.removeEventListener('keydown', onKey, true); document.querySelector<HTMLElement>('.menu-backdrop')?.dispatchEvent(new MouseEvent('mousedown', { bubbles: true })); to(hit.id); }
+  };
+  document.addEventListener('keydown', onKey, true);
 }
 
 // ---------- Les gens du fil ----------
@@ -344,9 +510,6 @@ const asks = (t: string): boolean => {
   const q = choices.parse(t); // des questions à choix (blocs studio-question) valent une question
   return q.questions.length > 0 || (q.text.trim().split(/\n{2,}/).pop() ?? '').includes('?');
 };
-/** La réponse finit par la ligne « Commit: … » (voir `agentMessage` de sessions.ts) : le travail est livré.
- *  Une question en fin de compte rendu (bloc studio-question compris) n'empêche alors pas de proposer la publication. */
-const ships = (t: string): boolean => /^[\s>*-]*`*commit\s*:/im.test(t);
 const TESTS = /\b(npm (run )?test|npm run (typecheck|e2e)|vitest|jest|pytest|go test|cargo test|swift test|xcodebuild test|phpunit|rspec)\b/;
 const VERB: Record<string, string> = { Read: 'lit', Grep: 'cherche dans', Glob: 'cherche', Edit: 'modifie', MultiEdit: 'modifie', Write: 'écrit', NotebookEdit: 'modifie', Bash: 'lance une commande', Agent: 'confie une tâche', Task: 'confie une tâche', WebSearch: 'cherche sur le web', WebFetch: 'lit une page' };
 /** Ce que fait un agent, en clair : « lit app.ts » (jamais la commande ni le chemin complet). */
@@ -511,10 +674,27 @@ function itemsOf(d: Detail, crew: Crew, board: BoardMsg[]): { items: Item[]; ask
   return { items: out, ask: lastText >= 0 && lastText === d.actions.length - 1 && asks(d.actions[lastText]?.text ?? '') };
 }
 
+/** PR précédentes de la copie (publiées depuis ce fil, branches livrées lues sur le Mac) : une ligne repliée, pas une carte. */
+function prsHTML(w: Worktree): string {
+  const seen = new Set<string>([w.branch]);
+  const rows: string[] = [];
+  for (const x of pub.past(p?.id ?? '', w.name)) {
+    if (seen.has(x.branch)) continue; seen.add(x.branch);
+    const h = w.history?.find(y => y.branch === x.branch);
+    rows.push(`<p><b>${esc(x.title)}</b> <code>${esc(x.branch)}</code> · ${h?.merged ? 'fusionnée' : 'en attente de fusion'}${x.links.map(l => ` · <a href="${esc(l.url)}" target="_blank" rel="noopener">${esc(l.label)}</a>`).join('')}</p>`);
+  }
+  for (const h of w.history ?? []) {
+    if (seen.has(h.branch)) continue; seen.add(h.branch);
+    rows.push(`<p><b>${esc(h.subject || h.branch)}</b> <code>${esc(h.branch)}</code> · ${h.merged ? 'fusionnée' : 'en attente de fusion'}</p>`);
+  }
+  return rows.length ? `<details class="sl-fold"><summary>${icon('pr')}<span>PR précédentes</span><small>${rows.length}</small>${icon('chevron')}</summary><div class="md">${rows.join('')}</div></details>` : '';
+}
+
 /** « Terminal dans sa copie » : seulement si le tiroir de terminaux est branché (app Mac, voir `onTerminal`). */
 const termBtn = (wt: string): string => termHook ? `<button class="btn btn-ghost" data-sl="term" data-wt="${wt}" title="Ouvre un terminal dans la copie de l’agent">${icon('terminal')}Terminal dans sa copie</button>` : '';
 /** Carte « résultat » d'après l'état de la copie de l'agent : à publier, PR ouverte, fusionné.
- *  L'agent attend une réponse (`ask`) sans avoir écrit sa ligne « Commit: » (`ships`) : on ne propose pas encore de publier. */
+ *  Jamais de carte à publier tant que l'agent attend une réponse (`ask`). La PR suit la BRANCHE de la copie : une copie repartie sur
+ *  une nouvelle branche n'a plus la carte de l'ancienne ; les précédentes sont une ligne repliée (`prsHTML`). */
 function resultHTML(t: Thread, d: Detail, ask: boolean, agent: string): string {
   const wt = d.worktree || t.s.worktree, w = wt ? S.trees.find(x => x.name === wt) : undefined;
   if (!w) return '';
@@ -522,13 +702,16 @@ function resultHTML(t: Thread, d: Detail, ask: boolean, agent: string): string {
   const title = w.subject || (t.s.firstPrompt ? oneLine(t.s.firstPrompt, 80) : '') || 'Le travail de l’équipe';
   const counts = [n ? `${n} fichier${n > 1 ? 's' : ''}` : '', lines && (lines.add || lines.del) ? `+${lines.add} −${lines.del}` : ''].filter(Boolean);
   // « Publier la PR » ouvre la carte de publication à la place de celle-ci (pubcard.ts), même si l'équipe s'est remise au travail.
-  if (p && pub.shown(p.id, w.name, st === 'merged')) return pub.html(p.id, w.name, { title, meta: counts.map(esc).join(' · '), files: d.files ?? t.s.files, agent });
+  if (p && pub.shown(p.id, w.name, st === 'merged', w)) return pub.html(p.id, w.name, { title, meta: counts.map(esc).join(' · '), files: d.files ?? t.s.files, agent });
   if (t.group === 'work') return '';
   const meta = [...counts, w.branch].filter(Boolean).map(esc).join(' · ');
   const a = esc(w.name);
   const all = d.files ?? t.s.files, fl = all.length ? `<details class="sl-files"><summary>${icon('chevron')}<span>Fichiers</span></summary><div>${all.slice(0, 14).map(f => `<code title="${esc(f)}">${esc(shortPath(f))}</code>`).join('')}${all.length > 14 ? `<small>+${all.length - 14}</small>` : ''}</div></details>` : '';
-  if (st === 'review' && ask && !ships(d.actions[d.actions.length - 1]?.text ?? '')) return '';
+  if (st === 'review' && (ask || waits(t))) return ''; // l'agent attend une réponse : rien à publier tant qu'il n'a pas fini
   if (st === 'review') return `<div class="sl-card res"><span class="sl-pill" style="--c:var(--c-green)">prêt à publier</span><div class="sl-card-t"><b>${esc(title)}</b>${meta ? `<small>${meta}</small>` : ''}${fl}</div><div class="sl-card-a">${termBtn(a)}<button class="btn" data-sl="review" data-wt="${a}">Relire</button><button class="btn btn-primary" data-sl="publish" data-wt="${a}">${icon('upload')}Publier la PR</button></div></div>`;
+  // Étape « PR » héritée de la dernière branche livrée (la copie est repartie sur une autre, sans commit) : rien à montrer.
+  if (st === 'pr' && !w.pushed && !(w.sisters ?? []).some(x => x.pushed && !x.merged)) return '';
+  if (st === 'pr' && w.pushed && !w.pr) return `<div class="sl-card res"><span class="sl-pill" style="--c:var(--c-green)">branche poussée</span><div class="sl-card-t"><b>${esc(title)}</b><small>Sans pull request${meta ? ` · ${meta}` : ''}</small></div><div class="sl-card-a">${termBtn(a)}<button class="btn btn-primary" data-sl="pr" data-wt="${a}">${icon('github')}Ouvrir la PR</button></div></div>`;
   if (st === 'pr') return `<div class="sl-card res"><span class="sl-pill" style="--c:var(--c-blue)">PR ouverte</span><div class="sl-card-t"><b>${esc(title)}</b><small>En attente de fusion${meta ? ` · ${meta}` : ''}</small></div><div class="sl-card-a">${termBtn(a)}<button class="btn" data-sl="pr" data-wt="${a}">${icon('pr')}Voir la PR</button></div></div>`;
   // Fusionné : la carte suit la livraison en direct (vérifications sur la branche principale, release), voir `flux.deliveryHTML`.
   if (st === 'merged') {
@@ -608,6 +791,8 @@ function blocksOf(t: Thread, d: Detail | undefined, crew: Crew): { blocks: Block
     blocks.push({ key: `q|${q.id}`, html: msgHTML(crew.me, ms(q.at), plain(q.text) + attach.galleryHTML(q.images), { cls: 'queued', tag: `${icon('history')}en attente` }) });
   blocks.push(...pending(id, [...d.actions.filter(a => a.kind === 'prompt').slice(-5), ...queued], crew));
   if (work) blocks.push({ key: 'working', html: typing(crew, d) });
+  const wtc = d.worktree || t.s.worktree, wc = wtc ? S.trees.find(x => x.name === wtc) : undefined, prs = wc ? prsHTML(wc) : '';
+  if (prs) blocks.push({ key: 'prs', html: prs });
   const res = resultHTML(t, d, ask, crew.main.name);
   if (res) blocks.push({ key: 'result', html: res });
   return { blocks, ask };
@@ -690,7 +875,7 @@ const composeSource: compose.Source = {
 
 // ---------- Pièces de la page ----------
 /** Un fil au travail n'est jamais caché, même archivé. */
-const isArch = (t: Thread): boolean => t.group !== 'work' && archived.isArchived(S.pid, t.id);
+const isArch = (t: Thread): boolean => t.group !== 'work' && archived.isArchived(t.pid, t.id);
 /** Conversation OpenAI Codex : lue sur ce Mac, reprise dans le Terminal ou l'app Codex (pas de réponse depuis Studio). */
 const isCodex = (t: Thread | undefined): boolean => t?.s.engine === 'codex';
 const OLD_DAYS = 7;
@@ -699,7 +884,7 @@ const FILTS: [Filt, string, (t: Thread) => boolean][] = [
   ['all', 'Tous', t => !isArch(t)], ['work', 'En cours', t => t.group === 'work'], ['mine', 'À toi', t => t.group === 'mine' && !isArch(t)],
   ['done', 'Terminés', t => t.group === 'recent' && !isArch(t)], ['codex', 'Codex', t => isCodex(t) && !isArch(t)], ['arch', 'Archivés', isArch],
 ];
-const matches = (t: Thread, q: string): boolean => !q || fold([nameOf(t.s), t.s.firstPrompt ?? '', t.s.lastPrompt, t.s.branch, t.s.worktree, isCodex(t) ? `codex ${t.s.sub ?? ''}` : ''].join(' ')).includes(q);
+const matches = (t: Thread, q: string): boolean => !q || fold([scope ? '' : model.byId(t.pid)?.name ?? '', nameOf(t.s), t.s.firstPrompt ?? '', t.s.lastPrompt, t.s.branch, t.s.worktree, isCodex(t) ? `codex ${t.s.sub ?? ''}` : ''].join(' ')).includes(q);
 function filtHTML(th: Thread[]): string {
   return FILTS.map(([k, l, f]) => { const n = th.filter(f).length; return k !== 'all' && k !== filt && !n ? '' : `<button type="button" class="sl-chip${k === filt ? ' on' : ''}" data-sl="filt" data-f="${k}" aria-pressed="${k === filt}">${l}${k === 'all' ? '' : `<span>${n}</span>`}</button>`; }).join('');
 }
@@ -708,34 +893,34 @@ type Lane = 'ask' | 'work' | 'ready' | 'done';
 function laneOf(t: Thread): Lane {
   if (t.group === 'work') return 'work';
   if (t.group === 'recent') return 'done';
-  const w = t.s.worktree ? S.trees.find(x => x.name === t.s.worktree) : undefined;
+  const w = t.s.worktree ? stOf(t).trees.find(x => x.name === t.s.worktree) : undefined;
   return w && copyStage(w) === 'review' && !waits(t) ? 'ready' : 'ask';
 }
 /** La dernière réponse de l'agent pose une question : le fil attend l'utilisateur, même si sa copie a déjà des changements. */
 function waits(t: Thread): boolean {
-  const d = S.detail.get(t.id), last = d?.actions[d.actions.length - 1];
-  return !!last && last.kind !== 'prompt' && !last.kind.startsWith('tool:') && asks(last.text) && !ships(last.text);
+  const d = stOf(t).detail.get(t.id), last = d?.actions[d.actions.length - 1];
+  return !!last && last.kind !== 'prompt' && !last.kind.startsWith('tool:') && asks(last.text);
 }
 /** Seconde ligne d'un fil : ce que l'agent fait à l'instant, ou ce qu'il attend de toi. Rien pour un fil fini. */
 function subLine(t: Thread, lane: Lane): string {
-  const d = S.detail.get(t.id);
+  const d = stOf(t).detail.get(t.id);
   if (lane === 'work') { const last = [...(d?.actions ?? [])].reverse().find(a => a.kind.startsWith('tool:') && doing(a.kind, a.text)); return last ? doing(last.kind, last.text) : 'au travail'; }
   if (lane === 'ready') return 'prêt à publier';
   if (lane !== 'ask') return '';
-  if (S.runs.some(r => (r.session === t.id || `run:${r.run}` === t.id) && r.status === 'error')) return 'arrêté sur une erreur';
+  if (stOf(t).runs.some(r => (r.session === t.id || `run:${r.run}` === t.id) && r.status === 'error')) return 'arrêté sur une erreur';
   return waits(t) ? 'attend ta réponse' : 'nouveau message';
 }
 function listHTML(th: Thread[], id: string): string {
-  if (!S.loaded && !th.length) return '<p class="sl-empty-s"><span class="spin"></span>Lecture des fils…</p>';
+  if (!th.length && !(scope ? S.loaded : projs().some(x => stFor(x.id).loaded))) return '<p class="sl-empty-s"><span class="spin"></span>Lecture des fils…</p>';
   const arch = filt === 'arch';
-  const row = (t: Thread): string => { const lane = laneOf(t), sub = subLine(t, lane); return `<div class="sl-row${t.id === id ? ' cur' : ''}${sub ? ' two' : ''}" data-id="${esc(t.id)}"><button type="button" class="sl-pick" data-sl="pick" data-id="${esc(t.id)}"${t.id === id ? ' aria-current="true"' : ''} title="${esc(nameOf(t.s))}"><i class="sl-dot ${lane}" aria-hidden="true"></i><span class="sl-row-b"><span class="sl-row-t">${esc(nameOf(t.s))}</span>${sub ? `<small class="sl-row-s">${esc(sub)}</small>` : ''}</span>${isCodex(t) ? `<span class="sl-tag" title="${esc(`Codex · ${t.s.sub ?? ''}`)}">Codex</span>` : ''}<time>${esc(rel(t.act))}</time></button>${t.group === 'work' || t.id.startsWith('run:') ? '' : arch
-    ? `<button type="button" class="sl-x" data-sl="unarch" data-id="${esc(t.id)}" title="Remettre dans la liste" aria-label="Remettre dans la liste">${icon('restore')}</button>`
-    : `<button type="button" class="sl-x" data-sl="arch" data-id="${esc(t.id)}" title="Archiver (rien n’est effacé)" aria-label="Archiver ce fil">${icon('inbox')}</button>`}</div>`; };
+  const row = (t: Thread): string => { const lane = laneOf(t), sub = subLine(t, lane), on = t.pid === S.pid && t.id === id, pj = scope ? '' : model.byId(t.pid)?.name ?? ''; return `<div class="sl-row${on ? ' cur' : ''}${sub || pj ? ' two' : ''}"${pj ? ` style="--pj:${pjColor(t.pid)}"` : ''} data-id="${esc(t.id)}" data-pid="${esc(t.pid)}"><button type="button" class="sl-pick" data-sl="pick" data-id="${esc(t.id)}" data-pid="${esc(t.pid)}"${on ? ' aria-current="true"' : ''} title="${esc(nameOf(t.s))}"><i class="sl-dot ${lane}" aria-hidden="true"></i><span class="sl-row-b"><span class="sl-row-t">${esc(nameOf(t.s))}</span>${sub || pj ? `<small class="sl-row-s">${pj ? `<i class="sl-pjdot" style="--pj:${pjColor(t.pid)}" aria-hidden="true"></i><b>${esc(pj)}</b>${sub ? ' · ' : ''}` : ''}${esc(sub)}</small>` : ''}</span>${isCodex(t) ? `<span class="sl-tag" title="${esc(`Codex · ${t.s.sub ?? ''}`)}">Codex</span>` : ''}<time>${esc(rel(t.act))}</time></button>${t.group === 'work' || t.id.startsWith('run:') ? '' : arch
+    ? `<button type="button" class="sl-x" data-sl="unarch" data-id="${esc(t.id)}" data-pid="${esc(t.pid)}" title="Remettre dans la liste" aria-label="Remettre dans la liste">${icon('restore')}</button>`
+    : `<button type="button" class="sl-x" data-sl="arch" data-id="${esc(t.id)}" data-pid="${esc(t.pid)}" title="Archiver (rien n’est effacé)" aria-label="Archiver ce fil">${icon('inbox')}</button>`}</div>`; };
   const grp = (title: string, list: Thread[], extra = ''): string => list.length ? `<section class="sl-grp"><h4>${title}<span>${list.length}</span></h4>${list.map(row).join('')}${extra}</section>` : '';
   const q = fold(query.trim()), f = FILTS.find(x => x[0] === filt)?.[2] ?? FILTS[0][2], shownTh = th.filter(t => f(t) && matches(t, q));
   const old = oldOnes(th).length;
   const foot = arch ? (shownTh.length > 1 ? `<div class="sl-foot"><button type="button" class="sl-more" data-sl="unarch-all">Tout remettre dans la liste</button></div>` : '')
-    : `<div class="sl-foot">${old && !q ? `<button type="button" class="sl-more" data-sl="tidy" title="Les fils terminés depuis plus de ${OLD_DAYS} jours passent dans « Archivés »">${icon('inbox')}<span>Archiver les fils de plus de ${OLD_DAYS} jours (${old})</span></button>` : ''}<button type="button" class="sl-more" data-sl="clean" title="Choisir des conversations terminées à supprimer pour de bon">${icon('trash')}<span>Supprimer des fils…</span></button></div>`;
+    : `<div class="sl-foot">${old && !q ? `<button type="button" class="sl-more" data-sl="tidy" title="Les fils terminés depuis plus de ${OLD_DAYS} jours passent dans « Archivés »">${icon('inbox')}<span>Archiver les fils de plus de ${OLD_DAYS} jours (${old})</span></button>` : ''}${scope ? `<button type="button" class="sl-more" data-sl="clean" title="Choisir des conversations terminées à supprimer pour de bon">${icon('trash')}<span>Supprimer des fils…</span></button>` : ''}</div>`;
   if (!shownTh.length) return `<p class="sl-empty-s">${q ? 'Aucun fil ne correspond.' : arch ? 'Aucun fil archivé.' : 'Aucun fil pour l’instant.'}</p>${q || arch ? '' : foot}`;
   // Codex : un groupe par sous-projet (dépôt ou sous-dossier où le fil a tourné), comme dans l'app Codex.
   if (filt === 'codex' && !q) { const subs = [...new Set(shownTh.map(t => t.s.sub || 'Projet'))]; return subs.map(n => grp(esc(n), shownTh.filter(t => (t.s.sub || 'Projet') === n))).join('') + foot; }
@@ -744,14 +929,14 @@ function listHTML(th: Thread[], id: string): string {
   const lane = (l: Lane): Thread[] => shownTh.filter(t => laneOf(t) === l), rec = lane('done');
   const more = rec.length > MORE ? `<button type="button" class="sl-more" data-sl="more">${moreOpen ? 'Moins' : `${rec.length - MORE} de plus`}</button>` : '';
   // Par urgence (28 nov. 2026) : ce qui t'attend d'abord, puis ce qui travaille, ce qui est prêt, ce qui est fini.
-  return grp('À toi', lane('ask')) + grp('En cours', lane('work')) + grp('Prêts à publier', lane('ready')) + grp('Terminés', moreOpen ? rec : rec.slice(0, MORE), more) + foot;
+  return grp('À toi', lane('ask')) + grp('Au travail', lane('work')) + grp('Prêts à publier', lane('ready')) + grp('Récents', moreOpen ? rec : rec.slice(0, MORE), more) + foot;
 }
 type Mood = 'work' | 'ask' | 'ready' | 'done';
 const MOOD: Record<Mood, [string, string]> = { work: ['au travail', 'amber'], ask: ['attend ta réponse', 'orange'], ready: ['prêt à publier', 'green'], done: ['terminé', 'gray'] };
 function moodOf(t: Thread, ask: boolean): Mood {
   if (t.group === 'work') return 'work';
   if (ask && waits(t)) return 'ask';
-  const w = t.s.worktree ? S.trees.find(x => x.name === t.s.worktree) : undefined;
+  const w = t.s.worktree ? stOf(t).trees.find(x => x.name === t.s.worktree) : undefined;
   return w && copyStage(w) === 'review' ? 'ready' : 'done';
 }
 /** Bascule Discussion | Design, et « Outils » du projet (menu de la fiche projet, `data-pj`). */
@@ -997,7 +1182,8 @@ let glideEnd = 0;
 let resSig = '';
 function paint(): void {
   if (!root || !p) return;
-  const th = threads(), id = curId(th), cur = th.find(t => t.id === id), d = id ? S.detail.get(id) : undefined;
+  focus(); syncMode();
+  const th = threads(), all = listThreads(), id = curId(th), cur = th.find(t => t.id === id), d = id ? S.detail.get(id) : undefined;
   // Choix automatique : on s'y tient (en mémoire seulement), sinon la vue saute vers chaque fil qui se met à bouger.
   if (id && S.loaded && !chosen.has(p.id)) chosen.set(p.id, id);
   const feed = need('[data-sl-feed]', root), ta = need<HTMLTextAreaElement>('.sl-comp textarea', root), key = `${p.id}/${id}`; pin(feed);
@@ -1014,9 +1200,11 @@ function paint(): void {
     feed.classList.remove('sl-enter'); void feed.offsetWidth; feed.classList.add('sl-enter');
   }
   const list = need('[data-sl-list]', root), tops = rowTops(list);
-  if (paintIfChanged(list, listHTML(th, id))) glide(list, tops);
-  paintIfChanged(need('[data-sl-filt]', root), filtHTML(th));
-  const nb = need('[data-sl-n]', root), nt = String(th.filter(t => !isArch(t)).length); if (nb.textContent !== nt) nb.textContent = nt;
+  if (paintIfChanged(list, listHTML(all, id))) glide(list, tops);
+  paintIfChanged(need('[data-sl-filt]', root), filtHTML(all));
+  paintIfChanged(need('[data-sl-scope]', root), scopeHTML());
+  for (const b of root.querySelectorAll<HTMLElement>('[data-sl-projbtn]')) paintIfChanged(b, b.classList.contains('sl-proj-mini') ? projIcons.tile(p) : scope ? `${projIcons.tile(p)}<span>${esc(p.name)}</span>${icon('chevron')}` : `<i class="sl-all" aria-hidden="true">${icon('star')}</i><span>Tous les projets</span>${icon('chevron')}`);
+  const nb = need('[data-sl-n]', root), nt = String(all.filter(t => !isArch(t)).length); if (nb.textContent !== nt) nb.textContent = nt;
   let ask = false, crew: Crew | null = null, blocks: Block[];
   if (cur) { crew = crewOf(d?.subagents ?? [], d?.models ?? cur.s.models, isCodex(cur)); const r = blocksOf(cur, d, crew); blocks = r.blocks; ask = r.ask; }
   else if (opening?.pid === p.id) { const c0 = crewOf([], []); blocks = [{ key: `me|p|${opening.at}`, html: msgHTML(c0.me, opening.at, plain(opening.text) + picsNote(opening.pics), { cls: 'sending', tag: 'envoi…' }) }, { key: 'working', html: typing(c0, undefined) }]; }
@@ -1300,23 +1488,28 @@ function bind(r: HTMLElement): void {
       ta.value = t.dataset.text ?? ''; if (m) m.value = t.dataset.mode ?? 'edit';
       grow(ta); ta.focus(); ta.setSelectionRange(ta.value.length, ta.value.length); drafts.set(shown, ta.value); ready(); showAuto(); return;
     }
-    if (act === 'pick') { const id = t.dataset.id ?? ''; choose(pid, id); paint(); fetchThread(pid, id); void refresh(); }
-    else if (act === 'new') { choose(pid, ''); paint(); need('.sl-comp textarea', r).focus(); }
+    // Les actions sur un fil valent pour le projet du fil (`data-pid`), pas pour le filtre.
+    const fp = t.dataset.pid || pid;
+    if (act === 'pick') select(fp, t.dataset.id ?? '');
+    else if (act === 'new') newThread(t);
+    else if (act === 'scope') setScopeLive(t.dataset.p ?? '');
+    else if (act === 'mode') { setMode((t.dataset.m ?? '1') as Mode); }
     else if (act === 'more') { moreOpen = !moreOpen; paint(); }
     else if (act === 'filt') { filt = (t.dataset.f ?? 'all') as Filt; moreOpen = false; paint(); }
     else if (act === 'arch' || act === 'unarch') {
       const id = t.dataset.id ?? '';
-      if (act === 'arch') { archived.archive(pid, [id]); toast('Fil archivé', { label: 'Annuler', run: () => archived.restore(pid, [id]) }); }
-      else { archived.restore(pid, [id]); toast('Fil remis dans la liste'); }
+      if (act === 'arch') { archived.archive(fp, [id]); toast('Fil archivé', { label: 'Annuler', run: () => archived.restore(fp, [id]) }); }
+      else { archived.restore(fp, [id]); toast('Fil remis dans la liste'); }
       // Le fil ouvert vient d'être archivé : on passe au suivant (choix automatique).
-      if (act === 'arch' && chosen.get(pid) === id) unchoose(pid);
+      if (act === 'arch' && chosen.get(fp) === id) unchoose(fp);
       paint();
     }
-    else if (act === 'unarch-all') { archived.restore(pid, threads().filter(isArch).map(x => x.id)); filt = 'all'; toast('Fils remis dans la liste'); paint(); }
+    else if (act === 'unarch-all') { for (const [x, ids] of byPid(listThreads().filter(isArch))) archived.restore(x, ids); filt = 'all'; toast('Fils remis dans la liste'); paint(); }
     else if (act === 'tidy') {
-      const ids = oldOnes(threads()).map(x => x.id);
-      archived.archive(pid, ids); if (ids.includes(chosen.get(pid) ?? '')) unchoose(pid); paint();
-      toast(`${ids.length} fil${ids.length > 1 ? 's' : ''} archivé${ids.length > 1 ? 's' : ''}`, { label: 'Annuler', run: () => archived.restore(pid, ids) });
+      const groups = byPid(oldOnes(listThreads())); let n = 0;
+      for (const [x, ids] of groups) { archived.archive(x, ids); n += ids.length; if (ids.includes(chosen.get(x) ?? '')) unchoose(x); }
+      paint();
+      toast(`${n} fil${n > 1 ? 's' : ''} archivé${n > 1 ? 's' : ''}`, { label: 'Annuler', run: () => { for (const [x, ids] of groups) archived.restore(x, ids); } });
     }
     else if (act === 'clean') cleanUp(p);
     else if (act === 'limits') { t.setAttribute('disabled', ''); void quota.limits('enable').then(paint); }
@@ -1333,14 +1526,16 @@ function bind(r: HTMLElement): void {
   // Survol d'un fil pas encore lu : sa conversation est lue d'avance, le clic l'affiche sans attente.
   r.addEventListener('pointerover', e => {
     const row = target(e).closest<HTMLElement>('.sl-row[data-id]'), id = row?.dataset.id ?? '';
-    if (p && id && !S.detail.has(id)) fetchThread(p.id, id);
+    const rp = row?.dataset.pid || p?.id || '';
+    if (rp && id && !stFor(rp).detail.has(id)) fetchThread(rp, id);
   });
   // Clic droit sur un fil : le même menu que dans la barre latérale (renommer, archiver, publier, supprimer…).
   r.addEventListener('contextmenu', e => {
     const row = target(e).closest<HTMLElement>('.sl-row[data-id]'), id = row?.dataset.id ?? '';
-    if (!p || !id || id.startsWith('run:')) return;
-    e.preventDefault(); const pid = p.id;
-    sideMenu({ x: e.clientX, y: e.clientY }, p, id, '', () => { choose(pid, id); paint(); fetchThread(pid, id); });
+    const pid = row?.dataset.pid || p?.id || '', pr = model.byId(pid);
+    if (!pr || !id || id.startsWith('run:')) return;
+    e.preventDefault();
+    sideMenu({ x: e.clientX, y: e.clientY }, pr, id, '', () => select(pid, id));
   });
   r.addEventListener('input', e => { const q = target(e); if (q instanceof HTMLInputElement && q.matches('[data-sl-q]')) { query = q.value; paint(); return; } });
   r.addEventListener('input', e => { const t = target(e); if (p && pub.input(t, p.id)) return; if (t instanceof HTMLTextAreaElement) { grow(t); showAuto(); ready(); if (p) drafts.set(shown || `${p.id}/${curId()}`, t.value); } });
@@ -1374,13 +1569,19 @@ function bind(r: HTMLElement): void {
   });
   // Raccourcis du Salon, hors des champs : « / » cherche, ⌥N nouveau fil, ⌥↑ / ⌥↓ fil précédent ou suivant.
   document.addEventListener('keydown', e => {
-    if (!r.isConnected || !p || e.metaKey || e.ctrlKey) return;
+    if (!r.isConnected || !p) return;
     const el = e.target as HTMLElement | null, typing = !!el?.closest('input, textarea, select, [contenteditable]');
+    // ⌘1 un fil, ⌘2 côte à côte, ⌘4 grille de quatre.
+    if (e.metaKey && !e.ctrlKey && !e.altKey && !e.shiftKey && (e.key === '1' || e.key === '2' || e.key === '4')) { e.preventDefault(); setMode(e.key); return; }
+    if (e.metaKey || e.ctrlKey) return;
     if (e.key === '/' && !typing && !e.altKey) { e.preventDefault(); r.querySelector<HTMLInputElement>('[data-sl-q]')?.focus(); return; }
     if (e.key === 'Escape' && wide && !typing) { e.preventDefault(); wide = false; paint(); return; }
     if (colTab === 'look' && teamShown(r) && !typing && !e.altKey) { const d0 = S.detail.get(curId()), c0 = d0 ? crewOf(d0.subagents ?? [], d0.models ?? []) : null; if (design.key(e, shotsOf(d0, c0))) { e.preventDefault(); paint(); return; } }
     if (!e.altKey) return;
-    if (e.code === 'KeyN') { e.preventDefault(); choose(p.id, ''); paint(); need('.sl-comp textarea', r).focus(); return; }
+    if (e.code === 'KeyN') { e.preventDefault(); newThread(r.querySelector('[data-sl="new"]')); return; }
+    // ⌥0 tous les projets, ⌥1…⌥9 un projet.
+    const dg = /^Digit(\d)$/.exec(e.code);
+    if (dg && !typing) { const k = Number(dg[1]), pr = k ? projs()[k - 1] : null; if (!k || pr) { e.preventDefault(); setScopeLive(pr?.id ?? ''); } return; }
     if (typing || (e.key !== 'ArrowUp' && e.key !== 'ArrowDown')) return;
     const rows = [...r.querySelectorAll<HTMLElement>('[data-sl-list] .sl-pick')], i = rows.findIndex(x => x.getAttribute('aria-current') === 'true');
     const next = rows[e.key === 'ArrowUp' ? Math.max(0, i - 1) : Math.min(rows.length - 1, i + 1)];
@@ -1399,7 +1600,9 @@ export function init(open: (pid: string, tab: string) => Promise<void>): void { 
 /** Fil choisi dans le Salon du projet (barre latérale). */
 export const chosenThread = (pid: string): string => chosen.get(pid) ?? '';
 export function openThread(pid: string, session: string): void {
+  if (scope && scope !== pid) { scope = pid; keepScope(); }
   choose(pid, session);
+  if (mode !== '1') setMode('1', false);
   if (root?.isConnected && p?.id === pid) { paint(); fetchThread(pid, session); void refresh(); } // Salon déjà à l'écran : il suit tout de suite
   void go(pid, 'salon');
 }
@@ -1420,6 +1623,7 @@ export async function prefill(pid: string, thread: string, text: string): Promis
   const ta = root?.isConnected && p?.id === pid ? root.querySelector<HTMLTextAreaElement>('.sl-comp textarea') : null;
   if (ta && shown === key) { ta.value = join(ta.value); drafts.set(key, ta.value); }
   else { if (ta && shown) drafts.set(shown, ta.value); drafts.set(key, join(drafts.get(key))); }
+  if (scope && scope !== pid) { scope = pid; keepScope(); }
   choose(pid, thread);
   await go(pid, 'salon');
   if (!root?.isConnected || p?.id !== pid) return;
@@ -1455,6 +1659,7 @@ function sizes(box: HTMLElement): void {
 /** Montre `url` (un port local vu dans un terminal) dans la vue Design du Salon. Faux si l'adresse n'est pas locale. */
 export function showPreview(pid: string, url: string): boolean {
   if (!design.preview(pid, url)) return false;
+  if (scope && scope !== pid) { scope = pid; keepScope(); }
   colTab = 'look'; keepTab(); if (root?.isConnected) showCol(root);
   if (root?.isConnected && p?.id === pid) paint(); else void go(pid, 'salon');
   return true;
@@ -1467,20 +1672,23 @@ export function showPreview(pid: string, url: string): boolean {
  *  d'Ariane en haut (refusé le 28 nov. 2026) : la barre ne porte que le titre du fil, et la tuile du projet liste repliée. */
 export function mount(box: HTMLElement, proj: Project, o: { openTech: (session: string) => void; bar?: string; openNote?: (id: string) => void; openSkills?: () => void }): void {
   stop();
-  if (S.pid !== proj.id) reset(proj.id);
-  p = proj; root = box; openTech = o.openTech; openNote = o.openNote ?? (() => undefined); openSkills = o.openSkills ?? (() => undefined); shown = '';
+  // Le filtre décide du projet affiché : la page d'un projet n'écrase pas un filtre « Tous » ; un projet filtré l'emporte sur la page.
+  const start0 = scope ? model.byId(scope) ?? proj : proj;
+  if (S.pid !== start0.id) reset(start0.id);
+  proj = start0; p = proj; root = box; openTech = o.openTech; openNote = o.openNote ?? (() => undefined); openSkills = o.openSkills ?? (() => undefined); shown = '';
   // Serveurs du projet : lus une fois par montage (sur ce Mac), pour proposer « Où travailler » à un nouveau fil.
   if (bridge.local() && !infra.knownServers(proj.id).length) void infra.list(proj).then(() => { if (root === box && box.isConnected) paint(); }).catch(() => undefined);
-  box.innerHTML = `<aside class="sl-side" aria-label="Fils du projet"><div class="sl-side-h"><button type="button" class="sl-proj" data-pj="proj-menu" aria-haspopup="menu" title="Changer de projet">${projIcons.tile(proj)}<span>${esc(proj.name)}</span>${icon('chevron')}</button><span class="sl-n" data-sl-n title="Fils du projet"></span></div><button type="button" class="sl-add" data-sl="new" title="Nouveau fil (⌥N)"><i aria-hidden="true">${icon('plus')}</i><span>Nouveau fil</span></button><label class="sl-q">${icon('search')}<input type="search" data-sl-q placeholder="Chercher un fil…" aria-label="Chercher un fil" value="${esc(query)}"><kbd aria-hidden="true">/</kbd></label><div class="sl-filt" data-sl-filt role="toolbar" aria-label="Filtrer les fils"></div><div class="sl-list" data-sl-list></div><div class="sl-side-cons" data-sl-cons></div></aside>
-    <section class="sl-center"><header class="sl-top">${o.bar ?? ''}<button type="button" class="sl-proj sl-proj-mini" data-pj="proj-menu" aria-haspopup="menu" title="Changer de projet" aria-label="Changer de projet">${projIcons.tile(proj)}</button><div class="sl-head" data-sl-head></div></header><i class="sl-live" data-sl-live aria-hidden="true"></i><div class="sl-feed" data-sl-feed role="log" aria-live="polite" aria-label="Discussion"></div><button type="button" class="sl-down" data-sl="down" data-sl-down hidden>Nouveaux messages ${icon('chevron')}</button>
+  box.innerHTML = `<aside class="sl-side" aria-label="Fils du projet"><div class="sl-side-h"><button type="button" class="sl-proj" data-pj="proj-menu" data-sl-projbtn aria-haspopup="menu" title="Changer de projet">${projIcons.tile(proj)}<span>${esc(proj.name)}</span>${icon('chevron')}</button><span class="sl-n" data-sl-n title="Fils"></span></div><div class="sl-scope" data-sl-scope role="toolbar" aria-label="Filtrer par projet"></div><button type="button" class="sl-add" data-sl="new" title="Nouveau fil (⌥N)"><i aria-hidden="true">${icon('plus')}</i><span>Nouveau fil</span></button><label class="sl-q">${icon('search')}<input type="search" data-sl-q placeholder="Chercher un fil…" aria-label="Chercher un fil" value="${esc(query)}"><kbd aria-hidden="true">/</kbd></label><div class="sl-filt" data-sl-filt role="toolbar" aria-label="Filtrer les fils"></div><div class="sl-list" data-sl-list></div><div class="sl-side-cons" data-sl-cons></div></aside>
+    <section class="sl-center"><header class="sl-top">${o.bar ?? ''}<button type="button" class="sl-proj sl-proj-mini" data-pj="proj-menu" data-sl-projbtn aria-haspopup="menu" title="Changer de projet" aria-label="Changer de projet">${projIcons.tile(proj)}</button><div class="sl-head" data-sl-head></div><div class="sl-modes" data-sl-modes role="group" aria-label="Affichage"></div></header><i class="sl-live" data-sl-live aria-hidden="true"></i><div class="sl-feed" data-sl-feed role="log" aria-live="polite" aria-label="Discussion"></div><button type="button" class="sl-down" data-sl="down" data-sl-down hidden>Nouveaux messages ${icon('chevron')}</button>
       <form class="sl-comp" autocomplete="off"><div class="sl-drop" aria-hidden="true">${icon('upload')}<span>Dépose tes images ici</span></div><textarea rows="1" aria-label="Ton message" placeholder="Dis à l’équipe ce que tu veux faire…"></textarea>${attach.stripHTML()}
         <div class="sl-comp-row"><label class="sl-mode" data-sl-mode hidden><select name="mode" aria-label="Mode"><option value="edit">Modifier</option><option value="read">Analyser</option></select></label><select name="machine" class="sl-machine" aria-label="Où travailler" title="Où l’équipe travaille : sur ce Mac, ou sur un serveur du projet, dans une copie isolée du dépôt distant" hidden></select><select name="model" aria-label="Modèle" title="Modèle de l’agent principal. Auto : le plus économe qui suffit au message">${models(tuneFor('').model)}</select><select name="effort" aria-label="Niveau d’effort" title="Plus l’effort est élevé, plus l’agent réfléchit, et plus il consomme">${EFFORTS.map(([v, l]) => `<option value="${v}">${esc(l)}</option>`).join('')}</select><button type="button" class="sl-auto" data-sl="routes" data-sl-auto hidden></button><span class="sl-hint" data-sl-hint></span><span class="sl-keys" aria-hidden="true"><span><kbd>↵</kbd> <span>envoyer</span></span><span><kbd>@</kbd> <span>agent</span></span><span><kbd>[[</kbd> <span>note</span></span><span><kbd>/</kbd> <span>commande</span></span></span>${attach.buttonHTML()}<button type="submit" class="btn btn-primary sl-send" data-sl-send><svg class="ic" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 19V5M6 11l6-6 6 6"/></svg><span>Envoyer</span></button></div></form><p class="sl-codex" data-sl-codex hidden>${icon('terminal')}<span>Conversation Codex : reprends-la dans le Terminal ou dans l’app Codex.</span></p></section>
-    <aside class="sl-now" data-sl-now aria-label="En ce moment"><div class="sl-colgrip" data-sl-colgrip role="separator" aria-orientation="vertical" aria-label="Largeur de la colonne" title="Glisser pour régler la largeur · double-clic : par défaut" tabindex="0"></div><nav class="sl-ctabs" data-sl-ctabs></nav><div class="sl-cteam" data-sl-team></div><div class="sl-design" data-sl-design hidden></div></aside><div class="sl-prof" data-sl-prof role="dialog" aria-label="Fiche de l’agent" hidden></div>`;
+    <aside class="sl-now" data-sl-now aria-label="En ce moment"><div class="sl-colgrip" data-sl-colgrip role="separator" aria-orientation="vertical" aria-label="Largeur de la colonne" title="Glisser pour régler la largeur · double-clic : par défaut" tabindex="0"></div><nav class="sl-ctabs" data-sl-ctabs></nav><div class="sl-cteam" data-sl-team></div><div class="sl-design" data-sl-design hidden></div></aside><div class="sl-prof" data-sl-prof role="dialog" aria-label="Fiche de l’agent" hidden></div>
+    <section class="sl-grid" data-sl-grid><header class="sl-top">${o.bar ?? ''}<div class="sl-head"><b>Salon</b></div><div class="sl-modes" data-sl-modes role="group" aria-label="Affichage"></div></header><div class="sl-gridbox" data-sl-gridbox></div></section>`;
   box.classList.add('sl-box', 'sl-solo');
   sizes(box);
   // Colonne Équipe masquée tant qu'on ne l'a pas demandée (28 nov. 2026) : le plan de l'équipe est dans le fil. '' = ancien « affichée ».
   let off = true; try { const v = localStorage.getItem(TEAM_OFF); off = v === null || v === '1'; } catch { /* défaut */ }
-  box.classList.toggle('sl-now-off', off); box.classList.remove('sl-now-open'); prof = ''; profAt = null;
+  gridKey = ''; box.classList.toggle('sl-now-off', off); box.classList.remove('sl-now-open'); prof = ''; profAt = null;
   if (!box.dataset.slBound) {
     box.dataset.slBound = '1'; bind(box);
     box.addEventListener('toggle', e => { const el = e.target; if (el instanceof HTMLDetailsElement && el.matches('[data-sl-use]')) useOpen = el.open; }, true);

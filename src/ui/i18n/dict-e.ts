@@ -117,6 +117,9 @@ export default {
   'Fiche': 'Sheet',
   'Fonction': 'Feature',
   // Publication dans le fil du Salon (pubcard.ts)
+  'PR précédentes': 'Previous PRs',
+  'Ouvrir la PR': 'Open the PR',
+  'Sans pull request': 'No pull request',
   'rédigé par l’agent à partir de son travail': 'written by the agent from its work',
   'tiré des fichiers modifiés : précise-le': 'drawn from the changed files: refine it',
   'tiré des fichiers modifiés · connecte une IA pour un message rédigé d’après le diff': 'drawn from the changed files · connect an AI for a message written from the diff',

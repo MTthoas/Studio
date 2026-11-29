@@ -383,7 +383,7 @@ export default {
   'Automatiques': 'Automatic',
   'Coupés': 'Off',
   'Créer les spécialistes utiles selon la consigne': 'Create useful specialists based on the instruction',
-  'Une consigne longue, en plusieurs parties ou qui parle de tests ou de documentation ajoute un explorateur, un relecteur, un testeur, un rédacteur ou un intégrateur à l’équipe du projet. Ils y restent, tu peux les modifier ou les retirer.': 'A long instruction, one with several parts, or one that mentions tests or documentation adds an explorer, a reviewer, a tester, a writer or an integrator to the project’s team. They stay there; you can edit or remove them.',
+  'Une consigne longue, en plusieurs parties ou qui parle de tests ou de documentation ajoute un explorateur, un relecteur, un rédacteur ou un intégrateur à l’équipe du projet ; en mode Modifier avec commandes permises, un testeur s’y ajoute toujours. Ils y restent, tu peux les modifier ou les retirer.': 'A long instruction, one with several parts, or one that mentions tests or documentation adds an explorer, a reviewer, a writer or an integrator to the project’s team; in Edit mode with commands allowed, a tester is always added. They stay there; you can edit or remove them.',
   'En parallèle, au plus': 'In parallel, at most',
   'Modèle par défaut des sous-agents': 'Default model for subagents',
   'Un modèle plus léger pour les sous-agents économise ton abonnement': 'A lighter model for subagents saves your subscription',

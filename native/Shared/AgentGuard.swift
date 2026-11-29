@@ -15,6 +15,10 @@
 // Chez lui, l'agent a tous les droits : une suppression dont chaque chemin, écrit en clair, tombe dans son dossier de
 // travail (sa copie et celles des autres dépôts du projet) passe sans question (`local`). Dès qu'un chemin sort, ou
 // qu'il n'est pas lisible tel quel (variable, `~`, sous-commande, script), on redemande.
+// Dans la bulle (`bubble`), seul ce qui sort de la copie ou de ce Mac demande : installation d'un paquet que le projet ne
+// déclare pas, `-g`, autre dépôt de paquets, brew/pip hors requirements/apt/sudo, `curl | sh`, branche distante, push --force,
+// GitHub, DELETE, Docker. Une commande confirmée n'est pas redemandée pour le même projet pendant 30 minutes (`approved`),
+// sauf ce qui sort de ce Mac ou agit en administrateur.
 // Seule la page de ce Mac répond (« agent.guard » et « agent.guardAnswer » ne sont pas dans REMOTE_ALLOWED, link.ts).
 import Foundation
 import Network
@@ -32,6 +36,7 @@ final class AgentGuard {
         let id = UUID().uuidString, at = Date()
         let run: String, project: String, kind: String, what: String, command: String, cwd: String, agent: String
         var reply: ((String) -> Void)?
+        var key: String?   // clé de mémoire (`approved`) ; nil = jamais retenue
         init(run: String, project: String, kind: String, what: String, command: String, cwd: String, agent: String) {
             self.run = run; self.project = project; self.kind = kind; self.what = what; self.command = command; self.cwd = cwd; self.agent = agent
         }
@@ -43,6 +48,16 @@ final class AgentGuard {
     private var port: UInt16 = 0
     private var tokens: [String: (run: String, project: String, roots: [String], bubble: Bool)] = [:]
     private var asks: [Ask] = []
+    /// Commandes confirmées (projet + texte) → fin de validité : la même commande ne redemande pas pendant `memory` secondes.
+    private var approved: [String: Date] = [:]
+    private static let memory = 1800.0
+    private static func memoKey(_ project: String, _ command: String) -> String {
+        project + "\u{1}" + command.split(whereSeparator: \.isWhitespace).joined(separator: " ")
+    }
+    /// Une confirmation vaut pour la même commande pendant `memory` secondes, sauf ce qui sort de ce Mac ou agit en administrateur.
+    private static func memorable(_ what: String, _ command: String) -> Bool {
+        !remote.contains(what) && what != "agir avec les droits d’administrateur" && !leavesMachine(command)
+    }
 
     // MARK: Tri des commandes
 
@@ -59,6 +74,7 @@ final class AgentGuard {
         (at + #"git\s+(?:-[cC]\s+\S+\s+)*reset\s+(?:\S+\s+)*--hard\b"#, "effacer les changements en cours (git reset --hard)"),
         (at + #"git\s+(?:-[cC]\s+\S+\s+)*(?:worktree\s+(?:remove|prune)|stash\s+(?:drop|clear)|branch\s+(?:\S+\s+)*(?:-[dD]\b|--delete\b)|tag\s+(?:\S+\s+)*(?:-d\b|--delete\b))"#, "supprimer une branche, une copie ou une remise Git"),
         (at + #"git\s+(?:-[cC]\s+\S+\s+)*push\b[^;&|\n]*(?:--delete\b|\s-d\b|\s:\S)"#, "supprimer une branche distante"),
+        (at + #"git\s+(?:-[cC]\s+\S+\s+)*push\b[^;&|\n]*(?:--force(?![-\w])|\s-[A-Za-z]*f[A-Za-z]*(?:\s|$)|\s\+\S)"#, "écraser l’historique distant (push --force)"),
         (at + #"gh\s+(?:[\w-]+\s+){1,2}delete\b|\bgh\s+api\b[^;&|\n]*\bDELETE\b"#, "supprimer sur GitHub"),
         (#"\bcurl\b[^;&|\n]*(?:-X\s*|--request[\s=]+)DELETE\b"#, "envoyer une suppression (DELETE)"),
         (#"\brsync\b[^;&|\n]*--(?:delete|remove-source-files)"#, "supprimer des fichiers (rsync)"),
@@ -90,15 +106,23 @@ final class AgentGuard {
 
     /// Ce qu'une commande s'apprête à faire de risqué (`delete` ou `install`, et sa description), ou nil.
     static func risk(_ command: String) -> (kind: String, what: String)? {
+        if let d = deleteRisk(command) { return ("delete", d) }
+        if let i = installRisk(command) { return ("install", i) }
+        return nil
+    }
+    static func deleteRisk(_ command: String) -> String? {
         let command = scanned(command)
         let r = NSRange(command.startIndex..., in: command)
-        for (re, what) in deletes where re.firstMatch(in: command, range: r) != nil { return ("delete", what) }
-        for (re, what) in installs where re.firstMatch(in: command, range: r) != nil { return ("install", what) }
-        return nil
+        return deletes.first { $0.0.firstMatch(in: command, range: r) != nil }?.1
+    }
+    static func installRisk(_ command: String) -> String? {
+        let command = scanned(command)
+        let r = NSRange(command.startIndex..., in: command)
+        return installs.first { $0.0.firstMatch(in: command, range: r) != nil }?.1
     }
 
     /// La commande contient-elle une suppression qui sort du Mac (branche distante, GitHub, DELETE, Docker, rsync) ?
-    private static let remote: Set<String> = ["supprimer une branche distante", "supprimer sur GitHub", "envoyer une suppression (DELETE)", "supprimer dans Docker", "supprimer des fichiers (rsync)", "effacer des données"]
+    private static let remote: Set<String> = ["supprimer une branche distante", "écraser l’historique distant (push --force)", "supprimer sur GitHub", "envoyer une suppression (DELETE)", "supprimer dans Docker", "supprimer des fichiers (rsync)", "effacer des données"]
     static func leavesMachine(_ command: String) -> Bool {
         let command = scanned(command)
         let r = NSRange(command.startIndex..., in: command)
@@ -332,6 +356,131 @@ final class AgentGuard {
         return true
     }
 
+    // MARK: Installations que la bulle contient
+
+    /// Programmes qui lancent une autre commande ou du texte : on ne sait pas ce qu'ils installent, on redemande.
+    private static let runners: Set<String> = ["sh", "bash", "zsh", "dash", "ksh", "fish", "eval", "source", ".", "xargs", "ssh", "parallel", "watch", "su", "doas", "osascript", "sudo"]
+    private static let launchers: Set<String> = runners.union(["env", "command", "exec", "nohup", "time"])
+    /// Options qui sortent du dossier du projet (installation globale, autre dépôt de paquets, autre dossier).
+    private static func wanders(_ o: String) -> Bool {
+        if o.hasPrefix("--") { return ["--global", "--prefix", "--registry", "--location", "--cwd", "--userconfig", "--globalconfig", "--index-url", "--extra-index-url", "--find-links", "--target", "--root", "--user", "--package", "--call"].contains { o == $0 || o.hasPrefix($0 + "=") } }
+        return ["-C", "-p", "-i", "-f"].contains(o) || (o.hasPrefix("-") && o.dropFirst().contains("g"))
+    }
+
+    private struct Manifest { var deps: [String: String] = [:]; var locked: Set<String> = []; var bins: Set<String> = []; var texts = "" }
+    /// Ce que le projet déclare déjà (package.json, package-lock.json, node_modules/.bin, requirements, pyproject), du dossier
+    /// courant jusqu'à la racine de la copie. Rien n'est lu hors des dossiers de travail.
+    private static func manifest(from dir: String, roots: [String]) -> Manifest {
+        var m = Manifest(), d = dir
+        let fm = FileManager.default
+        while inside(d, roots, strict: false) {
+            if let data = fm.contents(atPath: d + "/package.json"), data.count < 2_000_000, let o = try? JSONSerialization.jsonObject(with: data) as? [String: Any] {
+                for k in ["dependencies", "devDependencies", "optionalDependencies", "peerDependencies"] {
+                    for (n, v) in (o[k] as? [String: Any]) ?? [:] { m.deps[n] = v as? String ?? "" }
+                }
+            }
+            if let data = fm.contents(atPath: d + "/package-lock.json"), data.count < 16_000_000, let o = try? JSONSerialization.jsonObject(with: data) as? [String: Any] {
+                for k in ((o["packages"] as? [String: Any]) ?? [:]).keys where k.hasPrefix("node_modules/") && !k.dropFirst(13).contains("node_modules/") { m.locked.insert(String(k.dropFirst(13))) }
+            }
+            if let bins = try? fm.contentsOfDirectory(atPath: d + "/node_modules/.bin") { m.bins.formUnion(bins) }
+            for f in ["requirements.txt", "requirements-dev.txt", "pyproject.toml"] {
+                if let data = fm.contents(atPath: d + "/" + f), data.count < 1_000_000 { m.texts += "\n" + String(decoding: data, as: UTF8.self).lowercased() }
+            }
+            let up = (d as NSString).deletingLastPathComponent
+            if up == d { break }
+            d = up
+        }
+        return m
+    }
+
+    /// `nom`, `nom@x`, `@portée/nom@x` → (nom, version) ; nil pour une adresse, un chemin, un dépôt git.
+    private static func spec(_ t: String) -> (name: String, version: String)? {
+        guard !t.isEmpty, !t.contains(":"), !t.hasPrefix("."), !t.hasPrefix("/"), !t.hasPrefix("~") else { return nil }
+        var name = t, version = ""
+        if let i = t.dropFirst().lastIndex(of: "@") { name = String(t[..<i]); version = String(t[t.index(after: i)...]) }
+        let parts = name.split(separator: "/", omittingEmptySubsequences: false)
+        guard parts.count == (name.hasPrefix("@") ? 2 : 1), !name.isEmpty else { return nil }
+        return (name, version)
+    }
+
+    /// Une commande d'installation dont l'effet reste dans la copie et ne tire rien de nouveau : réinstaller ce que le projet
+    /// déclare déjà (`npm ci`, `npm install` seul ou d'un paquet de package.json / du lock, `yarn`, `pnpm i`), retirer un paquet,
+    /// lancer un outil déjà présent (`npx tsc` avec `node_modules/.bin/tsc`), `pip install -r requirements.txt`.
+    /// Tout le reste (nouveau paquet, `-g`, autre dépôt de paquets, brew, sudo, apt, `curl | sh`, lanceur de texte) redemande.
+    private static func installContained(_ seg: [Word], dir: String, roots: [String]) -> Bool {
+        guard inside(dir, roots, strict: false) else { return false }
+        var ws = seg[...]
+        while let f = ws.first, !f.expands, ["then", "do", "else", "elif", "if", "while", "until", "!", "{", "}"].contains(f.text) { ws = ws.dropFirst() }
+        while let f = ws.first, f.text.range(of: #"^[A-Za-z_]\w*="#, options: .regularExpression) != nil { ws = ws.dropFirst() }
+        guard let head = ws.first, !head.expands, !head.braces, head.globAt == nil else { return false }
+        var name = (head.text as NSString).lastPathComponent
+        var args = Array(ws.dropFirst())
+        if args.contains(where: { $0.expands || $0.braces || $0.globAt != nil }) { return false }
+        if launchers.contains(name) { return false }
+        if name.hasPrefix("python"), args.count >= 2, args[0].text == "-m", ["pip", "pip3"].contains(args[1].text) { name = "pip"; args = Array(args.dropFirst(2)) }
+        let words = args.map(\.text)
+        let m = manifest(from: dir, roots: roots)
+        switch name {
+        case "npm", "pnpm", "yarn", "bun":
+            guard let i = words.firstIndex(where: { !$0.hasPrefix("-") }) else { return name == "yarn" || name == "pnpm" || name == "bun" ? !words.contains(where: wanders) : false }
+            guard !words.contains(where: wanders), !words[..<i].contains(where: { $0 == "-C" }) else { return false }
+            let rest = Array(words[(i + 1)...])
+            let pkgs = rest.filter { !$0.hasPrefix("-") }
+            switch words[i] {
+            case "ci", "clean-install", "cit", "install-ci-test": return true
+            case "uninstall", "remove", "rm", "un", "unlink": return true
+            case "install", "i", "add":
+                return pkgs.allSatisfy { t in
+                    guard let sp = spec(t) else { return false }
+                    if let v = m.deps[sp.name] { return sp.version.isEmpty || sp.version == v }
+                    return sp.version.isEmpty && m.locked.contains(sp.name)
+                }
+            case "exec", "x":
+                guard let t = pkgs.first, let sp = spec(t) else { return false }
+                return sp.version.isEmpty && (m.bins.contains(sp.name) || m.deps[sp.name] != nil)
+            default: return false
+            }
+        case "npx", "bunx", "pnpx":
+            guard !words.contains(where: wanders), let t = words.first(where: { !$0.hasPrefix("-") }), let sp = spec(t) else { return false }
+            let bin = (sp.name as NSString).lastPathComponent
+            return sp.version.isEmpty && (m.bins.contains(sp.name) || m.bins.contains(bin) || m.deps[sp.name] != nil)
+        case "pip", "pip3":
+            guard words.first == "install", !words.contains(where: wanders) else { return false }
+            var i = 1
+            while i < words.count {
+                let w = words[i]
+                if w == "-r" || w == "--requirement" || w == "-e" || w == "--editable", i + 1 < words.count {
+                    let t = words[i + 1]
+                    guard !t.contains(":"), inside(resolve(t, from: dir), roots, strict: false) else { return false }
+                    i += 2; continue
+                }
+                if w.hasPrefix("-") { i += 1; continue }
+                guard let sp = spec(w), m.texts.range(of: #"(?<![\w.-])"# + NSRegularExpression.escapedPattern(for: sp.name.lowercased()) + #"(?![\w.-])"#, options: .regularExpression) != nil else { return false }
+                i += 1
+            }
+            return true
+        default:
+            return false
+        }
+    }
+
+    /// Chaque commande risquée de la ligne est une installation que la bulle contient (voir `installContained`).
+    static func contained(_ command: String, cwd: String, roots: [String]) -> Bool {
+        guard !roots.isEmpty, cwd.hasPrefix("/"), let segs = segments(command) else { return false }
+        var dir = real(cwd)
+        for seg in segs {
+            let text = seg.map(\.text).joined(separator: " ")
+            if let h = seg.first, ["cd", "pushd"].contains((h.text as NSString).lastPathComponent) {
+                guard let to = seg.dropFirst().first(where: { !$0.text.hasPrefix("-") }), !to.expands, !to.braces, to.globAt == nil else { return false }
+                dir = resolve(to.text, from: dir); continue
+            }
+            let head = ((seg.first?.text ?? "") as NSString).lastPathComponent
+            guard installRisk(text) != nil || runners.contains(head) else { continue }
+            guard installContained(seg, dir: dir, roots: roots) else { return false }
+        }
+        return true
+    }
+
     // MARK: Côté agent
 
     /// Réglages passés à Claude Code (`--settings`) pour un tour : le hook qui soumet chaque commande à ce garde.
@@ -391,8 +540,19 @@ final class AgentGuard {
             self.lock.lock(); let still = self.asks.contains { $0 === ask }; self.lock.unlock()
             guard still else { return done(["ok": false, "message": "Délai dépassé : la commande a déjà été refusée."]) }
             self.settle(ask, "ok")
+            self.remember(ask)
             done(["ok": true])
         }
+    }
+
+    /// Retient la commande confirmée, et laisse passer celles, identiques, qui attendaient aussi.
+    private func remember(_ ask: Ask) {
+        guard let key = ask.key else { return }
+        lock.lock()
+        approved[key] = Date().addingTimeInterval(Self.memory)
+        let same = asks.filter { $0.key == key }
+        lock.unlock()
+        for a in same { settle(a, "ok") }
     }
 
     private func settle(_ ask: Ask, _ text: String) {
@@ -471,16 +631,24 @@ final class AgentGuard {
         // Le hook ne vise que Bash ; tout autre outil arrivé ici n'a rien à faire vérifier.
         guard o["tool_name"] as? String == "Bash" else { return send(c, "ok") }
         guard let command = (o["tool_input"] as? [String: Any])?["command"] as? String else { return send(c, "Commande illisible : refusée.") }
-        guard let risk = Self.risk(command) else { return send(c, "ok") }
-        if risk.kind == "delete", let cwd = o["cwd"] as? String, Self.local(command, cwd: cwd, roots: owner.roots) { return send(c, "ok") }
-        // Dans la bulle, macOS interdit déjà toute écriture hors de la copie : une suppression qui reste sur ce Mac
-        // (script, variable, find -exec, branche de son propre dépôt…) n'a rien à faire confirmer. On ne redemande que
-        // ce qui sort de la machine ou d'un dossier de travail (branche distante, GitHub, DELETE, Docker).
-        if risk.kind == "delete", owner.bubble, !owner.roots.isEmpty, !Self.leavesMachine(command) { return send(c, "ok") }
+        let cwd = o["cwd"] as? String ?? ""
+        let inBubble = owner.bubble && !owner.roots.isEmpty
+        // Suppression : chez soi (`local`), ou dans la bulle (macOS interdit déjà toute écriture hors de la copie : script,
+        // variable, find -exec, branche de son propre dépôt…) sauf ce qui sort de ce Mac (branche distante, push --force, GitHub, DELETE, Docker).
+        var risk: (kind: String, what: String)?
+        if let what = Self.deleteRisk(command), !Self.local(command, cwd: cwd, roots: owner.roots), !(inBubble && !Self.leavesMachine(command)) { risk = ("delete", what) }
+        // Installation : dans la bulle, ce que le projet déclare déjà et qui ne sort pas de la copie passe (`contained`) ; le reste demande.
+        if risk == nil, let what = Self.installRisk(command), !(inBubble && Self.contained(command, cwd: cwd, roots: owner.roots)) { risk = ("install", what) }
+        guard let risk else { return send(c, "ok") }
+        // Même commande déjà confirmée pour ce projet dans les dernières minutes : on ne redemande pas.
+        let key = Self.memoKey(owner.project, command)
+        lock.lock(); approved = approved.filter { $0.value > Date() }; let known = approved[key] != nil; lock.unlock()
+        if known { return send(c, "ok") }
         guard waiting < Self.maxPerRun else { return send(c, "Trop de confirmations en attente pour cet agent : commande refusée.") }
 
         let ask = Ask(run: owner.run, project: owner.project, kind: risk.kind, what: risk.what, command: String(command.prefix(4000)),
-                      cwd: o["cwd"] as? String ?? "", agent: o["agent_type"] as? String ?? "")
+                      cwd: cwd, agent: o["agent_type"] as? String ?? "")
+        ask.key = Self.memorable(risk.what, command) ? key : nil
         ask.reply = { [weak self] text in self?.send(c, text) }
         lock.lock(); asks.append(ask); lock.unlock()
         signal()

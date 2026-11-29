@@ -1,6 +1,6 @@
-// Espace agents : tous les agents Claude Code de tous les projets, organisés comme Linear.
-// À gauche, la liste des conversations, regroupées par état (En cours, À relire, Récentes) et filtrables. À droite,
-// une grille de 1, 2, 3, 4, 6 ou 8 vues : chacune suit un agent en direct, avec son propre champ pour lui répondre,
+// Grille d'agents du Salon : les agents Claude Code de tous les projets, côte à côte. Ce n'est plus une vue de l'app :
+// le Salon (projects/salon.ts) l'embarque quand on choisit 2 ou 4 vues, ou le mode Auto (`mount(..., { layout, auto })`), et sa
+// propre liste de fils tient lieu de liste. Une grille de 1, 2, 3, 4, 6 ou 8 vues : chacune suit un agent en direct, avec son propre champ pour lui répondre,
 // ou lance un nouvel agent dans le projet choisi. « Diffuser » envoie la même consigne à plusieurs vues à la fois.
 // Tout passe par le Mac où se trouvent les dossiers des projets (remote.ts : ce Mac, ou un Mac lié).
 // Clavier (hors champ de saisie) : 1-8 choisit une vue, J/K parcourt la liste, Entrée l'ouvre dans la vue choisie,
@@ -19,14 +19,13 @@ import * as subagents from './projects/subagents.ts';
 import * as attach from './projects/attach.ts';
 import type { Sealed } from '../integrations/noteseal.ts';
 import * as echo from './projects/echo.ts';
-import { feedBlocks, syncFeed, toEnd, nameOf, live, working, STATUS, modelName, agentCount, COUNT_HINT, newGroup, copyStrip, copyAct, COPY_ACTS, groupOfCopy, copyStage } from './projects/sessions.ts';
+import { feedBlocks, syncFeed, toEnd, nameOf, live, working, STATUS, modelName, agentCount, COUNT_HINT, newGroup, copyStrip, copyAct, COPY_ACTS, groupOfCopy } from './projects/sessions.ts';
 import { exchanges, exchangeBlocks, teamHTML, settled } from './projects/team.ts';
 import type { BoardMsg } from './projects/team.ts';
 import type { AgentRun, Session, Action, Queued, Worktree, SubAgent } from './projects/sessions.ts';
 import type { Project } from './projects/model.ts';
 import { esc, renderMarkdown } from '../lib/markdown.ts';
 import { plainText } from '../lib/diagram.ts';
-import { fold } from '../lib/fuzzy.ts';
 import { $, $$, icon, kbd, rel, modal, need, toast, target, paintIfChanged, menu } from '../ui/kit.ts';
 import type { MenuItem } from '../ui/kit.ts';
 
@@ -34,7 +33,7 @@ import type { MenuItem } from '../ui/kit.ts';
  *  `sub` : un sous-agent de cette conversation (fil en lecture seule) ; `auto` : ouverte d'office par le mode Auto, donc rendue
  *  quand le sous-agent a fini depuis plus d'une minute. */
 export interface Pane { project: string; session: string; run?: string; sub?: string; auto?: boolean; /** Nouvel agent lancé depuis cette vue : identifiant de l'écho (le message est montré avant la réponse du Mac), jamais enregistré. */ wait?: string }
-interface State { layout: number; panes: (Pane | null)[]; focus: number; max: number; filter: string; draftProject: string; /** Montrer d'office les agents qui travaillent. */ auto: boolean; /** Disposition choisie à la main : Auto ne l'agrandit plus au-delà (0 = libre). */ cap: number; /** Barre de la liste réduite à une colonne d'icônes (réduction visuelle seulement). */ mini: boolean; /** Conversations au travail que l'utilisateur a retirées de leur vue : pas remises d'office tant qu'elles travaillent. */ dismissed: string[] }
+interface State { layout: number; panes: (Pane | null)[]; focus: number; max: number; draftProject: string; /** Montrer d'office les agents qui travaillent. */ auto: boolean; /** Disposition choisie à la main : Auto ne l'agrandit plus au-delà (0 = libre). */ cap: number;  /** Conversations au travail que l'utilisateur a retirées de leur vue : pas remises d'office tant qu'elles travaillent. */ dismissed: string[] }
 interface Detail extends Partial<Session> { actions: Action[]; message?: string; at: number; /** Sous-agents de la conversation (absent avec une app Mac ancienne). */ subagents?: SubAgent[]; /** Fil d'un sous-agent : lui-même. */ agent?: SubAgent }
 interface Row { p: Project; s: Session; status: 'running' | 'error' | 'review' | 'idle'; subs: SubAgent[] }
 
@@ -43,13 +42,13 @@ const KEY = 'studio.workspace', SEEN = 'studio.workspace.seen', TICK = 2500;
 const read = <T>(k: string, d: T): T => { try { return (JSON.parse(localStorage.getItem(k) || 'null') as T | null) ?? d; } catch { return d; } };
 const write = (k: string, v: unknown) => { try { localStorage.setItem(k, JSON.stringify(v)); } catch { /* plein */ } };
 
-const st: State = { layout: 4, panes: [], focus: 0, max: -1, filter: '', draftProject: '', auto: true, cap: 0, mini: false, dismissed: [], ...read<Partial<State>>(KEY, {}) };
+const st: State = { layout: 4, panes: [], focus: 0, max: -1, draftProject: '', auto: true, cap: 0, dismissed: [], ...read<Partial<State>>(KEY, {}) };
 if (!LAYOUTS.includes(st.layout)) st.layout = 4;
 /** Dernière activité vue, par conversation : ce qui a bougé depuis passe dans « À relire ». */
 const seen: Record<string, number> = read(SEEN, {});
 /** Première ouverture : tout ce qui existe déjà compte comme vu, sinon « À relire » serait rempli d'anciennes conversations. */
 let firstUse = !Object.keys(seen).length;
-const save = () => write(KEY, { layout: st.layout, panes: st.panes.slice(0, 8).map(x => x?.wait ? (x.session ? { ...x, wait: undefined } : null) : x), focus: st.focus, max: st.max, filter: st.filter, draftProject: st.draftProject, auto: st.auto, cap: st.cap, mini: st.mini, dismissed: st.dismissed.slice(-100) });
+const save = () => write(KEY, { layout: st.layout, panes: st.panes.slice(0, 8).map(x => x?.wait ? (x.session ? { ...x, wait: undefined } : null) : x), focus: st.focus, max: st.max, draftProject: st.draftProject, auto: st.auto, cap: st.cap, dismissed: st.dismissed.slice(-100) });
 
 const sessionsBy = new Map<string, { list: Session[]; at: number }>();
 const runsBy = new Map<string, AgentRun[]>();
@@ -66,7 +65,7 @@ const boardOpen = new Set<string>(read<string[]>('studio.workspace.boards', []))
 const boardTab = new Map<string, string>(), teamOpen = new Set<string>();
 /** Spécialistes que Studio vient d'ajouter à l'équipe d'un projet en lançant des agents : annoncés d'un seul toast. */
 const made = new Set<string>();
-let root: HTMLElement | null = null, timer: ReturnType<typeof setInterval> | undefined, tick = 0, cursor = 0, listing = false;
+let root: HTMLElement | null = null, timer: ReturnType<typeof setInterval> | undefined, tick = 0, listing = false;
 /** Conversations d'agents déjà réclamées à la liste du Mac (relue une fois pour chacune, pas à chaque tour). */
 const asked = new Set<string>();
 
@@ -119,18 +118,6 @@ async function loadTrees(pid: string): Promise<void> {
   const r = await bridge.call('agent', 'worktrees', { project: pid }, 30000);
   if (r.ok) treesBy.set(pid, { list: (r.worktrees as Worktree[] | undefined) ?? [], at: Date.now() });
 }
-/** Copies des projets dont une conversation a une copie : celles qui manquent, ou toutes si `all`. */
-async function loadMiniTrees(all = false): Promise<void> {
-  const pids = [...new Set(rows().filter(r => r.status !== 'running' && r.s.worktree).map(r => r.p.id))];
-  await Promise.all(pids.filter(pid => all || !treesBy.has(pid)).map(loadTrees));
-}
-/** Conversation au repos dont la copie attend sa PR : à publier, ou poussée sans être fusionnée. */
-const waitsPR = (r: Row): boolean => {
-  const w = r.s.worktree ? treesBy.get(r.p.id)?.list.find(t => t.name === r.s.worktree) : undefined;
-  if (!w) return false;
-  const s = copyStage(w);
-  return s === 'review' || s === 'pr';
-};
 const boardOf = (r: object) => ({ files: ((r as { files?: BoardFile[] }).files) ?? [], messages: Array.isArray((r as { messages?: unknown }).messages) ? (r as { messages: BoardMsg[] }).messages : undefined, at: Date.now() });
 async function loadBoard(pid: string, wt: string): Promise<void> {
   const r = await bridge.call('agent', 'board', { project: pid, worktree: wt }, 10000);
@@ -171,7 +158,7 @@ async function refresh(): Promise<void> {
   for (const p of all) {
     const known = new Set((sessionsBy.get(p.id)?.list ?? []).map(s => s.id));
     const missing = (runsBy.get(p.id) ?? []).filter(r => r.session && !known.has(r.session) && !asked.has(r.session));
-    if (missing.length && sessionsBy.has(p.id)) { missing.forEach(r => asked.add(r.session)); void loadSessions(p).then(paintList); }
+    if (missing.length && sessionsBy.has(p.id)) { missing.forEach(r => asked.add(r.session)); void loadSessions(p).then(paint); }
   }
   // Une vue qui attend son agent : la conversation apparaît dès que le Mac l'a créée.
   for (const x of shown) if (!x.session && x.run) { const r = runsBy.get(x.project)?.find(y => y.run === x.run); if (r?.session) { x.session = r.session; if (x.wait) echo.move(`wait:${x.wait}`, x.session); save(); } }
@@ -198,10 +185,9 @@ async function refresh(): Promise<void> {
   // La liste des conversations (lecture des journaux, la plus lente) : toutes les 30 s, un projet après l'autre.
   if (!listing && (tick % 12 === 0 || all.some(p => !sessionsBy.has(p.id)))) {
     listing = true;
-    void (async () => { for (const p of all) { if (!root?.isConnected) break; await loadSessions(p); paintList(); } listing = false; firstUse = false; })();
+    void (async () => { for (const p of all) { if (!root?.isConnected) break; await loadSessions(p); } listing = false; firstUse = false; })();
   }
   // Liste réduite : elle montre les copies en attente de PR, il faut donc les copies de chaque projet (toutes les 30 s).
-  if (st.mini) await loadMiniTrees(tick % 12 === 0);
   tick++;
   autoShow();
   paint();
@@ -213,51 +199,6 @@ function start(): void { stop(); tick = 0; void refresh(); timer = setInterval((
 export function stop(): void { clearInterval(timer); timer = undefined; }
 
 // ---------- Rendu ----------
-const ICON: Record<Row['status'], string> = { running: '<span class="aw-ring"></span>', error: `<span class="aw-st err">${icon('x')}</span>`, review: '<span class="aw-st review"></span>', idle: `<span class="aw-st done">${icon('check')}</span>` };
-const GROUPS: [Row['status'], string][] = [['running', 'En cours'], ['review', 'À relire'], ['error', 'En erreur'], ['idle', 'Récentes']];
-
-/** Lettre de la conversation, pour la liste réduite. */
-/** Heure courte pour une rangée : « 14:02 » aujourd’hui, « 21 nov. » avant, « à l’instant » sous la minute devient « maint. ». */
-const shortRel = (at: number): string => {
-  const d = Date.now() - at;
-  if (d < 6e4) return 'maint.';
-  if (d < 36e5) return `${Math.floor(d / 6e4)} min`;
-  if (new Date(at).toDateString() === new Date().toDateString()) return new Date(at).toLocaleTimeString('fr-FR', { hour: '2-digit', minute: '2-digit' });
-  return rel(at);
-};
-const initial = (t: string) => (t.match(/[\p{L}\p{N}]/u)?.[0] ?? '·').toUpperCase();
-function paintList(): void {
-  const box = root && $('.aw-list', root); if (!box) return;
-  const q = fold(st.filter.trim()), open = new Map(panes().map((x, i) => [x ? `${x.session}/${x.sub ?? ''}` : '', i + 1]));
-  const list = rows().filter(r => !q || fold(`${nameOf(r.s)} ${r.p.name}`).includes(q));
-  const scroll = box.scrollTop;
-  cursor = Math.min(cursor, Math.max(0, list.length - 1));
-  let i = 0;
-  // Liste réduite : seulement ce qui demande de l'attention, les agents au travail et les copies en attente de PR.
-  // Sous 900 px la liste n'est jamais réduite (CSS) : elle garde alors tous ses groupes.
-  const defs: [string, string, (r: Row) => boolean][] = st.mini && innerWidth > 900
-    ? [['running', 'En cours', r => r.status === 'running'], ['wait', 'En attente de PR', r => r.status !== 'running' && waitsPR(r)]]
-    : GROUPS.map(([k, label]) => [k, label, (r: Row) => r.status === k]);
-  const groups = defs.map(([k, label, has]) => {
-    const g = list.filter(has).slice(0, k === 'idle' ? 40 : 99);
-    if (!g.length) return '';
-    return `<div class="aw-group aw-g-${k}"><h4>${label}<span>${g.length}</span></h4>${g.map(r => {
-      const n = open.get(`${r.s.id}/`), idx = i++;
-      // Les sous-agents au travail, indentés sous leur conversation : ils s'ouvrent comme elle (clic, J/K, Entrée, glisser).
-      // Pas dans la liste réduite : une colonne d'initiales n'a pas la place de les distinguer.
-      const subs = st.mini ? '' : r.subs.filter(a => a.live).slice(0, 6).map(a => {
-        const m = open.get(`${r.s.id}/${a.id}`), at = i++, name = a.type || a.title || 'Sous-agent';
-        return `<button class="aw-row aw-subrow${at === cursor ? ' cur' : ''}${m ? ' shown' : ''}" draggable="true" data-row="${at}" data-p="${esc(r.p.id)}" data-s="${esc(r.s.id)}" data-sa="${esc(a.id)}" title="${esc(`${name} : ${a.title}`)}"><span class="aw-ring"></span><span class="aw-rt">${esc(name)}</span>${m ? `<b class="aw-in">${m}</b>` : ''}</button>`;
-      }).join('');
-      return `<button class="aw-row${idx === cursor ? ' cur' : ''}${n ? ' shown' : ''}" draggable="true" data-row="${idx}" data-p="${esc(r.p.id)}" data-s="${esc(r.s.id)}" title="${esc(`${nameOf(r.s)} · ${r.p.name}`)}" aria-label="${esc(nameOf(r.s))}">${k === 'wait' ? `<span class="aw-st pr">${icon('pr')}</span>` : ICON[r.status]}<i class="aw-ini" style="--c:var(--c-${r.p.hue})" aria-hidden="true">${esc(initial(nameOf(r.s)))}</i><span class="aw-rt">${esc(nameOf(r.s))}</span><i class="tag-dot aw-pd" style="--c:var(--c-${r.p.hue})" aria-hidden="true"></i><time>${esc(shortRel(ms(r.s.active || r.s.updated)))}</time>${n ? `<b class="aw-in">${n}</b>` : ''}</button>${subs}`;
-    }).join('')}</div>`;
-  }).join('');
-  const loading = projects.projects().some(p => !sessionsBy.has(p.id));
-  // Réécrit seulement ce qui a changé : la liste est redemandée à chaque tour (2,5 s) et pendant la relecture des projets.
-  if (paintIfChanged(box, groups || `<p class="aw-empty">${loading ? '<span class="spin"></span>Lecture…' : q ? 'Aucun résultat.' : 'Aucun agent pour l’instant.'}</p>`)) box.scrollTop = scroll;
-  const counts = { running: list.filter(r => r.status === 'running').length, review: list.filter(r => r.status === 'review').length };
-  const c = $('.aw-counts', root!); if (c) paintIfChanged(c, `${counts.running ? `<span class="aw-c on">${counts.running} en cours</span>` : ''}${counts.review ? `<span class="aw-c rv">${counts.review} à relire</span>` : ''}`);
-}
 
 const projectOptions = (cur: string) => projects.projects().map(p => `<option value="${esc(p.id)}"${p.id === cur ? ' selected' : ''}>${esc(p.name)}</option>`).join('');
 function newHTML(i: number): string {
@@ -296,22 +237,14 @@ function headHTML(x: Pane | null): string {
   return `${stateHTML(working, c, l)}<span class="aw-pt" title="${esc(title)}">${esc(title)}</span>${p ? `<span class="aw-rp" title="${esc(p.name)}"><i class="tag-dot" style="--c:var(--c-${p.hue})"></i>${esc(p.name)}</span>` : ''}${d?.models?.length ? `<span class="aw-meta">${esc(modelName(d.models[d.models.length - 1] ?? ''))}</span>` : ''}`;
 }
 
-const layoutLabel = (n: number) => `${n} vue${n > 1 ? 's' : ''}`;
 /** Les six dispositions, une icône chacune, toujours visibles (le menu déroulant a été refusé : « remets les boutons »). */
-const layoutsHTML = () => `<div class="aw-lays" role="group" aria-label="Disposition (L)">${LAYOUTS.map(n => `<button type="button" class="aw-lay" data-w="lay" data-n="${n}" title="${layoutLabel(n)}" aria-label="${layoutLabel(n)}" aria-pressed="${n === st.layout}">${layoutIcon(n)}</button>`).join('')}</div>`;
-function paintLayout(page: HTMLElement): void {
-  for (const b of $$<HTMLButtonElement>('.aw-lay', page)) b.setAttribute('aria-pressed', String(Number(b.dataset.n) === st.layout));
-}
 /** Disposition choisie à la main : Auto la garde (il réutilise les vues au repos au lieu de l'agrandir). */
 function pickLayout(n: number): void { st.cap = n; setLayout(n); }
-const KEYS: [string, string][] = [['Choisir une vue', '1 – 8'], ['Parcourir la liste', 'J / K'], ['Ouvrir dans la vue', '↵'], ['Nouvel agent', 'C'], ['Agrandir la vue', 'F'], ['Vider la vue', 'X'], ['Disposition', 'L'], ['Diffuser', 'D'], ['Répondre', 'R'], ['Chercher', '/'], ['Réduire la liste', 'S'], ['Tableau d’équipe', 'T'], ['Publier', 'P']];
-const keysMenu = (b: HTMLElement) => menu(b, [{ label: 'Raccourcis clavier' }, ...KEYS.map(([label, hint]): MenuItem => ({ label, hint, run: () => undefined }))]);
 
 function paint(): void {
   if (!root) return;
   const grid = need('.aw-grid', root);
   grid.className = `aw-grid l${st.layout}${st.max >= 0 && st.max < st.layout ? ' maxed' : ''}`;
-  paintLayout(root);
   const want = panes();
   // Les vues gardent leur DOM tant qu'elles suivent la même conversation : on ne perd ni le texte tapé ni le défilement.
   while (grid.children.length > want.length) grid.lastElementChild?.remove();
@@ -357,7 +290,6 @@ function paint(): void {
     sticky.delete(id);
     if (d && x.session) { const a = ms(d.updated); if (a > (seen[x.session] ?? 0)) { seen[x.session] = a; write(SEEN, Object.fromEntries(Object.entries(seen).slice(-500))); } }
   });
-  paintList();
 }
 
 /** Chemin raccourci pour une ligne étroite : sans le préfixe de la copie de l'agent, et les trois derniers segments d'un chemin absolu. */
@@ -456,11 +388,11 @@ function setPane(i: number, x: Pane | null): void {
   st.panes[i] = x; st.focus = i; save(); paint();
   if (x?.session && !details.has(pkey(x))) void loadDetail(x).then(paint);
 }
-function openRow(btn: HTMLElement, where = st.focus): void {
-  const pid = btn.dataset.p ?? '', sid = btn.dataset.s ?? '', sa = btn.dataset.sa ?? '';
+/** Montre la conversation `sid` du projet `pid` (ou son sous-agent `sa`) : sa vue si elle existe déjà, sinon la vue choisie. */
+export function show(pid: string, sid: string, sa = ''): void {
   const already = panes().findIndex(x => x?.session === sid && (x.sub ?? '') === sa);
   if (already >= 0) { focusPane(already); return; }
-  setPane(where, { project: pid, session: sid, ...(sa ? { sub: sa } : {}) });
+  setPane(st.focus, { project: pid, session: sid, ...(sa ? { sub: sa } : {}) });
 }
 /** Vue pour un sous-agent ouvert à la main : une vue vide, sinon une disposition plus grande, sinon la suivante. */
 function openSub(project: string, session: string, sub: string): void {
@@ -551,7 +483,6 @@ function closePane(i: number): void {
   else if (x?.session && rows().some(r => r.s.id === x.session && r.status === 'running')) st.dismissed = [...st.dismissed, x.session];
   st.panes[i] = null; if (st.max === i) st.max = -1; save(); paint();
 }
-const paintAuto = (page: HTMLElement) => $('.aw-auto', page)?.setAttribute('aria-pressed', String(st.auto));
 const firstEmpty = () => { const i = panes().findIndex(x => !x); return i >= 0 ? i : st.focus; };
 
 async function launch(f: HTMLFormElement, i: number): Promise<void> {
@@ -599,7 +530,7 @@ async function launch(f: HTMLFormElement, i: number): Promise<void> {
   if (oldApp) toast(attach.OLD_APP);
   save(); st.focus = i; paint(); if (solo) hurry();
   toast(n > 1 ? `${ok} agent${ok > 1 ? 's' : ''} sur ${n} au travail${fail ? ` · ${fail}` : ''}` : 'Agent lancé'); announceMade(); void refresh();
-  void loadSessions(p).then(paintList);
+  void loadSessions(p).then(paint);
 }
 /** Réglages venus du Salon : modèle et effort (seuls les champs remplis partent, sinon le Mac garde ceux de la conversation
  *  ou le défaut) et `voice: 'chat'` (l'agent répond court, comme dans une discussion : `AgentTuning.chat`, Agents.swift). */
@@ -712,59 +643,36 @@ function broadcast(): void {
       if (r.ok) { st.panes[i] = { project: p.id, session: r.session, run: r.run }; ok++; } else toast(r.message);
     }
     save(); m.close(); paint(); toast(`Consigne envoyée à ${ok} vue${ok > 1 ? 's' : ''}`); announceMade(); void refresh();
-    for (const pid of new Set(picked.map(i => st.panes[i]?.project).filter((x): x is string => !!x))) { const p = proj(pid); if (p) void loadSessions(p).then(paintList); }
+    for (const pid of new Set(picked.map(i => st.panes[i]?.project).filter((x): x is string => !!x))) { const p = proj(pid); if (p) void loadSessions(p).then(paint); }
   };
   need('[data-go]', m.node).onclick = () => void go();
   ta.addEventListener('keydown', e => { if (e.key === 'Enter' && (e.metaKey || e.ctrlKey)) { e.preventDefault(); void go(); } });
 }
 
 // ---------- Montage ----------
-const layoutIcon = (n: number) => { const [c, r] = ({ 1: [1, 1], 2: [2, 1], 3: [3, 1], 4: [2, 2], 6: [3, 2], 8: [4, 2] } as Record<number, [number, number]>)[n] ?? [1, 1]; return `<svg class="aw-li" viewBox="0 0 ${c * 6 + 1} ${r * 6 + 1}" aria-hidden="true">${Array.from({ length: c * r }, (_, k) => `<rect x="${(k % c) * 6 + 1}" y="${Math.floor(k / c) * 6 + 1}" width="5" height="5" rx="1"/>`).join('')}</svg>`; };
 
-const sideToggle = () => { const t = st.mini ? 'Déplier la liste' : 'Réduire la liste'; return `<button type="button" class="icon-btn aw-fold" data-w="side" title="${t} (S)" aria-label="${t}" aria-expanded="${!st.mini}">${icon('sidebar')}</button>`; };
-/** Réduit ou déplie la liste : seul l'affichage change (filtre, curseur et vues restent). */
-function toggleSide(page: HTMLElement): void {
-  st.mini = !st.mini; save();
-  $('.aw', page)?.classList.toggle('mini', st.mini);
-  const b = $('.aw-fold', page); if (b) b.outerHTML = sideToggle();
-  // La liste réduite n'a pas les mêmes groupes : on la redessine, et on lit les copies pour trouver celles en attente de PR.
-  paintList();
-  if (st.mini) void loadMiniTrees().then(paintList);
-}
-
-export function mount(main: HTMLElement, toolbarLeft: string): void {
+export function mount(main: HTMLElement, o: { layout: number; auto: boolean }): void {
   stop();
+  // Posé par le Salon : 2 ou 4 vues (la disposition ne grandit pas d'elle-même), ou Auto (les agents au travail ouvrent leur vue, 4 au plus).
+  st.auto = o.auto; st.cap = o.auto ? 4 : o.layout;
+  if (!o.auto && st.layout !== o.layout) setLayout(o.layout); else if (o.auto && st.layout > 4) setLayout(4);
   if (!bridge.where()) {
-    main.innerHTML = `<header class="toolbar">${toolbarLeft}<div class="crumb"><span>Espace agents</span></div></header><div class="empty"><div class="empty-card">${icon('bot')}<h3>Les agents tournent sur ton Mac</h3><p>Ouvre Studio sur le Mac où se trouvent tes projets, ou relie cet appareil à ton Mac (Réglages → Appareils) pour les suivre d’ici.</p></div></div>`;
+    main.innerHTML = `<div class="empty"><div class="empty-card">${icon('bot')}<h3>Les agents tournent sur ton Mac</h3><p>Ouvre Studio sur le Mac où se trouvent tes projets, ou relie cet appareil à ton Mac (Réglages → Appareils) pour les suivre d’ici.</p></div></div>`;
     return;
   }
   // Tout est dans `.aw-root` : les écouteurs disparaissent avec la page (#main, lui, sert à toutes les vues).
-  main.innerHTML = `<div class="aw-root" tabindex="-1"><header class="toolbar">${toolbarLeft}<div class="crumb"><span>Espace agents</span></div><span class="aw-counts"></span>
-      <div class="tb-side tb-right">${layoutsHTML()}
-      <button type="button" class="icon-btn aw-auto" data-w="auto" aria-pressed="${st.auto}" title="Auto : ouvre d’office chaque agent qui travaille dans une vue" aria-label="Auto">${icon('bolt')}</button>
-      <button type="button" class="icon-btn" data-w="cast" title="Diffuser : la même consigne à plusieurs vues (D)" aria-label="Diffuser">${icon('share')}</button>
-      <button class="btn btn-primary" data-w="new" title="Nouvel agent dans la vue choisie (C)">${icon('plus')}<span>Nouvel agent</span></button></div></header>
-    <div class="aw${st.mini ? ' mini' : ''}">
-      <aside class="aw-side"><div class="aw-side-head"><div class="aw-search">${icon('search')}<input type="search" placeholder="Filtrer…" aria-label="Filtrer les agents" value="${esc(st.filter)}"><kbd>/</kbd></div><button type="button" class="icon-btn aw-help" data-w="keys" title="Raccourcis clavier" aria-label="Raccourcis clavier" aria-haspopup="menu">${icon('keyboard')}</button>${sideToggle()}</div><div class="aw-list" role="listbox" aria-label="Conversations des agents"></div></aside>
-      <div class="aw-grid"></div>
-    </div></div>`;
+  main.innerHTML = `<div class="aw-root aw-embed" tabindex="-1"><div class="aw"><div class="aw-grid"></div></div></div>`;
   const page = need('.aw-root', main);
   root = page;
-  const grid = need('.aw-grid', page), list = need('.aw-list', page), search = need<HTMLInputElement>('.aw-search input', page);
+  const grid = need('.aw-grid', page);
 
   page.addEventListener('click', e => {
     const t = target(e);
-    const row = t.closest<HTMLElement>('.aw-row');
-    if (row) { cursor = Number(row.dataset.row); openRow(row, (e as MouseEvent).metaKey || (e as MouseEvent).ctrlKey ? firstEmpty() : st.focus); return; }
     const w = t.closest<HTMLElement>('[data-w]')?.dataset.w, pane = t.closest<HTMLElement>('.aw-pane'), i = pane ? Number(pane.dataset.i) : st.focus;
-    if (w === 'side') { toggleSide(page); return; }
-    if (w === 'lay') { pickLayout(Number(t.closest<HTMLElement>('[data-n]')?.dataset.n) || st.layout); return; }
-    if (w === 'keys') { keysMenu(t.closest<HTMLElement>('[data-w]')!); return; }
     if (w === 'cast') { broadcast(); return; }
     if (w === 'new') { const k = firstEmpty(); if (panes()[k]) setPane(k, null); focusPane(k, true); return; }
     if (w === 'max') { st.max = st.max === i ? -1 : i; save(); paint(); return; }
     if (w === 'close') { closePane(i); return; }
-    if (w === 'auto') { st.auto = !st.auto; if (st.auto) st.cap = 0; save(); paintAuto(page); if (st.auto) { autoShow(); paint(); } toast(st.auto ? 'Les agents qui travaillent s’ouvrent d’office dans une vue' : 'Les vues ne changent plus d’elles-mêmes'); return; }
     if (w === 'stop') { void stopPane(i); return; }
     if (w === 'team') { toggleBoard(i); return; }
     if (w === 'open') { const x = panes()[i]; if (x) openInProject(x); return; }
@@ -797,8 +705,7 @@ export function mount(main: HTMLElement, toolbarLeft: string): void {
   });
   page.addEventListener('input', e => {
     const t = e.target as HTMLElement;
-    if (t === search) { st.filter = search.value; cursor = 0; save(); paintList(); }
-    else if (t.matches('.aw-reply textarea')) grow(t as HTMLTextAreaElement);
+    if (t.matches('.aw-reply textarea')) grow(t as HTMLTextAreaElement);
   });
   page.addEventListener('change', e => {
     const s = e.target as HTMLElement;
@@ -814,31 +721,24 @@ export function mount(main: HTMLElement, toolbarLeft: string): void {
         e.preventDefault(); const f = t.closest('form') as HTMLFormElement, i = Number(f.closest<HTMLElement>('.aw-pane')?.dataset.i ?? st.focus);
         if (f.classList.contains('aw-new')) void launch(f, i); else void send(f, i, e.shiftKey);
       } else if (e.key === 'Escape') { (t as HTMLElement).blur(); e.stopPropagation(); }
-      else if (t === search && (e.key === 'ArrowDown' || e.key === 'Enter')) { e.preventDefault(); search.blur(); if (e.key === 'Enter') { const r = $<HTMLElement>('.aw-row.cur', list); if (r) openRow(r); } }
       return;
     }
     if (e.metaKey || e.ctrlKey || e.altKey) return;
-    const k = e.key.toLowerCase(), rowsEl = $$<HTMLElement>('.aw-row', list);
+    const k = e.key.toLowerCase();
     if (/^[1-8]$/.test(k)) { e.preventDefault(); focusPane(Number(k) - 1); }
-    else if (k === 'j' || k === 'arrowdown' || k === 'k' || k === 'arrowup') { e.preventDefault(); cursor = Math.max(0, Math.min(rowsEl.length - 1, cursor + (k === 'j' || k === 'arrowdown' ? 1 : -1))); paintList(); $('.aw-row.cur', list)?.scrollIntoView({ block: 'nearest' }); }
-    else if (k === 'enter') { const r = $<HTMLElement>('.aw-row.cur', list); if (r) { e.preventDefault(); openRow(r); } }
     else if (k === 'c') { e.preventDefault(); if (panes()[st.focus]) setPane(st.focus, null); focusPane(st.focus, true); }
     else if (k === 'f') { e.preventDefault(); st.max = st.max === st.focus ? -1 : st.focus; save(); paint(); }
     else if (k === 'x') { e.preventDefault(); closePane(st.focus); }
     else if (k === 'l') { e.preventDefault(); pickLayout(LAYOUTS[(LAYOUTS.indexOf(st.layout) + 1) % LAYOUTS.length] ?? 1); }
     else if (k === 'r') { e.preventDefault(); focusPane(st.focus, true); }
     else if (k === 'd') { e.preventDefault(); broadcast(); }
-    else if (k === 's') { e.preventDefault(); toggleSide(page); }
     else if (k === 't') { e.preventDefault(); toggleBoard(st.focus); }
     else if (k === 'p') {
       // Publier la vue choisie : le premier geste mis en avant de sa copie (publier, fusionner dans la mère…).
       const b = $<HTMLButtonElement>(`.aw-pane[data-i="${st.focus}"] .aw-copy .btn-primary:not(:disabled)`, page);
       if (b) { e.preventDefault(); b.click(); }
     }
-    else if (k === '/') { e.preventDefault(); if (st.mini) toggleSide(page); search.focus(); search.select(); }
   });
-  // Glisser une conversation de la liste sur une vue.
-  list.addEventListener('dragstart', e => { const r = (e.target as HTMLElement).closest<HTMLElement>('.aw-row'); if (r && e.dataTransfer) { e.dataTransfer.setData('text/x-ws', JSON.stringify({ p: r.dataset.p, s: r.dataset.s, a: r.dataset.sa || undefined })); e.dataTransfer.effectAllowed = 'move'; } });
   grid.addEventListener('dragover', e => { const p = (e.target as HTMLElement).closest('.aw-pane'); if (p && e.dataTransfer?.types.includes('text/x-ws')) { e.preventDefault(); grid.querySelectorAll('.drop').forEach(x => x !== p && x.classList.remove('drop')); p.classList.add('drop'); } });
   grid.addEventListener('dragleave', e => { const p = (e.target as HTMLElement).closest('.aw-pane'); if (p && !p.contains(e.relatedTarget as Node)) p.classList.remove('drop'); });
   grid.addEventListener('drop', e => {

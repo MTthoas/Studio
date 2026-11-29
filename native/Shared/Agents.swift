@@ -517,12 +517,14 @@ final class Agents {
         // (il faut une session claude.ai). L'outil est coupé par défaut en mode -p : CLAUDE_CODE_ARTIFACT=1 le rouvre.
         let artifactsOK = AgentPermissions.artifacts && !onServer && body["internal"] as? Bool != true && !(model ?? "").hasPrefix(Self.localPrefix)
         let tools = AgentPermissions.tools(mode: mode, commands: tests, shell: shell) + (team == nil ? [] : ["Agent"]) + (artifactsOK ? ["Artifact"] : [])
+        // Testeur dédié : seul le sous-agent « testeur » a Bash, et seulement si l'agent en a un (commandes permises ou bulle).
+        let tester = team?.hasTester == true && (tests || shell)
         args += ["--tools", tools.joined(separator: ",")]
-        if let j = team?.json(tools: tools) { args += ["--agents", j] }
+        if let j = team?.json(tools: tools, tester: tester) { args += ["--agents", j] }
         // Tableau d'équipe (AgentBoard) : en mode Modifier sur ce Mac, pour un agent qui délègue ou qui fait partie d'un groupe.
         let wtName = cwd.range(of: "/.claude/worktrees/").map { String(cwd[$0.upperBound...]) } ?? ""
         let board = onServer || mode != "edit" || body["internal"] as? Bool == true || wtName.isEmpty
-            || (team == nil && ProjectFolders.groupOf(wtName) == nil) ? nil : AgentBoard.prepare(repo: dir, worktree: wtName, team: team != nil)
+            || (team == nil && ProjectFolders.groupOf(wtName) == nil) ? nil : AgentBoard.prepare(repo: dir, worktree: wtName, team: team != nil, tester: tester)
         // Navigateur : sur ce Mac seulement, jamais pour l'orchestrateur ; ses outils sont permis en bloc (`mcp__browser`).
         let browse = onServer || body["internal"] as? Bool == true ? nil : AgentPermissions.browserSetup(bubble: bubble != nil)
         if let b = browse { args += ["--mcp-config", b.config] }
@@ -550,7 +552,11 @@ final class Agents {
         // Salon (`voice: "chat"`) : l'utilisateur lit une discussion, pas un rapport ; demandé à chaque message, pas retenu.
         let voice = body["voice"] as? String == "chat" && body["internal"] as? Bool != true ? AgentTuning.chat : ""
         let captureNote = shotsDir.map(AgentImages.captureNote) ?? ""
-        let added = [AgentTuning.prompt(mode: mode, tests: tests, items: items, shell: shell), voice, team?.prompt(edit: mode == "edit") ?? "", repoNote, mobileNote, captureNote, groupNote, board?.prompt ?? "", browse?.prompt ?? "", artifactsOK ? AgentPermissions.artifactLine : ""].filter { !$0.isEmpty }.joined(separator: "\n\n")
+        // Ordre pour le cache de consigne : d'abord ce qui ne change pas d'un tour à l'autre (réglages, équipe, outils, navigateur, ton),
+        // à la fin ce qui varie (chemins de copie et des autres dépôts, groupe, captures, tableau d'équipe).
+        let added = [AgentTuning.prompt(mode: mode, tests: tests, items: items, shell: shell, tester: tester), team?.prompt(edit: mode == "edit", tester: tester) ?? "",
+                     artifactsOK ? AgentPermissions.artifactLine : "", browse?.prompt ?? "", mobileNote, voice,
+                     repoNote, groupNote, captureNote, board?.prompt ?? ""].filter { !$0.isEmpty }.joined(separator: "\n\n")
         if !added.isEmpty { args += ["--append-system-prompt", added] }
         let closed = onServer ? [] : AgentPermissions.privateReads(project: pid, dirs: [dir, cwd] + addDirs)
         if !closed.isEmpty { args += ["--disallowedTools"] + closed }
@@ -561,7 +567,7 @@ final class Agents {
         if !resume.isEmpty || !newWorktree.isEmpty { run.session = resume; run.cwd = cwd; run.worktree = cwd.range(of: "/.claude/worktrees/").map { String(cwd[$0.upperBound...]) } ?? newWorktree }
         run.actions.append(["at": ISO8601DateFormatter().string(from: Date()), "kind": "prompt", "text": String(prompt.prefix(4000))])
         // Terminal sur ce Mac : chaque commande passe d'abord par le garde (AgentGuard), qui fait confirmer par
-        // Touch ID ou mot de passe toute suppression et toute installation. Sans réglages possibles, pas de lancement.
+        // Touch ID ou mot de passe les suppressions et installations qui sortent de la copie. Sans réglages possibles, pas de lancement.
         if !onServer && tools.contains("Bash") {
             guard let guarded = AgentGuard.shared.settings(run: run.id, project: pid, roots: mode == "edit" ? [cwd] + extraDirs : [], bubble: shell) else { return done(["ok": false, "message": "Le garde des commandes n’a pas pu être préparé : agent non lancé."]) }
             args += ["--settings", guarded]
@@ -818,15 +824,23 @@ struct AgentTeam {
         members = list
     }
 
+    static let testerName = "testeur"
+    /// Un testeur est dans l'équipe : seul membre à lancer tests et build (voir `json`).
+    var hasTester: Bool { members.contains { $0.name == Self.testerName } }
+
     /// Valeur de --agents ; nil sans spécialiste. Un spécialiste « lecture seule » ne reçoit que les outils de lecture
-    /// de l'agent ; les autres héritent de tous ses outils. Sans consigne propre, son rôle en tient lieu.
-    func json(tools: [String]) -> String? {
+    /// de l'agent ; les autres héritent de ses outils, Bash excepté : seul le testeur le garde (`disallowedTools` retire Bash
+    /// aux autres, MCP du navigateur compris dans l'héritage). Sans consigne propre, son rôle en tient lieu.
+    func json(tools: [String], tester: Bool = true) -> String? {
         if members.isEmpty { return nil }
         var o: [String: Any] = [:]
         for m in members {
-            var d: [String: Any] = ["description": m.description, "prompt": (m.prompt.isEmpty ? m.description : m.prompt) + Self.boardLine]
+            let isTester = m.name == Self.testerName
+            // Consigne d'un sous-agent : son rôle, la ligne du tableau, la ligne testeur ou non-testeur ; jamais les blocs de l'agent principal.
+            var d: [String: Any] = ["description": m.description, "prompt": (m.prompt.isEmpty ? m.description : m.prompt) + Self.boardLine + (isTester ? Self.testerLine : Self.otherLine)]
             if !m.model.isEmpty { d["model"] = m.model }
             if m.readOnly { d["tools"] = tools.filter { Self.readTools.contains($0) } }
+            else if !isTester { d["disallowedTools"] = ["Bash"] }
             o[m.name] = d
         }
         guard let data = try? JSONSerialization.data(withJSONObject: o, options: [.sortedKeys]) else { return nil }
@@ -834,10 +848,13 @@ struct AgentTeam {
     }
 
     /// Ajouté à la consigne de chaque spécialiste : le tableau d'équipe passe par la consigne de l'agent principal.
-    static let boardLine = "\n\nRends un résultat bref : des faits et des chemins, sans code recopié ni rappel de la consigne. "
-        + "Si l'agent principal t'indique un tableau d'équipe, lis-le d'abord, ne modifie que les fichiers qu'il te réserve, "
-        + "écris dans ton fichier du tableau (« - [HH:MM] → destinataire : texte », destinataire : tous, principal ou un sous-agent) "
-        + "ce que les autres doivent savoir (contrats, pièges, besoins, questions), et relis-le avant de rendre."
+    static let boardLine = "\n\nRends un résultat bref : faits et chemins, pas de code recopié. Si l'agent principal t'indique un tableau d'équipe, "
+        + "lis-le d'abord, ne modifie que les fichiers qu'il te réserve, note dans ton fichier (« - [HH:MM] → destinataire : texte ») "
+        + "ce que les autres doivent savoir, et relis-le avant de rendre."
+    /// Le testeur signale, il ne corrige pas ; les autres ne lancent ni tests ni build.
+    static let testerLine = "\nTu es le seul à lancer tests et build, avec le brief du principal. Tu ne corriges rien et ne modifies aucun fichier source : tu signales. "
+        + "Rends OK ou KO ; par échec, fichier:ligne et 3 lignes d'erreur, 20 lignes au plus. Ceci prime sur ton rôle ci-dessus."
+    static let otherLine = "\nNe lance ni tests ni build : note dans le tableau ce qui est à tester."
 
     /// Les sous-agents sont attendus par l'agent (pas de tâche de fond : `claude -p` resterait ouvert après son
     /// compte rendu), ne délèguent pas à leur tour, et `max` au plus tournent ensemble.
@@ -847,14 +864,11 @@ struct AgentTeam {
         return e
     }
 
-    func prompt(edit: Bool) -> String {
-        "Tu peux déléguer à des sous-agents (outil Agent), \(max) à la fois au plus, quand cela économise du temps ou du contexte : "
-        + "exploration large, recherches indépendantes, parties sans fichier commun, relecture finale. Pour une tâche courte ou "
-        + "d'un seul tenant, travaille seul. Écris ton plan avant de déléguer et lance ensemble ceux qui ne dépendent pas les uns "
-        + "des autres. Un sous-agent ne voit pas cette conversation : donne-lui une consigne complète (but, fichiers, ce qu'il "
-        + "rend et sous quelle forme) et demande un retour bref, des faits et des chemins sans code recopié, car tout ce qu'il "
-        + "rend entre dans ton contexte. "
-        + (edit ? "Il travaille dans ta copie : deux sous-agents ne modifient jamais le même fichier. " : "")
+    func prompt(edit: Bool, tester: Bool = false) -> String {
+        "Tu peux déléguer à des sous-agents (outil Agent), \(max) au plus à la fois : exploration large, recherches indépendantes, parties sans fichier commun, relecture. "
+        + "Seul pour une tâche courte ou d'un seul tenant. Un sous-agent ne voit pas cette conversation : donne-lui but, fichiers et forme du retour (bref : faits et chemins, sans code recopié). "
+        + (edit ? "Il travaille dans ta copie : jamais deux sur le même fichier. " : "")
+        + (tester ? "Seul le testeur a Bash et lance tests et build. " : "")
         + "Vérifie ce qu'ils rendent ; ton compte rendu dit qui a fait quoi."
         + (members.isEmpty ? "" : " Spécialistes de l'utilisateur, à préférer quand leur rôle correspond : "
             + members.map { "\($0.name) (\($0.description))" }.joined(separator: " ; ") + ".")
@@ -1132,41 +1146,46 @@ enum AgentBoard {
     }
 
     /// Crée le dossier si besoin et rend ce qu'il faut ajouter à la consigne de l'agent.
-    static func prepare(repo: String, worktree: String, team: Bool) -> (dir: String, prompt: String)? {
+    static func prepare(repo: String, worktree: String, team: Bool, tester: Bool = false) -> (dir: String, prompt: String)? {
         guard let d = dir(repo: repo, worktree: worktree),
               (try? FileManager.default.createDirectory(atPath: d, withIntermediateDirectories: true)) != nil else { return nil }
-        return (d, prompt(dir: d, slot: ProjectFolders.groupOf(worktree)?.slot, team: team))
+        return (d, prompt(dir: d, slot: ProjectFolders.groupOf(worktree)?.slot, team: team, tester: tester))
     }
 
-    static func prompt(dir d: String, slot: Int?, team: Bool) -> String {
+    static func prompt(dir d: String, slot: Int?, team: Bool, tester: Bool = false) -> String {
         let me = slot.map { "agent-\($0).md" } ?? "principal.md", prefix = slot.map { "agent-\($0)-" } ?? ""
         var s = "Tableau d'équipe : \(d), canal entre toi"
             + (team ? ", tes sous-agents" : "") + (slot != nil ? ", les autres agents du groupe" : "")
-            + " et l'utilisateur, dans le .git du dépôt (jamais commité). Chacun écrit son propre fichier Markdown (le tien : \(me)), "
-            + "ne touche jamais à celui d'un autre et lit les autres (Glob puis Read). Une ligne courte par étape : « - [HH:MM] → destinataire : texte » "
-            + "(tous, principal, un sous-agent ou utilisateur ; la suite d'une entrée est indentée). Pour demander quelque chose à un autre "
-            + "(réponse, contrat, fichier à libérer), écris-lui nommément dans ton fichier ; relis le tableau à chaque étape pour ce qui t'est adressé, "
-            + "et \(user) s'il existe, où l'utilisateur laisse ses consignes en cours de route. Écriture refusée : mets ces notes dans ton compte rendu."
+            + " et l'utilisateur, dans le .git (jamais commité). Chacun écrit son fichier Markdown (le tien : \(me)), ne touche jamais à celui d'un autre "
+            + "et lit les autres (Glob, Read). Une ligne par étape : « - [HH:MM] → destinataire : texte » (tous, principal, un sous-agent ou utilisateur ; "
+            + "suite indentée). Pour demander quelque chose, écris nommément au destinataire ; relis le tableau à chaque étape, et \(user) s'il existe "
+            + "(consignes de l'utilisateur en cours de route). Écriture refusée : mets ces notes dans ton compte rendu."
         if let n = slot {
-            s += "\nLes autres agents du groupe ont la même demande, chacun dans sa copie (agent-1.md, agent-2.md…) : lis leurs fichiers "
-                + "au début et avant de finir pour profiter de leurs découvertes (emplacements, pièges, contrats), note les tiennes dans "
-                + "agent-\(n).md, et garde ta propre solution."
+            s += "\nLes autres agents du groupe ont la même demande, chacun dans sa copie : lis leurs fichiers (agent-1.md…) au début et avant de finir, "
+                + "note tes découvertes dans agent-\(n).md, garde ta propre solution."
         }
         if team {
             s += """
 
                 Orchestration :
-                1. Petite demande ou d'un seul tenant : fais-la seul. Sinon, avant toute délégation, écris dans \(me) le plan \
-                (une ligne par sous-tâche : qui, quoi, fichiers réservés, un fichier pour une seule sous-tâche) et les contrats \
-                partagés (noms, signatures, formats, routes, clés).
-                2. Lance ensemble les sous-agents indépendants. Chaque consigne donne le chemin du tableau, son fichier \
-                (\(prefix)<nom-court>.md), sa sous-tâche, ses fichiers réservés et ce qu'il rend ; il lit le tableau d'abord, ne \
-                modifie que ses fichiers, y note au fil du travail ce que les autres doivent savoir (contrat, piège, fichier d'un \
-                autre à toucher, question) et le relit avant de rendre.
-                3. À leur retour, relis le tableau, réconcilie les contrats, lance au besoin une seconde vague (intégration, tests), \
-                puis une relecture ou une vérification avant de rendre, et vérifie l'ensemble toi-même. Réponds dans \(me) à qui \
-                t'y écrit. Ton compte rendu dit qui a fait quoi et ce qui reste à vérifier.
+                1. Petite demande : fais-la seul. Sinon, avant de déléguer, écris dans \(me) le plan (une ligne par sous-tâche : qui, quoi, \
+                fichiers réservés, un fichier pour une seule sous-tâche) et les contrats (noms, signatures, formats, clés).
+                2. Lance ensemble les sous-agents indépendants. Chaque consigne donne le chemin du tableau, son fichier (\(prefix)<nom-court>.md), \
+                sa sous-tâche, ses fichiers réservés, ce qu'il rend. Il lit le tableau, ne modifie que ses fichiers, y note ce que les autres \
+                doivent savoir et le relit avant de rendre.
+
                 """
+            if tester {
+                s += """
+                    3. À leur retour, relis le tableau et réconcilie les contrats. Quand tout est rendu, un seul passage du testeur (seul à avoir Bash) \
+                    avec un brief court de ta main : but en une phrase, fichiers (git diff --name-only), commandes, fiche de contexte à lire, format de \
+                    rendu (OK/KO ; par échec fichier:ligne + 3 lignes d'erreur ; 20 lignes au plus). Il signale sans corriger : corrige toi-même, puis \
+                    relance-le au plus une fois. Ne lance pas les tests toi-même.
+                    """
+            } else {
+                s += "3. À leur retour, relis le tableau, réconcilie les contrats, puis teste et relis l'ensemble toi-même."
+            }
+            s += "\nRéponds dans \(me) à qui t'y écrit. Ton compte rendu dit qui a fait quoi et ce qui reste à vérifier."
         }
         return s
     }
@@ -1272,76 +1291,56 @@ enum AgentTuning {
         // Le ton est ici, une fois pour tous les modes : les agents écrivaient comme des assistants (approbations,
         // reformulations, offres de service), ce qui coûte des tokens de sortie et se lit mal dans le fil.
         "intro": """
-            Tu es lancé depuis Studio : l'utilisateur lit tes messages dans un fil et ne peut pas te répondre pendant ton tour \
-            (ce qu'il écrit entre-temps t'arrive à la fin). Parle-lui comme un collègue développeur, pas comme un assistant : \
-            ni formule d'accueil, d'approbation ou de politesse (« Bien sûr », « Parfait », « Excellente question »), ni \
-            reformulation de la demande, ni gras décoratif, ni offre de service à la fin. Phrases simples, mots concrets, des \
-            faits plutôt que des adjectifs ; si tu ne sais pas ou t'es trompé, dis-le sans détour. Un emoji de temps en temps \
-            quand il porte le ton, comme un humain : un par message au plus, jamais en puce, en titre ni dans un commit. \
-            Ne travaille pas en silence : l'utilisateur ne voit que tes messages et n'a que « réfléchit… » sinon. Avant une \
-            série d'actions, dis en une phrase ce que tu vas faire ; dès que tu trouves quelque chose d'utile ou que tu \
-            changes de plan, dis-le aussitôt, sans attendre la fin. Quelques messages courts valent mieux qu'un seul long à la fin.
+            Studio te lance : l'utilisateur lit tes messages dans un fil et ne peut pas te répondre pendant ton tour (ce qu'il écrit entre-temps \
+            t'arrive à la fin). Parle comme un collègue développeur : ni politesse ni approbation (« Bien sûr », « Parfait »), ni reformulation de la \
+            demande, gras décoratif ou offre de service. Des faits, des mots concrets ; si tu t'es trompé, dis-le. Un emoji par message au plus, jamais \
+            en puce, en titre ni dans un commit. Ne travaille pas en silence : une phrase avant une série d'actions, une autre dès qu'une trouvaille \
+            ou un changement de plan compte.
             """,
         // Agents qui modifient : pas de commit, conflits, et le message de commit qu'ils proposent (Studio relit la ligne « Commit: »).
         "edit": """
-            Tu travailles dans une copie isolée du dépôt, sans commiter : l'utilisateur relit tes changements. Des marqueurs \
-            de conflit (<<<<<<< ======= >>>>>>>) veulent dire que ta copie a été remise sur la branche principale : fusionne \
-            à la main en gardant l'intention des deux côtés et retire-les tous. Si ton travail précédent a été fusionné, ta \
-            copie repart de la branche principale sur une nouvelle branche : il y est déjà, ne le refais pas. Modifie avec Edit \
-            plutôt que de réécrire un fichier avec Write. Si tu as modifié des fichiers du dépôt (installer des dépendances ou \
-            lancer des commandes ne compte pas : alors, pas de ligne « Commit: »), la dernière ligne de ton compte rendu, \
-            seule, est « Commit: type(portée): résumé » (Conventional Commits : feat, fix, refactor, docs, test, chore, perf, \
-            style, build, ci ; à l'impératif, 72 caractères au plus, sans point final, en anglais sauf si le dépôt est rédigé \
-            dans une autre langue) ; elle décrit tous les changements de la copie, jamais la demande.
+            Tu travailles dans une copie isolée, sans commiter : l'utilisateur relit tes changements. Des marqueurs de conflit (<<<<<<< ======= >>>>>>>) \
+            disent que ta copie a été remise sur la branche principale : fusionne à la main en gardant l'intention des deux côtés, retire-les tous. Si ton \
+            travail précédent a été fusionné, ta copie repart de la branche principale : ne le refais pas. Préfère Edit à Write sur un fichier existant. \
+            Si tu as modifié des fichiers du dépôt (installer ou lancer des commandes ne compte pas : alors, pas de ligne « Commit: »), la dernière ligne \
+            de ton compte rendu, seule, est « Commit: type(portée): résumé » (Conventional Commits : feat, fix, refactor, docs, test, chore, perf, style, \
+            build, ci ; à l'impératif, 72 caractères au plus, sans point final, en anglais sauf si le dépôt est rédigé dans une autre langue) ; elle \
+            décrit tous les changements de la copie, jamais la demande.
             """,
         "read": "Tu es en lecture seule : analyse et propose, sans modifier de fichier.",
         // Mémoire du dépôt : chaque agent repart de zéro et passait ses premiers tours à retrouver où sont les choses.
-        // contexte.md le lui dit d'emblée, mais lu en entier il coûtait des dizaines de milliers de tokens à chaque agent
-        // (et à chaque tour, puisque tout le contexte est relu) : il en lit le début, puis cherche ce qui le concerne.
+        // contexte.md est un index court qui renvoie à des fiches contexte/<sujet>.md : lu en entier, un contexte long coûtait
+        // des dizaines de milliers de tokens à chaque agent et à chaque tour ; l'agent n'ouvre que la fiche de sa tâche.
         "context": """
-            contexte.md, à la racine du dépôt (et dans ton dossier s'il y en a un), dit où est chaque chose, les conventions \
-            et les pièges. Avant toute recherche, lis son début (Read, limit 15), puis cherche-y avec Grep les mots de ta tâche \
-            (fichiers, vues, fonctions, sujet) et ne lis que ces passages, plutôt que le fichier entier ou le dépôt. Ne vérifie \
-            dans le code que ce dont ta tâche dépend ; s'il contredit contexte.md, c'est le code qui a raison.
+            Lis contexte.md à la racine du dépôt (et dans ton dossier s'il y en a un) : un index court. S'il renvoie à des fiches contexte/<sujet>.md, \
+            n'en lis qu'une, celle de ta tâche, et cherche-y avec Grep les mots de ta tâche. Le code fait foi s'il contredit contexte.md ou une fiche.
             """,
         "contextEdit": """
-            En fin de travail, tiens contexte.md à jour dans ta copie (crée-le s'il manque) : une ou deux lignes, dans la bonne \
-            section, pour ce que tu as appris de durable et qui t'aurait fait gagner du temps (où est une fonction, comment les \
-            pièces se parlent, une convention, un piège), en tête de ligne les mots qu'on y cherchera (fichier, vue, fonction) ; \
-            corrige ou retire ce qui est devenu faux. Ni journal, ni avancement, ni ce que le code dit déjà. Rien de durable \
-            appris : n'y touche pas.
+            En fin de travail, ajoute dans la bonne fiche contexte/<sujet>.md (ou dans contexte.md s'il n'y a pas de fiches) une ou deux lignes de 300 \
+            caractères au plus sur ce que tu as appris de durable (où est quoi, convention, piège), les mots qu'on y cherchera en tête de ligne ; \
+            corrige ce qui est devenu faux. Ni journal ni avancement. Rien de durable : n'y touche pas.
             """,
         // Un agent relit tout son contexte à chaque appel d'outil : ce qu'il y fait entrer (fichiers entiers, relectures,
         // sorties de commandes, dossiers générés, copies des autres agents) se paie à chaque tour suivant.
         "economy": """
-            Économise le contexte, relu en entier à chaque tour : Grep ou Glob avant de lire, puis seulement la partie utile \
-            des gros fichiers (offset, limit) ; ne relis pas un fichier déjà lu ou que tu viens de modifier ; borne les sorties \
-            de commandes (head, tail, grep, options silencieuses) ; groupe dans un même tour les appels indépendants ; ignore \
-            node_modules, dist, build, fichiers générés ou minifiés, verrous de dépendances et .claude/worktrees/. Pas de \
-            commentaire entre les étapes, pas de code recopié dans le compte rendu.
+            Le contexte est relu à chaque tour : Grep ou Glob avant de lire, puis seulement la partie utile des gros fichiers (offset, limit) ; ne relis \
+            pas un fichier déjà lu ou modifié ; borne les sorties de commandes (head, tail, grep) ; groupe les appels indépendants ; ignore node_modules, \
+            dist, build, fichiers générés, verrous de dépendances et .claude/worktrees/. Pas de commentaire entre les étapes ni de code recopié dans le compte rendu.
             """,
         // Demande du 30 nov. 2026 : rien ne se clone ni ne se télécharge sans un audit de sécurité montré d'abord dans le Salon.
         "security": """
-            Avant de cloner un dépôt ou de récupérer quoi que ce soit sur internet (git clone, curl, wget, archive, paquet, \
-            script d'installation, image), fais un audit de sécurité et poste-le dans le fil avant d'exécuter quoi que ce soit : \
-            source et auteur (dépôt officiel ou fork, ancienneté, étoiles, activité, typosquattage), scripts qui s'exécutent \
-            tout seuls (postinstall et autres hooks npm, setup.py, Makefile, hooks git, curl | sh), binaires ou code obfusqué, \
-            appels réseau et accès aux secrets (.env, clés, ~/.ssh), dépendances connues pour leurs failles (npm audit, \
-            pip-audit si présents), licence. Récupère dans un dossier neuf, lis avant de lancer, installe sans scripts \
-            (npm ci --ignore-scripts) tant que l'audit n'est pas fait. Termine l'audit par un verdict (sûr, à surveiller, \
-            risqué) et ses raisons en quelques lignes ; risqué : n'exécute rien et demande à l'utilisateur.
+            Avant de cloner ou de télécharger quoi que ce soit (git clone, curl, wget, archive, paquet, script d'installation, image), poste dans le fil \
+            un audit de sécurité sans rien exécuter avant : source et auteur (officiel ou fork, ancienneté, typosquattage), scripts qui s'exécutent seuls \
+            (postinstall, setup.py, Makefile, curl | sh), code obfusqué, accès réseau ou aux secrets, failles connues (npm audit), licence ; récupère dans \
+            un dossier neuf et installe sans scripts (npm ci --ignore-scripts). Termine par un verdict (sûr, à surveiller, risqué) et ses raisons ; \
+            risqué : n'exécute rien et demande à l'utilisateur.
             """,
         "tests": "Lance les tests les plus ciblés possible, une fois tes changements faits plutôt qu'après chaque modification.",
         "behavior": """
-            Pour une tâche précise, va seul jusqu'au bout, puis rends un compte rendu court : ce qui a été fait, les fichiers \
-            touchés, ce qui reste à décider. Si l'utilisateur veut réfléchir, comparer des options ou avoir ton avis, ne réalise \
-            rien : réponds comme dans une conversation (analyse, recommandation, questions) et attends sa réponse. \
-            Un bug signalé sans détail (« y a des erreurs », « ça marche pas ») ne se renvoie pas en question : enquête \
-            d'abord toi-même (typage, build, tests, puis lance l'app, navigateur ou simulateur, et lis ses journaux pour \
-            reproduire), corrige tout ce que tu trouves (« corrige tout » veut dire tout, pas la première erreur) et revérifie. \
-            Une étape qui échoue (installation en ERESOLVE, outil introuvable) se contourne ou se reprend autrement, elle \
-            n'arrête pas le travail. Ne demande qu'en dernier recours, en disant ce que tu as déjà essayé. Ne finis jamais \
-            un tour sur ce que tu vas faire : fais-le ; ton tour s'arrête quand la tâche est faite ou que tu es vraiment bloqué.
+            Tâche précise : va seul jusqu'au bout, puis rends un compte rendu court (fait, fichiers touchés, reste à décider). Si l'utilisateur veut \
+            réfléchir, comparer ou ton avis : ne réalise rien, réponds comme en conversation et attends. Bug vague (« ça marche pas ») : enquête d'abord \
+            (typage, build, tests, lancement de l'app et ses journaux), corrige tout ce que tu trouves, revérifie. Une étape qui échoue (ERESOLVE, outil \
+            introuvable) se contourne. Ne demande qu'en dernier recours, en disant ce que tu as essayé. Ne finis jamais un tour sur ce que tu vas faire : fais-le.
             """,
         "extra": "",
         // Le contexte est résumé dès ce nombre de tokens, même avec un modèle qui en accepte un million : une longue
@@ -1361,9 +1360,9 @@ enum AgentTuning {
     static var lean: Bool { saved["lean"] as? Bool ?? true }
 
     /// Texte ajouté à la consigne système de Claude Code, selon le mode de l'agent.
-    static func prompt(mode: String, tests: Bool, items: Bool = false, shell: Bool = false) -> String {
+    static func prompt(mode: String, tests: Bool, items: Bool = false, shell: Bool = false, tester: Bool = false) -> String {
         [text("intro"), text(mode == "edit" ? "edit" : "read"), text("context"), mode == "edit" ? text("contextEdit") : "",
-         text("economy"), text("security"), tests ? text("tests") : "", tests && !shell ? AgentPermissions.promptLine : "", shell ? AgentPermissions.shellPrompt : "",
+         text("economy"), text("security"), tests && !tester ? text("tests") : "", tests && !shell ? AgentPermissions.promptLine : "", shell ? AgentPermissions.shellPrompt : "",
          items ? AgentPermissions.itemsLine : "",
          text("behavior"), text("extra")]
             .filter { !$0.isEmpty }.joined(separator: " ")
@@ -1557,7 +1556,8 @@ enum AgentPermissions {
     /// Ajouté à la consigne de tout agent qui a un terminal : ce que le garde (AgentGuard) fait confirmer.
     static let guardPrompt = "Dans ton dossier de travail, supprimer passe sans confirmation (rm, rmdir, find -delete, git rm, git clean, git reset --hard) "
         + "si chaque chemin y est écrit en clair : pas de variable, de `~`, de `sudo` ni de `xargs`. "
-        + "Supprimer ailleurs ou autrement (script, branche, remise…) ou installer (npm install, npx, pip, brew, sudo…) attend la confirmation "
+        + "Installer ce que le projet déclare déjà passe aussi (npm ci, npm install seul ou d'un paquet de package.json, npx d'un binaire local, pip install -r). "
+        + "Supprimer ailleurs ou autrement (script, branche, remise…), ajouter un paquet nouveau ou installer hors de la copie (-g, brew, sudo…) attend la confirmation "
         + "de l'utilisateur par empreinte ou mot de passe, parfois plusieurs minutes : regroupe ces demandes et limite-les au nécessaire. "
         + "S'il refuse ou ne répond pas, ne passe pas par un autre moyen (script, autre outil, écrasement) : continue sans, et dis dans ton "
         + "compte rendu ce qui reste à faire à la main."
