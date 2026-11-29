@@ -379,6 +379,8 @@ export default {
   'Mode « Modifier » seulement : l’agent y ajoute ce qu’il a appris de durable, et le crée s’il manque. Le fichier part avec ses changements, dans la même pull request. Vide : il n’y touche pas.': '“Edit” mode only: the agent adds what it has learned that lasts, and creates the file if missing. The file goes with its changes, in the same pull request. Empty: it does not touch it.',
   'Économie de contexte': 'Context economy',
   'Un agent relit tout son contexte à chaque appel d’outil : ce qu’il y fait entrer se paie à chaque tour suivant. Vide : aucune consigne d’économie.': 'An agent re-reads its whole context on every tool call: whatever it puts in is paid for again on every following turn. Empty: no economy instruction.',
+  'Audit avant clone ou téléchargement': 'Audit before cloning or downloading',
+  'Avant de cloner un dépôt ou de récupérer quoi que ce soit sur internet, l’agent en fait un audit de sécurité et le poste dans le Salon, avec un verdict. Vide : pas d’audit.': 'Before cloning a repository or fetching anything from the internet, the agent runs a security audit and posts it in the Lounge, with a verdict. Empty: no audit.',
   'Avec les commandes': 'With commands',
   'Ajouté seulement quand « Commandes » est coché, suivi de la liste des commandes permises (Réglages → Autorisations).': 'Added only when “Commands” is ticked, followed by the list of allowed commands (Settings → Permissions).',
   'Façon de travailler': 'Way of working',

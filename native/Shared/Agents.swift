@@ -1266,7 +1266,7 @@ enum AgentTuning {
         Quatre questions au plus, à choix exclusif ; l'utilisateur peut toujours répondre autre chose. Pas de bloc pour une simple confirmation. \
         Le reste des consignes tient, ligne « Commit: » comprise.
         """
-    private static let textKeys = ["intro", "edit", "read", "context", "contextEdit", "economy", "tests", "behavior", "extra"]
+    private static let textKeys = ["intro", "edit", "read", "context", "contextEdit", "economy", "security", "tests", "behavior", "extra"]
 
     static let defaults: [String: Any] = [
         // Le ton est ici, une fois pour tous les modes : les agents écrivaient comme des assistants (approbations,
@@ -1320,6 +1320,17 @@ enum AgentTuning {
             node_modules, dist, build, fichiers générés ou minifiés, verrous de dépendances et .claude/worktrees/. Pas de \
             commentaire entre les étapes, pas de code recopié dans le compte rendu.
             """,
+        // Demande du 30 nov. 2026 : rien ne se clone ni ne se télécharge sans un audit de sécurité montré d'abord dans le Salon.
+        "security": """
+            Avant de cloner un dépôt ou de récupérer quoi que ce soit sur internet (git clone, curl, wget, archive, paquet, \
+            script d'installation, image), fais un audit de sécurité et poste-le dans le fil avant d'exécuter quoi que ce soit : \
+            source et auteur (dépôt officiel ou fork, ancienneté, étoiles, activité, typosquattage), scripts qui s'exécutent \
+            tout seuls (postinstall et autres hooks npm, setup.py, Makefile, hooks git, curl | sh), binaires ou code obfusqué, \
+            appels réseau et accès aux secrets (.env, clés, ~/.ssh), dépendances connues pour leurs failles (npm audit, \
+            pip-audit si présents), licence. Récupère dans un dossier neuf, lis avant de lancer, installe sans scripts \
+            (npm ci --ignore-scripts) tant que l'audit n'est pas fait. Termine l'audit par un verdict (sûr, à surveiller, \
+            risqué) et ses raisons en quelques lignes ; risqué : n'exécute rien et demande à l'utilisateur.
+            """,
         "tests": "Lance les tests les plus ciblés possible, une fois tes changements faits plutôt qu'après chaque modification.",
         "behavior": """
             Pour une tâche précise, va seul jusqu'au bout, puis rends un compte rendu court : ce qui a été fait, les fichiers \
@@ -1352,7 +1363,7 @@ enum AgentTuning {
     /// Texte ajouté à la consigne système de Claude Code, selon le mode de l'agent.
     static func prompt(mode: String, tests: Bool, items: Bool = false, shell: Bool = false) -> String {
         [text("intro"), text(mode == "edit" ? "edit" : "read"), text("context"), mode == "edit" ? text("contextEdit") : "",
-         text("economy"), tests ? text("tests") : "", tests && !shell ? AgentPermissions.promptLine : "", shell ? AgentPermissions.shellPrompt : "",
+         text("economy"), text("security"), tests ? text("tests") : "", tests && !shell ? AgentPermissions.promptLine : "", shell ? AgentPermissions.shellPrompt : "",
          items ? AgentPermissions.itemsLine : "",
          text("behavior"), text("extra")]
             .filter { !$0.isEmpty }.joined(separator: " ")

@@ -137,6 +137,7 @@ Mémoire du dépôt pour les agents, à consulter avant toute recherche. Ne le l
 ## Recettes
 
 - **Ajouter une consigne d'agent** : dans `AgentTuning`, une clé dans `textKeys`, sa valeur dans `defaults`, sa place dans `prompt()` ; puis le champ dans `AGENT_ITEMS` et `AGENT_PROMPT` de `src/features/tuning.ts`.
+- **Audit de sécurité avant clone/téléchargement** (demande du 30 nov. 2026) : consigne `security` d'`AgentTuning` (`Agents.swift`), posée pour tous les modes après `economy` ; l'agent poste l'audit et un verdict dans le fil avant d'exécuter quoi que ce soit. Réglable (vide = pas d'audit) dans Réglages → Consignes.
 - **Ajouter une autorisation d’agent** : une propriété et sa clé (`flags` pour un booléen, avec sa valeur d’origine) dans `AgentPermissions`, son effet dans `tools()` ou `allowed()`, sa valeur d’origine dans `state()` ; puis le champ dans `bodyHTML()` de `src/features/permissions.ts`. Garder les valeurs d’origine identiques aux garde-fous existants.
 - **Ajouter une consigne ou une limite côté web** : une entrée dans `DEFS` de `src/integrations/tuning.ts` suffit, la page de réglages se construit dessus.
 - **Ajouter un plugin optionnel** : un fichier `src/plugins/<id>.ts` exportant un `Plugin` (`optional: true`, `settings`, `hosts`, `start`, `sidebar`, `commands`, `actions`), un `registry.register` dans `builtin.ts`, et ses domaines dans `connect-src` de `index.html` (sinon la CSP bloque ses requêtes) ; le README les liste.
