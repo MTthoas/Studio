@@ -607,16 +607,21 @@ function mountNote(main: HTMLElement, n: Note, keep: Keep | null): void {
     },
     onCaret: updateAc,
     beforeKey: noteKey,
+    // Bouton « Demander à l'IA » de la barre de mise en forme : ouvre la bulle sur la sélection.
+    canAsk: () => askHook.enabled(),
+    onAsk: () => bubble.open(),
   });
   E.ne = ne;
   noteai.mount(ro ? null : ne);
-  selask.attach(ne, {
+  const askHook = {
+    auto: false,
     enabled: () => noteai.eligible(n) && noteai.linked(n) && !noteai.opened(), // panneau ouvert : la sélection s'y joint d'elle-même
     locked: () => !ai.notesAllowed(),
     unlock: () => noteai.allow(),
-    run: (s, prompt) => noteai.quick(n, s, prompt),
-    more: (s, prompt, answer) => noteai.adopt(n, s, prompt, answer),
-  });
+    run: (s: { s: number; e: number; text: string }, prompt: string) => noteai.quick(n, s, prompt),
+    more: (s: { s: number; e: number; text: string }, prompt: string, answer: string) => noteai.adopt(n, s, prompt, answer),
+  };
+  const bubble = selask.attach(ne, askHook);
   ne.el.addEventListener('focusout', () => setTimeout(closeAc, 120));
   // Trait sous le titre dès que la note a défilé.
   const head = need('.note-head', main), edge = (): void => { head.classList.toggle('scrolled', scroller.scrollTop > 0); };

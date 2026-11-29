@@ -31,6 +31,8 @@ export interface SelAskHooks {
   run: (sel: { s: number; e: number; text: string }, prompt: string) => Promise<string>;
   /** Reprendre l'échange dans le panneau IA de la note. */
   more: (sel: { s: number; e: number; text: string }, prompt: string, answer: string) => void;
+  /** Faux : la bulle ne s'ouvre plus d'elle-même sur une sélection, seulement par `open()` (bouton IA de la barre de mise en forme). */
+  auto?: boolean;
 }
 
 const MIN = 3; // en dessous, ce n'est pas un passage
@@ -45,9 +47,9 @@ const QUICK: [string, string][] = [
 const esc = (s: string) => s.replace(/[&<>"]/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' })[c]!);
 const SPARK = '<svg class="sa-ic" viewBox="0 0 16 16" width="14" height="14" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M7 2l1.2 3.3 3.3 1.2-3.3 1.2L7 11 5.8 7.7 2.5 6.5l3.3-1.2zM12.5 10l.5 1.5 1.5.5-1.5.5-.5 1.5-.5-1.5-1.5-.5 1.5-.5z"/></svg>';
 
-export function attach(field: SelHost, hooks: SelAskHooks) {
+export function attach(field: SelHost, hooks: SelAskHooks): { open(): void } {
   const host = field.el.parentElement;
-  if (!host) return;
+  if (!host) return { open() {} };
   const box = document.createElement('div');
   box.className = 'selask'; box.hidden = true;
   box.setAttribute('role', 'dialog'); box.setAttribute('aria-label', 'Demander à l’IA');
@@ -103,6 +105,7 @@ export function attach(field: SelHost, hooks: SelAskHooks) {
   function sync() {
     frame = 0;
     if (busy || answer || (open && document.activeElement === input())) return; // on est en train de s'en servir
+    if (hooks.auto === false && !open) return;
     const sel = field.selection();
     if (field.readOnly() || !hooks.enabled() || !field.hasFocus() || !sel || sel.e - sel.s < MIN || !sel.text.trim()) { if (open) close(); return; }
     const same = open && range.s === sel.s && range.e === sel.e;
@@ -194,4 +197,12 @@ export function attach(field: SelHost, hooks: SelAskHooks) {
     if (!el.isConnected) return document.removeEventListener('mousedown', onDown); // l'éditeur a été remplacé
     if (open && !busy && !box.contains(e.target as Node) && !el.contains(e.target as Node)) close();
   });
+  return {
+    /** Ouvre la bulle sur la sélection courante, champ de consigne prêt. */
+    open() {
+      const sel = field.selection();
+      if (field.readOnly() || !hooks.enabled() || !sel || sel.e <= sel.s || !sel.text.trim()) return;
+      grab(sel); show(); input()?.focus();
+    },
+  };
 }
