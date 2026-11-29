@@ -28,7 +28,7 @@ Page Claude (`chat.ts`) : voir agents.md. Choix des notes d'un projet (`pickNote
 - (suite) options : la note, les notes de son projet (`reach` : `model.notesOf` filtré par `shareable`/`scope.noteIn`, passées en `notes` avec l'outil `notes`), la sélection ; projet par `projectMenuItems`.
 - `reach` : « Notes du projet » cochée inclut la note ouverte (`viaProject`, puce « Cette note » allumée et figée), sinon `remplacer_note` ne la trouvait pas. Conversations en mémoire par note (`threads`).
 - Bulle de sélection `src/ui/selask.ts` (masquée quand le panneau est ouvert ; montrée dès que `noteai.eligible`, même notes fermées : elle propose « Autoriser » via les hooks `locked`/`unlock`) : passe par `noteai.quick`, « Continuer… » → `noteai.adopt`. Insertions via `replaceRange` (Cmd+Z).
-- (suite) Styles `.nai`/`.selask` en bas de `css/app.css`.
+- (suite) Styles `.nai`/`.selask` en bas de `css/app.css`. La bulle ne s'ouvre plus seule sur une sélection dans l'éditeur (`auto:false`).
 - **Sous-notes** : champ `Note.parent` ; `parentOf`, `childrenOf`, `ancestors`, `within` dans `src/core/store.ts` (une parente à la corbeille rend la note racine).
 - Sous-notes, barre latérale : `treeHTML` (`src/app.ts`, directement sous « Notes », sans section à part ni doublon, branches dépliées dans `ui.treeOpen`, clic `data-tree-toggle`) ; actions `newSubNote`, `parentDialog`, `setParent`.
 - **Largeur et trait sous le titre** : `css/app.css` section Note ; `--pad` sur `.note` = marge latérale fixe (pleine largeur, 26 nov. 2026 ; seul le mode focus garde une colonne étroite).
@@ -37,6 +37,8 @@ Page Claude (`chat.ts`) : voir agents.md. Choix des notes d'un projet (`pickNote
 - Contrat `Note.doc` {v:1, blocks} = source de vérité ; `body` régénéré par `toMarkdown` à chaque modif. `docOf` garde doc s'il est valide et correspond au body, sinon le body gagne (IA, `toggleTask`, agent) ; `syncDoc` d'`app.ts` recharge sans `onChange`.
 - Note chiffrée : `doc` jamais persisté, synchronisé ni exporté (`store.ts` le retire : saveNote, lock, encryptNote, record, mergeRemote, importJSON) ; recalculé depuis le body déchiffré à l'ouverture.
 - `NoteEditor` : offsets « plats » (blocs joints par \n) pour noteai, `selask` (interface `SelHost`), autocomplétion [[ et `hub.selection` ; `edit()` et `replaceNear` refusent en lecture seule. Annulation maison (pas d'undo natif entre blocs).
+- **Barre de mise en forme / menu de bloc / « / »** : catalogue, icônes et `live()` (Markdown coloré du bloc actif, textContent = texte brut) dans `notes/menus.ts` ; `fbar`, `pop` (`openPop`), `queueBar` dans `editor.ts`. Bulle IA : `selask` `auto:false` + `open()` (bouton IA de la barre).
+- (suite) Raccourcis : ⌘D dupliquer, ⌘⌥0-6 transformer, ⌘E code, ⌘⇧X barré, ⌘⇧M surligné (`==`), Échap sélectionne le bloc ; ↑/↓ et ⇧ naviguent la sélection.
 - Pièges éditeur : `hub.fenceFor` vide ses tables à chaque appel (une passe par rendu) ; innerHTML seulement via `esc()` ; bloc code : clôture plus longue que tout ``` du contenu (`fenceFor` de blocks.ts). Dictée `voice.ts` pas branchée aux notes.
 - Retirés : modes Lire/Côte à côte, `fmtBar`, raccourci `SC.mode` ; CSS dans `css/notes.css` (importé par app.css). ⌘B/⌘I/⌘U/⌘K agissent sur la sélection d'un bloc.
 - Police : `NOTE_FONTS`, réglage d'appareil `localStorage studio.noteFont`, variable `--note-font` sur `.note`.

@@ -6,7 +6,9 @@ import { esc, renderInline, renderBlocks } from '../../lib/markdown.ts';
 import type { RenderState } from '../../lib/markdown.ts';
 import { fold } from '../../lib/fuzzy.ts';
 import * as i18n from '../../ui/i18n.ts';
-import { mk, toMarkdown, fromMarkdown } from './blocks.ts';
+import { mk, toMarkdown, fromMarkdown, cloneBlocks } from './blocks.ts';
+import { IC, KINDS, SLASH, kindOf, live, hasMarks, WRAP, wrapped, stripRange, linkFor, placeNear } from './menus.ts';
+import type { Fmt, SlashItem } from './menus.ts';
 
 export interface EditorOpts {
   doc: NoteDoc;
@@ -21,6 +23,9 @@ export interface EditorOpts {
   onCaret: () => void;
   /** Touche traitée par l'application avant l'éditeur (liste d'autocomplétion) : renvoie vrai pour la consommer. */
   beforeKey: (e: KeyboardEvent) => boolean;
+  /** Le bouton « Demander à l'IA » de la barre de mise en forme est-il proposé ? */
+  canAsk?: () => boolean;
+  onAsk?: () => void;
 }
 /** Sélection en texte « à plat » : le texte de tous les blocs, séparés par un saut de ligne. */
 export interface Sel { s: number; e: number; text: string }
@@ -70,20 +75,9 @@ const PH: Record<string, string> = { p: 'Tape / pour les blocs', h1: 'Titre 1', 
 /** Éléments d'un rendu qui restent cliquables : ils n'ouvrent pas le bloc en édition. */
 const INTERACTIVE = 'a, button, input, select, textarea, summary, th, .timer, .calc, .wikilink, .tag, svg, .er-scroll, [data-no-edit]';
 
-const SLASH: { label: string; hint: string; type: BlockType; keys: string }[] = [
-  { label: 'Texte', hint: '', type: 'p', keys: 'texte paragraphe p' },
-  { label: 'Titre 1', hint: '#', type: 'h1', keys: 'titre h1 grand' },
-  { label: 'Titre 2', hint: '##', type: 'h2', keys: 'titre h2 moyen' },
-  { label: 'Titre 3', hint: '###', type: 'h3', keys: 'titre h3 petit' },
-  { label: 'Liste à puces', hint: '-', type: 'bullet', keys: 'liste puces bullet ul' },
-  { label: 'Liste numérotée', hint: '1.', type: 'number', keys: 'liste numerotee ol numero' },
-  { label: 'Tâche', hint: '[]', type: 'todo', keys: 'tache todo case cocher checkbox' },
-  { label: 'Citation', hint: '>', type: 'quote', keys: 'citation quote' },
-  { label: 'Encadré', hint: '', type: 'callout', keys: 'encadre callout note info' },
-  { label: 'Bloc repliable', hint: '', type: 'toggle', keys: 'repliable toggle deplier' },
-  { label: 'Bloc de code', hint: '```', type: 'code', keys: 'code bloc programme' },
-  { label: 'Séparateur', hint: '---', type: 'divider', keys: 'separateur ligne divider hr' },
-];
+/** ⌘⌥0…6 : transformer le bloc. */
+const DIGIT: BlockType[] = ['p', 'h1', 'h2', 'h3', 'todo', 'bullet', 'number'];
+const within = (p: Block, b: Block): boolean => !!p.children?.some(c => c === b || within(c, b));
 
 /** Offset de texte brut d'un point (nœud, décalage) dans un élément éditable. */
 function offsetIn(root: HTMLElement, node: Node, off: number): number {
@@ -135,7 +129,16 @@ export function mount(host: HTMLElement, o: EditorOpts): NoteEditor {
   const menu = document.createElement('div'); menu.className = 'slash'; menu.hidden = true; menu.setAttribute('role', 'listbox');
   document.body.appendChild(menu);
   const dropLine = document.createElement('div'); dropLine.className = 'bdrop'; dropLine.hidden = true; root.appendChild(dropLine);
-  let slash: { id: string; start: number; items: typeof SLASH; i: number } | null = null;
+  let slash: { id: string; start: number; items: SlashItem[]; i: number; plus: boolean } | null = null;
+  // Barre de mise en forme (sélection dans un bloc) et menu de bloc (poignée, « Transformer »).
+  const fbar = document.createElement('div'); fbar.className = 'fbar'; fbar.hidden = true; fbar.setAttribute('role', 'toolbar'); fbar.setAttribute('aria-label', i18n.t('Mise en forme'));
+  const pop = document.createElement('div'); pop.className = 'bmenu'; pop.hidden = true; pop.setAttribute('role', 'menu');
+  document.body.append(fbar, pop);
+  let barMode: 'text' | 'blocks' | 'link' | null = null, barRange: { id: string; a: number; z: number } | null = null, barHTML = '', barFrame = 0;
+  let mouseIsDown = false, popFor: string[] = [], popFrom: 'handle' | 'bar' = 'handle', popRect: DOMRect | null = null, selHead: string | null = null;
+  /** Dernier HTML coloré écrit dans un bloc brut (évite de le réécrire à chaque frappe quand rien n'a changé). */
+  const liveOf = new WeakMap<Element, string>();
+  let composing = false;
 
   // ---------- Modèle ----------
   const refs = (): Ref[] => {
@@ -203,7 +206,7 @@ export function mount(host: HTMLElement, o: EditorOpts): NoteEditor {
       : b.type === 'todo' ? `<button type="button" class="bm ck${b.checked ? ' on' : b.doing ? ' mid' : ''}" data-ck tabindex="-1" role="checkbox" aria-checked="${b.checked ? 'true' : b.doing ? 'mixed' : 'false'}" aria-label="${esc(i18n.t('Terminée'))}"></button>`
       : b.type === 'toggle' ? `<button type="button" class="bm tg${open ? ' open' : ''}" data-tg tabindex="-1" aria-expanded="${open}" aria-label="${esc(i18n.t('Déplier ou replier'))}"></button>`
       : b.type === 'callout' ? '<span class="bm ico" aria-hidden="true">i</span>' : '';
-    const handle = ro ? '' : '<span class="bh" contenteditable="false" title="" aria-hidden="true"><i></i><i></i><i></i><i></i><i></i><i></i></span>';
+    const handle = ro ? '' : `<button type="button" class="bplus" data-plus contenteditable="false" tabindex="-1" title="${esc(i18n.t('Ajouter un bloc dessous (⌥ : dessus)'))}" aria-label="${esc(i18n.t('Ajouter un bloc'))}">${IC.plus}</button><span class="bh" contenteditable="false" title="${esc(i18n.t('Glisser pour déplacer, cliquer pour le menu'))}" aria-hidden="true"><i></i><i></i><i></i><i></i><i></i><i></i></span>`;
     let body: string, w = '';
     if (b.type === 'divider') body = '<hr class="bhr">';
     else if (b.type === 'image') body = `<div class="bimg bw">${renderInline(`![${b.text}](${b.src ?? ''})`, st)}</div>`;
@@ -214,7 +217,7 @@ export function mount(host: HTMLElement, o: EditorOpts): NoteEditor {
         + (w ? `<div class="bw bwid">${w}${ro ? '' : `<button type="button" class="bedit" data-edit title="${esc(i18n.t('Modifier le code'))}" aria-label="${esc(i18n.t('Modifier le code'))}">&#9998;</button>`}</div>` : '');
     } else {
       const raw = b.id === activeId && !ro;
-      body = `<div class="bt${raw ? ' raw' : ''}" contenteditable="${raw ? 'plaintext-only' : 'false'}" data-ph="${esc(i18n.t(PH[b.type] ?? ''))}" spellcheck="true">${raw ? esc(b.text) : inner(b, st)}</div>`;
+      body = `<div class="bt${raw ? ' raw' : ''}" contenteditable="${raw ? 'plaintext-only' : 'false'}" data-ph="${esc(i18n.t(PH[b.type] ?? ''))}" spellcheck="true">${raw ? live(b.text) : inner(b, st)}</div>`;
     }
     return `<div class="blk${b.checked ? ' done' : ''}${w ? ' hasw' : ''}" data-id="${b.id}" data-type="${b.type}"${b.type === 'divider' || b.type === 'image' ? ' tabindex="-1"' : ''}><div class="brow">${handle}${mark}${body}</div>${kids}</div>`;
   }
@@ -245,7 +248,7 @@ export function mount(host: HTMLElement, o: EditorOpts): NoteEditor {
   /** Le bloc passe en texte brut (éditable). */
   function activate(bt: Ed): void {
     const b = byId(idOf(bt)); if (!b || ro) return;
-    if (!(bt instanceof HTMLTextAreaElement) && !bt.classList.contains('raw')) { bt.classList.add('raw'); bt.textContent = b.text; bt.contentEditable = 'plaintext-only'; if (bt.contentEditable !== 'plaintext-only') bt.contentEditable = 'true'; }
+    if (!(bt instanceof HTMLTextAreaElement) && !bt.classList.contains('raw')) { bt.classList.add('raw'); paintLive(bt, b.text, true); bt.contentEditable = 'plaintext-only'; if (bt.contentEditable !== 'plaintext-only') bt.contentEditable = 'true'; }
     activeId = b.id; blkOf(b.id)?.classList.add('editing');
     if (document.activeElement !== bt) bt.focus({ preventScroll: true });
     bt.scrollIntoView({ block: 'nearest' });
@@ -389,7 +392,12 @@ export function mount(host: HTMLElement, o: EditorOpts): NoteEditor {
   const closeSlash = (): void => { slash = null; menu.hidden = true; };
   function paintSlash(): void {
     if (!slash) return;
-    menu.innerHTML = slash.items.map((it, k) => `<button type="button" role="option" class="slash-it${k === slash?.i ? ' on' : ''}" data-i="${k}" aria-selected="${k === slash?.i}"><span>${esc(i18n.t(it.label))}</span><kbd>${esc(it.hint)}</kbd></button>`).join('');
+    let g = '', html = '';
+    slash.items.forEach((it, k) => {
+      if (it.group !== g) { g = it.group; html += `<div class="slash-g" role="presentation">${esc(i18n.t(g))}</div>`; }
+      html += `<button type="button" role="option" class="slash-it${k === slash?.i ? ' on' : ''}" data-i="${k}" aria-selected="${k === slash?.i}"><span class="slash-ic">${it.icon}</span><span class="slash-tx"><b>${esc(i18n.t(it.label))}</b><small>${esc(i18n.t(it.desc))}</small></span><kbd>${esc(it.hint)}</kbd></button>`;
+    });
+    menu.innerHTML = html;
     menu.querySelector('.on')?.scrollIntoView({ block: 'nearest' });
   }
   function slashCheck(b: Block, bt: HTMLElement): void {
@@ -399,26 +407,55 @@ export function mount(host: HTMLElement, o: EditorOpts): NoteEditor {
     const q = fold(m[1]);
     const items = SLASH.filter(it => !q || fold(i18n.t(it.label)).includes(q) || fold(it.label).includes(q) || it.keys.includes(q));
     if (!items.length) { closeSlash(); return; }
-    slash = { id: b.id, start: off - m[1].length - 1, items, i: slash && slash.id === b.id ? Math.min(slash.i, items.length - 1) : 0 };
+    const plus = !!(slash && slash.id === b.id && slash.plus);
+    slash = { id: b.id, start: off - m[1].length - 1, items, i: slash && slash.id === b.id ? Math.min(slash.i, items.length - 1) : 0, plus };
+    hideBar();
     const s = getSelection(); let x = 0, y = 0;
     if (s?.rangeCount) { const r = s.getRangeAt(0).cloneRange(); r.collapse(true); const rc = r.getClientRects()[0] ?? bt.getBoundingClientRect(); x = rc.left; y = rc.bottom; }
+    const fresh = menu.hidden;
     menu.hidden = false; paintSlash();
+    if (fresh) { menu.classList.remove('in'); void menu.offsetWidth; menu.classList.add('in'); }
     const h = menu.offsetHeight, w = menu.offsetWidth;
     menu.style.left = Math.max(8, Math.min(x, innerWidth - w - 8)) + 'px';
     menu.style.top = (y + 6 + h > innerHeight - 8 ? Math.max(8, y - h - 28) : y + 6) + 'px';
+  }
+  /** Échap sur un menu ouvert par « + » : le « / » ajouté disparaît (et le bloc vide créé avec). */
+  function cancelSlash(): void {
+    const S = slash; closeSlash(); if (!S?.plus) return;
+    const b = byId(S.id), bt = btOf(S.id); if (!b || !bt) return;
+    const [off] = caretOf(bt);
+    edit(() => { b.text = b.text.slice(0, S.start) + b.text.slice(off); return { id: b.id, s: S.start, e: S.start }; });
   }
   function pickSlash(k: number): void {
     const S = slash; if (!S) return;
     const it = S.items[k], b = byId(S.id), bt = btOf(S.id); closeSlash();
     if (!it || !b || !bt) return;
     const [off] = caretOf(bt);
+    if (it.inline != null) {
+      const ins = it.inline();
+      edit(() => { b.text = b.text.slice(0, S.start) + ins + b.text.slice(off); const c = S.start + ins.length; return { id: b.id, s: c, e: c }; });
+      if (/\[timer/.test(ins)) { timersDirty = true; }
+      o.onCaret();
+      return;
+    }
     const rest = (b.text.slice(0, S.start) + b.text.slice(off)).replace(/\s+$/, '');
+    if (it.md != null) {
+      const md = it.md(), cell = Math.max(2, md.indexOf(' |', 2));
+      edit(() => {
+        let t = b;
+        if (rest.trim() === '' && b.type === 'p') b.text = md;
+        else { b.text = rest; t = mk('p', md); insertAfterBlock(b, [t]); }
+        return { id: t.id, s: 2, e: cell };
+      });
+      return;
+    }
+    const type = it.type; if (!type) return;
     edit(() => {
       let t = b;
-      if (rest.trim() === '' || it.type === 'p') { b.text = rest; }
+      if (rest.trim() === '' || type === 'p') { b.text = rest; }
       else { b.text = rest; t = mk('p'); insertAfterBlock(b, [t]); }
-      convert(t, it.type, it.type === 'todo' ? { checked: false } : {});
-      if (it.type === 'divider') { const nb = mk('p'); insertAfterBlock(t, [nb]); return { id: nb.id, s: 0, e: 0 }; }
+      convert(t, type, type === 'todo' ? { checked: false } : {});
+      if (type === 'divider') { const nb = mk('p'); insertAfterBlock(t, [nb]); return { id: nb.id, s: 0, e: 0 }; }
       return { id: t.id, s: t.text.length, e: t.text.length };
     });
   }
@@ -434,7 +471,8 @@ export function mount(host: HTMLElement, o: EditorOpts): NoteEditor {
     return new Set(v.slice(Math.min(i, j), Math.max(i, j) + 1).map(r => r.b.id));
   };
   function onSelChange(): void {
-    if (!root.isConnected) { document.removeEventListener('selectionchange', onSelChange); menu.remove(); return; }
+    if (!root.isConnected) { cleanup(); return; }
+    queueBar();
     const s = getSelection(); if (!s) return;
     const ae = document.activeElement;
     if (ae && root.contains(ae)) { const id = idOf(ae); if (id) last = state() ?? last; }
@@ -535,7 +573,7 @@ export function mount(host: HTMLElement, o: EditorOpts): NoteEditor {
     replaceNear(back, fwd, text) {
       const f = state(), b = f && byId(f.id), bt = f && btOf(f.id); if (ro || !f || !b || !bt) return;
       commit(); const at = f.s - back; b.text = b.text.slice(0, at) + text + b.text.slice(f.s + fwd);
-      if (bt instanceof HTMLTextAreaElement) bt.value = b.text; else bt.textContent = b.text;
+      setBt(bt, b.text);
       setCaret(bt, at + text.length); changed();
     },
     caretPoint() {
@@ -545,23 +583,268 @@ export function mount(host: HTMLElement, o: EditorOpts): NoteEditor {
     },
     wrap, link,
     repaint, scrollRoot: () => root,
-    destroy() { document.removeEventListener('selectionchange', onSelChange); menu.remove(); clearTimeout(idle); root.remove(); },
+    destroy() { cleanup(); clearTimeout(idle); root.remove(); },
   };
-  /** Entoure la sélection du bloc de marques (gras, italique…), ou les retire si elles y sont déjà. */
+  // ---------- Mise en forme en ligne ----------
+  /** Sélection courante dans un bloc de texte brut (pas de code), bornes ordonnées. */
+  const textSel = (): { b: Block; bt: HTMLElement; a: number; z: number } | null => {
+    const f = state(), b = f && byId(f.id), bt = f && btOf(f.id);
+    if (!f || !b || !bt || ro || bt instanceof HTMLTextAreaElement || !TEXTY(b.type)) return null;
+    return { b, bt, a: Math.min(f.s, f.e), z: Math.max(f.s, f.e) };
+  };
+  /** Entoure la sélection du bloc de marques (gras, italique…), ou les retire si elles l'entourent ou la bordent déjà. */
   function wrap(open: string, close: string): void {
-    const f = state(), b = f && byId(f.id), bt = f && btOf(f.id); if (!f || !b || !bt || ro) return;
-    commit(); const t = b.text, a = f.s, z = f.e;
-    if (t.slice(a - open.length, a) === open && t.slice(z, z + close.length) === close) { b.text = t.slice(0, a - open.length) + t.slice(a, z) + t.slice(z + close.length); setBt(bt, b.text); setCaret(bt, a - open.length, z - open.length); }
-    else { b.text = t.slice(0, a) + open + t.slice(a, z) + close + t.slice(z); setBt(bt, b.text); setCaret(bt, a + open.length, z + open.length); }
-    changed();
+    const x = textSel(); if (!x) return;
+    const { b, bt, a, z } = x, t = b.text;
+    commit();
+    const w = wrapped(t, a, z, [open, close]);
+    if (w === 'out') { b.text = t.slice(0, a - open.length) + t.slice(a, z) + t.slice(z + close.length); setBt(bt, b.text); setCaret(bt, a - open.length, z - open.length); }
+    else if (w === 'in') { b.text = t.slice(0, a) + t.slice(a + open.length, z - close.length) + t.slice(z); setBt(bt, b.text); setCaret(bt, a, z - open.length - close.length); }
+    else {
+      // Les marques collent au texte : les espaces en bord de sélection restent dehors (« **mot** » et non « ** mot** »).
+      let aa = a, zz = z; while (aa < zz && t[aa] === ' ') aa++; while (zz > aa && t[zz - 1] === ' ') zz--;
+      if (aa === zz) { aa = zz = a; }
+      b.text = t.slice(0, aa) + open + t.slice(aa, zz) + close + t.slice(zz); setBt(bt, b.text); setCaret(bt, aa + open.length, zz + open.length);
+    }
+    changed(); queueBar(true);
   }
+  const fmt = (f: Fmt): void => wrap(...WRAP[f]);
+  function clearFmt(): void {
+    const x = textSel(); if (!x || x.a === x.z) return;
+    commit(); const r = stripRange(x.b.text, x.a, x.z);
+    x.b.text = r.text; setBt(x.bt, r.text); setCaret(x.bt, r.a, r.z); changed(); queueBar(true);
+  }
+  /** ⌘K : sur une sélection, le champ de lien de la barre ; sinon un lien Markdown à compléter. */
   function link(): void {
-    const f = state(), b = f && byId(f.id), bt = f && btOf(f.id); if (!f || !b || !bt || ro) return;
-    commit(); const label = b.text.slice(f.s, f.e) || 'texte';
-    b.text = b.text.slice(0, f.s) + `[${label}](https://)` + b.text.slice(f.e); setBt(bt, b.text);
-    const u = f.s + label.length + 3; setCaret(bt, u, u + 8); changed();
+    const x = textSel(); if (!x) return;
+    if (x.a < x.z) { barRange = { id: x.b.id, a: x.a, z: x.z }; showBar('link'); return; }
+    commit(); const label = i18n.t('texte');
+    x.b.text = x.b.text.slice(0, x.a) + `[${label}](https://)` + x.b.text.slice(x.z); setBt(x.bt, x.b.text);
+    const u = x.a + label.length + 3; setCaret(x.bt, u, u + 8); changed();
   }
-  function setBt(bt: Ed, text: string): void { if (bt instanceof HTMLTextAreaElement) { bt.value = text; fit(bt); } else bt.textContent = text; }
+  function applyLink(v: string): void {
+    const R = barRange; hideBar(); if (!R) return;
+    const b = byId(R.id); if (!b) return;
+    if (!v.trim()) { const bt = btOf(R.id); if (bt) place(bt, R.a, R.z); return; }
+    const md = linkFor(b.text.slice(R.a, R.z), v);
+    edit(() => { b.text = b.text.slice(0, R.a) + md + b.text.slice(R.z); return { id: b.id, s: R.a + md.length, e: R.a + md.length }; });
+    if (md.startsWith('[[')) timersDirty = true;
+  }
+  /** Texte brut coloré (marques estompées) : `textContent` reste exactement le texte du bloc. */
+  function paintLive(bt: HTMLElement, text: string, force = false): void {
+    const h = live(text);
+    if (!force && liveOf.get(bt) === h) return;
+    bt.innerHTML = h; liveOf.set(bt, h);
+  }
+  function setBt(bt: Ed, text: string): void { if (bt instanceof HTMLTextAreaElement) { bt.value = text; fit(bt); } else paintLive(bt, text, true); }
+  /** Après une frappe : recolore le bloc si une marque est apparue ou a disparu, en gardant le curseur. */
+  function restyle(bt: HTMLElement, text: string): void {
+    if (composing || (!hasMarks(text) && !bt.firstElementChild)) return; // texte simple : un seul nœud, la saisie native reste intacte
+    const h = live(text); if (liveOf.get(bt) === h) return;
+    const [a, z] = caretOf(bt); bt.innerHTML = h; liveOf.set(bt, h); setCaret(bt, a, z);
+  }
+
+  // ---------- Blocs : dupliquer, transformer, déplacer, copier ----------
+  /** Blocs visés, dans l'ordre du document, sans ceux déjà contenus dans un autre bloc visé. */
+  const tops = (ids: string[]): Block[] => { const rs = refs().filter(r => ids.includes(r.b.id)).map(r => r.b); return rs.filter(b => !rs.some(p => p !== b && within(p, b))); };
+  function duplicate(ids: string[], caret?: [number, number]): void {
+    const bs = tops(ids); if (!bs.length) return;
+    const copies = cloneBlocks(bs);
+    edit(() => {
+      insertAfterBlock(bs[bs.length - 1], copies);
+      if (caret && copies.length === 1 && TEXTY(copies[0].type)) return { id: copies[0].id, s: caret[0], e: caret[1] };
+      selIds = new Set(copies.map(c => c.id)); pinned = true; selHead = copies[copies.length - 1].id; anchorId = copies[0].id; return null;
+    });
+    if (!caret) root.focus({ preventScroll: true });
+  }
+  function turnInto(ids: string[], t: BlockType, caret?: [number, number]): void {
+    const bs = tops(ids).filter(b => TEXTY(b.type)); if (!bs.length) return;
+    edit(() => {
+      for (const b of bs) if (b.type !== t) convert(b, t, t === 'todo' ? { checked: false } : {});
+      return caret && bs.length === 1 ? { id: bs[0].id, s: caret[0], e: caret[1] } : null;
+    });
+    if (!caret) root.focus({ preventScroll: true });
+  }
+  function moveBlocks(ids: string[], dir: -1 | 1): void {
+    const bs = tops(ids); (dir < 0 ? bs : bs.reverse()).forEach(b => move(b, dir));
+    if (selIds.size) root.focus({ preventScroll: true });
+  }
+  const copyBlocks = (ids: string[]): void => { const md = toMarkdown({ v: 1, blocks: tops(ids) }); navigator.clipboard?.writeText(md).catch(() => {}); };
+  /** Sélection de blocs au clavier : ↑/↓ change de bloc, ⇧ étend depuis l'ancre. */
+  function stepSel(dir: -1 | 1, extend: boolean): void {
+    const v = visible().map(r => r.b.id), order = v.filter(id => selIds.has(id));
+    const head = selHead && selIds.has(selHead) ? selHead : dir < 0 ? order[0] : order[order.length - 1];
+    const next = v[v.indexOf(head) + dir]; if (!next) return;
+    if (extend) { anchorId = anchorId && selIds.has(anchorId) ? anchorId : head; selIds = rangeIds(anchorId, next); }
+    else { selIds = new Set([next]); anchorId = next; }
+    selHead = next; pinned = true; paintSel(); blkOf(next)?.scrollIntoView({ block: 'nearest' }); queueBar();
+  }
+  const selectBlock = (id: string): void => { selIds = new Set([id]); pinned = true; anchorId = selHead = id; root.focus({ preventScroll: true }); getSelection()?.removeAllRanges(); paintSel(); };
+
+  // ---------- Barre de mise en forme ----------
+  const coarse = matchMedia('(pointer: coarse)');
+  const fb = (f: string, icon: string, label: string, hint = '', on = false, extra = ''): string =>
+    `<button type="button" class="fb${on ? ' on' : ''}${extra}" data-f="${f}" title="${esc(i18n.t(label))}${hint ? ' · ' + hint : ''}" aria-label="${esc(i18n.t(label))}"${on ? ' aria-pressed="true"' : ''}>${icon}</button>`;
+  const turnBtn = (t: BlockType | null): string => `<button type="button" class="fb fb-turn" data-f="turn" title="${esc(i18n.t('Transformer en'))}" aria-haspopup="menu"><span>${esc(i18n.t(t ? kindOf(t).label : 'Transformer'))}</span>${IC.caret}</button>`;
+  function barContent(mode: 'text' | 'blocks' | 'link'): string {
+    const ai = o.canAsk?.() ? fb('ai', `${IC.spark}<span>${esc(i18n.t('Demander à l’IA'))}</span>`, 'Demander à l’IA', '', false, ' fb-ai') + '<i class="fsep"></i>' : '';
+    if (mode === 'link') {
+      return `<input class="fbar-in" type="text" placeholder="${esc(i18n.t('Coller un lien ou le titre d’une note'))}" aria-label="${esc(i18n.t('Lien'))}" autocomplete="off" spellcheck="false" enterkeyhint="done">${fb('link-ok', IC.enter, 'Appliquer le lien', '↵')}`;
+    }
+    if (mode === 'blocks') {
+      const ids = [...selIds], one = ids.length === 1 ? byId(ids[0]) : null;
+      return turnBtn(one && TEXTY(one.type) ? one.type : null) + '<i class="fsep"></i>' + fb('dup', IC.dup, 'Dupliquer', '⌘D') + fb('up', IC.up, 'Monter', '⌥⇧↑') + fb('down', IC.down, 'Descendre', '⌥⇧↓') + fb('copy', IC.copy, 'Copier') + fb('del', IC.trash, 'Supprimer', '⌫', false, ' danger');
+    }
+    const x = textSel(); if (!x) return '';
+    const on = (f: Fmt): boolean => !!wrapped(x.b.text, x.a, x.z, WRAP[f]);
+    return ai + turnBtn(x.b.type) + '<i class="fsep"></i>'
+      + fb('b', '<b>B</b>', 'Gras', '⌘B', on('b')) + fb('i', '<i class="fi">I</i>', 'Italique', '⌘I', on('i') && !on('b')) + fb('u', '<u>U</u>', 'Souligné', '⌘U', on('u')) + fb('s', '<s>S</s>', 'Barré', '⌘⇧X', on('s'))
+      + fb('code', IC.code, 'Code', '⌘E', on('code')) + fb('mark', '<span class="fhl">A</span>', 'Surligner', '⌘⇧M', on('mark')) + '<i class="fsep"></i>'
+      + fb('link', IC.link, 'Lien', '⌘K') + fb('clear', IC.clear, 'Effacer la mise en forme');
+  }
+  function hideBar(): void { if (fbar.hidden && !barMode) return; fbar.hidden = true; barMode = null; barHTML = ''; }
+  function showBar(mode: 'text' | 'blocks' | 'link'): void {
+    const html = barContent(mode); if (!html) { hideBar(); return; }
+    const wasHidden = fbar.hidden;
+    if (html !== barHTML || mode !== barMode) { fbar.innerHTML = html; barHTML = html; }
+    barMode = mode; fbar.dataset.mode = mode; fbar.hidden = false;
+    if (wasHidden) { fbar.classList.remove('in'); void fbar.offsetWidth; fbar.classList.add('in'); }
+    let r: DOMRect | undefined;
+    if (mode === 'blocks') {
+      const first = visible().find(x => selIds.has(x.b.id)); r = first && blkOf(first.b.id)?.querySelector(':scope > .brow')?.getBoundingClientRect();
+    } else {
+      const s = getSelection();
+      if (mode === 'text' && s?.rangeCount) { const rs = s.getRangeAt(0).getClientRects(); r = rs[0] ? new DOMRect(rs[0].left, rs[0].top, Math.max(...[...rs].map(q => q.right)) - rs[0].left, rs[rs.length - 1].bottom - rs[0].top) : undefined; }
+      if (!r && fbar.dataset.left) r = new DOMRect(+fbar.dataset.left, +(fbar.dataset.top ?? 0), +(fbar.dataset.w ?? 0), +(fbar.dataset.h ?? 0));
+    }
+    if (!r) { hideBar(); return; }
+    Object.assign(fbar.dataset, { left: String(r.left), top: String(r.top), w: String(r.width), h: String(r.height) });
+    placeNear(fbar, { left: r.left, right: r.right, top: r.top, bottom: r.bottom }, coarse.matches ? 'below' : 'above', mode !== 'blocks');
+    if (mode === 'link') { const inp = fbar.querySelector<HTMLInputElement>('.fbar-in'); if (inp && document.activeElement !== inp) inp.focus(); }
+  }
+  /** La barre suit la sélection : texte sélectionné dans un bloc, ou plusieurs blocs sélectionnés. */
+  function syncBar(): void {
+    barFrame = 0;
+    if (!root.isConnected) return;
+    if (barMode === 'link' && fbar.contains(document.activeElement)) return;
+    if (!pop.hidden && popFrom === 'handle') { hideBar(); return; }
+    if (ro || mouseIsDown || slash || dragId) { hideBar(); return; }
+    if (selIds.size > 1 || (selIds.size === 1 && pinned && pop.hidden)) { showBar('blocks'); return; }
+    if (selIds.size) { hideBar(); return; }
+    const x = textSel();
+    if (x && x.a < x.z) { barRange = { id: x.b.id, a: x.a, z: x.z }; showBar('text'); return; }
+    if (pop.hidden || popFrom !== 'bar') hideBar();
+  }
+  function queueBar(now = false): void { if (now) { cancelAnimationFrame(barFrame); syncBar(); return; } if (!barFrame) barFrame = requestAnimationFrame(syncBar); }
+
+  // ---------- Menu de bloc (poignée) et « Transformer en » ----------
+  const mi = (a: string, icon: string, label: string, hint = '', extra = ''): string =>
+    `<button type="button" role="menuitem" class="bmi${extra}" data-a="${a}"><span class="bmi-ic">${icon}</span><span class="bmi-l">${esc(i18n.t(label))}</span>${hint ? `<kbd>${esc(hint)}</kbd>` : ''}</button>`;
+  function openPop(mode: 'block' | 'turn', r: DOMRect, ids: string[], from: 'handle' | 'bar'): void {
+    popFor = ids; popFrom = from; popRect = r;
+    const bs = tops(ids), one = bs.length === 1 ? bs[0] : null, texty = bs.some(b => TEXTY(b.type));
+    if (mode === 'turn') {
+      pop.innerHTML = `<div class="bm-head">${esc(i18n.t('Transformer en'))}</div>` + KINDS.map(k => mi('t:' + k.type, IC[k.type as keyof typeof IC] ?? IC.p, k.label, DIGIT.includes(k.type) ? `⌘⌥${DIGIT.indexOf(k.type)}` : k.hint, one?.type === k.type ? ' on' : '')).join('');
+    } else {
+      pop.innerHTML = (one ? `<div class="bm-head">${esc(i18n.t(one.type === 'divider' ? 'Séparateur' : one.type === 'image' ? 'Image' : kindOf(one.type).label))}</div>` : `<div class="bm-head">${esc(i18n.t('Blocs sélectionnés'))} · ${bs.length}</div>`)
+        + (texty ? mi('turn', IC.p, 'Transformer en', '›', ' sub') : '')
+        + mi('dup', IC.dup, 'Dupliquer', '⌘D') + mi('up', IC.up, 'Monter', '⌥⇧↑') + mi('down', IC.down, 'Descendre', '⌥⇧↓') + mi('copy', IC.copy, 'Copier en Markdown')
+        + '<i class="bm-sep"></i>' + mi('del', IC.trash, 'Supprimer', '⌫', ' danger');
+    }
+    pop.dataset.mode = mode; pop.hidden = false;
+    pop.classList.remove('in'); void pop.offsetWidth; pop.classList.add('in');
+    placeNear(pop, { left: r.left, right: r.right, top: r.top, bottom: r.bottom }, 'below');
+    if (from === 'handle') (pop.querySelector<HTMLElement>('.bmi.on') ?? pop.querySelector<HTMLElement>('.bmi'))?.focus({ preventScroll: true });
+    hideBar();
+  }
+  function closePop(refocus = false): void {
+    if (pop.hidden) return; pop.hidden = true;
+    if (refocus && popFrom === 'handle') root.focus({ preventScroll: true });
+    if (refocus && popFrom === 'bar' && barRange) { const bt = btOf(barRange.id); if (bt) place(bt, barRange.a, barRange.z); }
+  }
+  function popAct(a: string): void {
+    const ids = popFor;
+    if (a === 'turn') { if (popRect) openPop('turn', popRect, ids, popFrom); return; }
+    const caret: [number, number] | undefined = popFrom === 'bar' && barRange ? [barRange.a, barRange.z] : undefined;
+    closePop();
+    if (a.startsWith('t:')) { turnInto(ids, a.slice(2) as BlockType, caret); return; }
+    switch (a) {
+      case 'dup': duplicate(ids); break;
+      case 'up': moveBlocks(ids, -1); break;
+      case 'down': moveBlocks(ids, 1); break;
+      case 'copy': copyBlocks(ids); root.focus({ preventScroll: true }); break;
+      case 'del': deleteBlocks(new Set(ids)); break;
+    }
+  }
+  pop.addEventListener('mousedown', e => e.preventDefault());
+  pop.addEventListener('click', e => { const b = (e.target as HTMLElement).closest<HTMLElement>('[data-a]'); if (b) popAct(b.dataset.a ?? ''); });
+  pop.addEventListener('keydown', e => {
+    const items = [...pop.querySelectorAll<HTMLElement>('.bmi')], i = items.indexOf(document.activeElement as HTMLElement);
+    if (e.key === 'ArrowDown' || e.key === 'ArrowUp') { e.preventDefault(); items[(i + (e.key === 'ArrowDown' ? 1 : -1) + items.length) % items.length]?.focus(); }
+    else if (e.key === 'ArrowRight' && (document.activeElement as HTMLElement)?.dataset.a === 'turn') { e.preventDefault(); popAct('turn'); }
+    else if (e.key === 'ArrowLeft' && pop.dataset.mode === 'turn' && popRect && popFrom === 'handle') { e.preventDefault(); openPop('block', popRect, popFor, 'handle'); }
+    else if (e.key === 'Escape') { e.preventDefault(); e.stopPropagation(); closePop(true); }
+    else if (e.key === 'Tab') { e.preventDefault(); }
+  });
+  fbar.addEventListener('mousedown', e => { if (!(e.target as HTMLElement).closest('input')) e.preventDefault(); });
+  fbar.addEventListener('click', e => {
+    const btn = (e.target as HTMLElement).closest<HTMLElement>('[data-f]'); if (!btn) return;
+    const f = btn.dataset.f ?? '';
+    switch (f) {
+      case 'ai': hideBar(); o.onAsk?.(); return;
+      case 'turn': {
+        const ids = barMode === 'blocks' ? [...selIds] : barRange ? [barRange.id] : [];
+        if (!pop.hidden) { closePop(); return; }
+        if (ids.length) openPop('turn', btn.getBoundingClientRect(), ids, barMode === 'blocks' ? 'handle' : 'bar');
+        return;
+      }
+      case 'link': { const x = textSel(); if (x) { barRange = { id: x.b.id, a: x.a, z: x.z }; showBar('link'); } return; }
+      case 'link-ok': applyLink(fbar.querySelector<HTMLInputElement>('.fbar-in')?.value ?? ''); return;
+      case 'clear': clearFmt(); return;
+      case 'dup': duplicate([...selIds]); return;
+      case 'up': moveBlocks([...selIds], -1); return;
+      case 'down': moveBlocks([...selIds], 1); return;
+      case 'copy': copyBlocks([...selIds]); return;
+      case 'del': hideBar(); deleteBlocks(selIds); return;
+      default: if (f in WRAP) fmt(f as Fmt);
+    }
+  });
+  fbar.addEventListener('keydown', e => {
+    const inp = (e.target as HTMLElement).closest<HTMLInputElement>('.fbar-in'); if (!inp) return;
+    if (e.key === 'Enter') { e.preventDefault(); applyLink(inp.value); }
+    else if (e.key === 'Escape') { e.preventDefault(); e.stopPropagation(); applyLink(''); }
+  });
+  const onDocDown = (e: MouseEvent): void => {
+    const t = e.target as Node;
+    if (!pop.hidden && !pop.contains(t) && !fbar.contains(t) && !(t instanceof Element && t.closest('.bh'))) closePop();
+    if (barMode === 'link' && !fbar.contains(t)) hideBar();
+  };
+  const onUp = (): void => { if (!mouseIsDown) return; mouseIsDown = false; queueBar(); };
+  const onScroll = (): void => { if (!pop.hidden) closePop(); if (!fbar.hidden && barMode !== 'link') queueBar(); };
+  document.addEventListener('mousedown', onDocDown, true);
+  addEventListener('mouseup', onUp);
+  document.addEventListener('scroll', onScroll, true);
+  function cleanup(): void {
+    document.removeEventListener('selectionchange', onSelChange); document.removeEventListener('mousedown', onDocDown, true);
+    removeEventListener('mouseup', onUp); document.removeEventListener('scroll', onScroll, true);
+    menu.remove(); fbar.remove(); pop.remove();
+  }
+
+  /** Bouton « + » : ouvre le menu « / » sur le bloc vide, ou sur un nouveau bloc dessous (⌥ : dessus). */
+  function addBelow(id: string, above: boolean): void {
+    const b = byId(id); if (!b) return;
+    let t = b;
+    if (b.type === 'p' && b.text === '') edit(() => { b.text = '/'; return { id: b.id, s: 1, e: 1 }; });
+    else {
+      t = mk('p', '/');
+      edit(() => {
+        if (above) { const r = refOf(b.id); if (r) r.list.splice(r.list.indexOf(b), 0, t); } else insertAfterBlock(b, [t]);
+        return { id: t.id, s: 1, e: 1 };
+      });
+    }
+    const bt = btOf(t.id); if (!(bt instanceof HTMLElement) || bt instanceof HTMLTextAreaElement) return;
+    slash = null; slashCheck(t, bt); if (slash) (slash as { plus: boolean }).plus = true;
+  }
 
   // ---------- Événements ----------
   const toRaw = (bt: Ed): void => { if (!(bt instanceof HTMLTextAreaElement) && !bt.classList.contains('raw') && !ro) activate(bt); };
@@ -572,7 +855,7 @@ export function mount(host: HTMLElement, o: EditorOpts): NoteEditor {
   root.addEventListener('focusout', e => {
     const bt = (e.target as HTMLElement).closest<Ed>('.bt'); if (!bt || painting || !bt.isConnected) return;
     if (!document.hasFocus()) return;
-    setTimeout(() => { if (bt.isConnected && document.activeElement !== bt && !(slash && menu.contains(document.activeElement))) { leave(bt); closeSlash(); } }, 0);
+    setTimeout(() => { const ae = document.activeElement; if (bt.isConnected && ae !== bt && !(slash && menu.contains(ae)) && !fbar.contains(ae) && !pop.contains(ae)) { leave(bt); closeSlash(); } }, 0);
   });
   root.addEventListener('input', e => {
     const t = e.target as HTMLElement;
@@ -585,7 +868,14 @@ export function mount(host: HTMLElement, o: EditorOpts): NoteEditor {
     pinned = false;
     if (bt instanceof HTMLTextAreaElement) { fit(bt); changed(); return; }
     if (shortcut(b, bt)) return;
+    if (!(e as InputEvent).isComposing) restyle(bt, b.text);
     slashCheck(b, bt); changed();
+  });
+  root.addEventListener('compositionstart', () => { composing = true; });
+  root.addEventListener('compositionend', e => {
+    composing = false;
+    const bt = (e.target as HTMLElement).closest<Ed>('.bt'), b = bt && byId(idOf(bt));
+    if (bt && b && !(bt instanceof HTMLTextAreaElement)) restyle(bt, b.text);
   });
   root.addEventListener('change', e => { if ((e.target as HTMLElement).classList.contains('blang')) repaint(); });
 
@@ -611,7 +901,7 @@ export function mount(host: HTMLElement, o: EditorOpts): NoteEditor {
     if (slash) {
       if (k === 'ArrowDown' || k === 'ArrowUp') { e.preventDefault(); slash.i = (slash.i + (k === 'ArrowDown' ? 1 : -1) + slash.items.length) % slash.items.length; paintSlash(); return; }
       if (k === 'Enter' || k === 'Tab') { e.preventDefault(); pickSlash(slash.i); return; }
-      if (k === 'Escape') { e.preventDefault(); e.stopPropagation(); closeSlash(); return; }
+      if (k === 'Escape') { e.preventDefault(); e.stopPropagation(); cancelSlash(); return; }
     }
     if ((e.target as HTMLElement).classList.contains('blang')) return; // champ de langue : ⌘Z et Entrée natifs
     if (mod && !e.altKey && (k === 'z' || k === 'Z')) { e.preventDefault(); if (ro) return; jump(e.shiftKey ? hp + 1 : hp - 1); return; }
@@ -619,9 +909,18 @@ export function mount(host: HTMLElement, o: EditorOpts): NoteEditor {
     if (ro) return;
     if (selIds.size) {
       if (k === 'Backspace' || k === 'Delete') { e.preventDefault(); deleteBlocks(selIds); return; }
-      if (k === 'Escape') { selIds = new Set(); pinned = false; paintSel(); return; }
-      if (mod && (k === 'c' || k === 'x' || k === 'a')) { if (k === 'a') { e.preventDefault(); selIds = new Set(visible().map(r => r.b.id)); pinned = true; paintSel(); } return; }
-      if (k.length === 1 || k === 'Enter') { e.preventDefault(); selIds = new Set(); pinned = false; paintSel(); return; }
+      if (k === 'Escape') { e.preventDefault(); selIds = new Set(); pinned = false; paintSel(); hideBar(); closePop(); return; }
+      if (mod && (k === 'c' || k === 'x' || k === 'a')) { if (k === 'a') { e.preventDefault(); selIds = new Set(visible().map(r => r.b.id)); pinned = true; paintSel(); queueBar(); } return; }
+      if (mod && !e.altKey && !e.shiftKey && k.toLowerCase() === 'd') { e.preventDefault(); e.stopPropagation(); duplicate([...selIds]); return; }
+      if (e.altKey && e.shiftKey && (k === 'ArrowUp' || k === 'ArrowDown')) { e.preventDefault(); moveBlocks([...selIds], k === 'ArrowUp' ? -1 : 1); return; }
+      if (mod && e.altKey && /^Digit[0-6]$/.test(e.code)) { e.preventDefault(); turnInto([...selIds], DIGIT[+e.code.slice(5)]); return; }
+      if (pinned && !mod && !e.altKey && (k === 'ArrowUp' || k === 'ArrowDown')) { e.preventDefault(); stepSel(k === 'ArrowUp' ? -1 : 1, e.shiftKey); return; }
+      if (pinned && k === 'Enter' && !mod) {
+        e.preventDefault(); const first = visible().find(r => selIds.has(r.b.id))?.b;
+        selIds = new Set(); pinned = false; paintSel(); hideBar();
+        if (first && TEXTY(first.type)) focusAt(first.id, 'end'); return;
+      }
+      if (k.length === 1 || k === 'Enter') { e.preventDefault(); selIds = new Set(); pinned = false; paintSel(); hideBar(); return; }
     }
     const t = e.target as HTMLElement;
     const bt = t.closest<Ed>('.bt');
@@ -636,8 +935,16 @@ export function mount(host: HTMLElement, o: EditorOpts): NoteEditor {
     const b = byId(idOf(bt)); if (!b) return;
     const [s, z] = caretOf(bt), collapsedSel = s === z, code = b.type === 'code';
     if (e.altKey && e.shiftKey && (k === 'ArrowUp' || k === 'ArrowDown')) { e.preventDefault(); move(b, k === 'ArrowUp' ? -1 : 1); return; }
+    if (mod && !e.altKey && !e.shiftKey && k.toLowerCase() === 'd') { e.preventDefault(); e.stopPropagation(); duplicate([b.id], [s, z]); return; }
+    if (mod && e.altKey && /^Digit[0-6]$/.test(e.code) && TEXTY(b.type)) { e.preventDefault(); turnInto([b.id], DIGIT[+e.code.slice(5)], code ? [0, 0] : [s, z]); return; }
+    if (mod && e.shiftKey && !e.altKey && !code) {
+      const kk = k.toLowerCase();
+      if (kk === 'x') { e.preventDefault(); fmt('s'); return; }
+      if (kk === 'm') { e.preventDefault(); fmt('mark'); return; }
+    }
     if (mod && !e.altKey && !e.shiftKey && !code) {
       const kk = k.toLowerCase();
+      if (kk === 'e') { e.preventDefault(); fmt('code'); return; }
       if (kk === 'b') { e.preventDefault(); wrap('**', '**'); return; }
       if (kk === 'i') { e.preventDefault(); wrap('*', '*'); return; }
       if (kk === 'u') { e.preventDefault(); wrap('<u>', '</u>'); return; }
@@ -676,12 +983,14 @@ export function mount(host: HTMLElement, o: EditorOpts): NoteEditor {
       if (k === 'ArrowLeft' && s === 0) { if (go(b, -1, 'end')) e.preventDefault(); return; }
       if (k === 'ArrowRight' && s === len) { if (go(b, 1, 'start')) e.preventDefault(); return; }
     }
-    if (k === 'Escape' && !slash) { (bt as HTMLElement).blur(); }
+    if (k === 'Escape' && !slash) { e.preventDefault(); hideBar(); selectBlock(b.id); queueBar(); }
   });
   const flatPos = (b: Block, off: number): number => (startOf().get(b.id) ?? 0) + off;
 
   root.addEventListener('mousedown', e => {
     const t = e.target as HTMLElement;
+    mouseIsDown = !t.closest('.bplus, .bh'); hideBar();
+    if (t.closest('.bplus')) { e.preventDefault(); return; }
     if (t.closest('.bh') && !ro) { const blk = t.closest<HTMLElement>('.blk'); if (blk) blk.draggable = true; return; }
     if (e.shiftKey && !ro) {
       const blk = t.closest<HTMLElement>('.blk'), a = anchorId ?? last?.id;
@@ -690,6 +999,19 @@ export function mount(host: HTMLElement, o: EditorOpts): NoteEditor {
     }
     if (selIds.size && !t.closest('.bh')) { selIds = new Set(); pinned = false; paintSel(); }
     if (slash && !menu.contains(t)) closeSlash();
+  });
+  root.addEventListener('mouseup', () => {
+    mouseIsDown = false;
+    // Texte sélectionné dans un bloc rendu : il passe en Markdown en gardant la sélection, pour la barre de mise en forme.
+    const sel = getSelection();
+    if (!ro && sel && sel.rangeCount && !sel.isCollapsed) {
+      const r = sel.getRangeAt(0), bt = (r.commonAncestorContainer.nodeType === 1 ? r.commonAncestorContainer as Element : r.commonAncestorContainer.parentElement)?.closest<HTMLElement>('.bt');
+      if (bt && root.contains(bt) && !bt.classList.contains('raw') && !(bt instanceof HTMLTextAreaElement)) {
+        const a = posOf(r.startContainer, r.startOffset, 's'), z = posOf(r.endContainer, r.endOffset, 'e');
+        if (a && z && a.id === z.id && a.off < z.off) place(bt, a.off, z.off);
+      }
+    }
+    queueBar();
   });
   root.addEventListener('mouseup', () => { for (const el of root.querySelectorAll<HTMLElement>('.blk[draggable="true"]')) if (!dragId) el.draggable = false; });
   root.addEventListener('click', e => {
@@ -713,7 +1035,15 @@ export function mount(host: HTMLElement, o: EditorOpts): NoteEditor {
       const kids = tg.closest('.blk')?.querySelector<HTMLElement>(':scope > .bkids'); if (kids) kids.hidden = !open;
       return;
     }
-    if (t.closest('.bh')) { const blk = t.closest<HTMLElement>('.blk'); if (blk && !ro) { selIds = new Set([blk.dataset.id ?? '']); pinned = true; paintSel(); root.focus({ preventScroll: true }); } return; }
+    const plus = t.closest<HTMLElement>('.bplus');
+    if (plus) { if (!ro) addBelow(idOf(plus), e.altKey); return; }
+    if (t.closest('.bh')) {
+      const blk = t.closest<HTMLElement>('.blk'), id = blk?.dataset.id ?? ''; if (!blk || ro) return;
+      if (!pop.hidden && popFor.includes(id) && popFrom === 'handle') { closePop(true); return; }
+      const ids = selIds.has(id) ? [...selIds] : [id];
+      selIds = new Set(ids); pinned = true; anchorId = selHead = id; paintSel(); root.focus({ preventScroll: true }); getSelection()?.removeAllRanges();
+      openPop('block', t.closest('.bh')!.getBoundingClientRect(), ids, 'handle'); return;
+    }
     if (ro) return;
     if (t.closest('[data-edit]')) { const id = idOf(t); const bt = btOf(id); if (bt) place(bt, (byId(id)?.text ?? '').length); return; }
     const w = t.closest('.bwid');
