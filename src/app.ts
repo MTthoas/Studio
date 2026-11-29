@@ -31,6 +31,7 @@ import * as savedCommands from './features/commands.ts';
 import * as projectsPage from './features/projects/page.ts';
 import * as salon from './features/projects/salon.ts';
 import * as terminal from './features/terminal.ts';
+import * as projbar from './features/projbar.ts';
 import * as projectsModel from './features/projects/model.ts';
 import * as projIcons from './ui/projicons.ts';
 import * as agentItems from './features/projects/items.ts';
@@ -80,7 +81,7 @@ interface TimerState { dur: number; endAt?: number; left?: number }
 /** Opération de diff ligne à ligne. */
 interface DiffOp { t: string; s: string }
 /** Entrée de la palette de commandes. */
-interface PaletteItem { icon: string; title: string; run: () => unknown; score?: number; sub?: string; hint?: string; keys?: string }
+interface PaletteItem { icon: string; title: string; run: () => unknown; score?: number; sub?: string; hint?: string; keys?: string; /** Pastille de projet (HTML) à la place de l'icône. */ tile?: string }
 interface PaletteSection { label: string; items: PaletteItem[] }
 /** Liste d'autocomplétion des [[liens]]. */
 interface Autocomplete { node: HTMLElement; sel: number; items: string[]; q: string }
@@ -356,6 +357,7 @@ function renderSidebar() {
     if (focus) { const f = [...box.querySelectorAll<HTMLElement>('button')].find(b => focusKey(b) === focus); if (f && !f.closest('[inert]')) f.focus({ preventScroll: true }); }
   }
   plugins.refresh(); // #plug-side, redessiné aussi seul par les plugins
+  projbar.refresh(); // barre des projets : projet choisi, agents au travail, fils en attente
 }
 
 /** Compteur de la barre : le chiffre roule quand sa valeur change (clé stable d'un repeint à l'autre, voir motion.ts). */
@@ -410,6 +412,20 @@ async function openSideRow(d: Record<string, string | undefined>): Promise<void>
   if (d.pjOpen && d.pjSession !== undefined) projectsPage.openSession(d.pjOpen, d.pjSession || null, d.pjSub || null);
   if (d.pjOpen && d.pjServer !== undefined) projectsPage.openServer(d.pjOpen, d.pjServer);
   await setView({ type: 'projets', project: d.pjOpen || d.projectOpen || null, ...(d.pjTab ? { tab: d.pjTab } : {}) });
+}
+/** Barre des projets, palette : ouvre le projet « ici ». Dans une page de projet, le même onglet s'il existe pour lui
+ *  (Salon filtré sur ce projet, Code, Tâches…) ; ailleurs, son onglet par défaut (le Salon filtré quand Claude Code est là). */
+function openProjectHere(pid: string): Promise<void> | undefined {
+  const p = projectsModel.byId(pid); if (!p) return;
+  const v = ui.view, cur = v.type === 'projets' && v.project ? v.tab || projectsPage.defaultTab(projectsModel.byId(v.project)) : '';
+  const tab = cur && projectsPage.tabsOf(p).some(t => t[0] === cur) ? cur : projectsPage.defaultTab(p);
+  return openSideRow({ pjOpen: p.id, pjTab: tab });
+}
+/** Projet affiché, pour la barre des projets ; `all` quand le Salon montre tous les projets. */
+function shownProject(): { pid: string; all: boolean } {
+  const v = ui.view; if (v.type !== 'projets' || !v.project) return { pid: '', all: false };
+  const tab = v.tab || projectsPage.defaultTab(projectsModel.byId(v.project));
+  return { pid: v.project, all: tab === 'salon' && salon.current().all };
 }
 /** Menu d'une ligne de projet de la barre latérale : bouton « … » au survol, ou clic droit sur la ligne. */
 function sideRowMenu(row: HTMLElement, anchor: Element | { x: number; y: number }): void {
@@ -1057,7 +1073,6 @@ function commands() {
       c('Terminal : ouvrir dans…', 'terminal', () => terminal.openMenu(), '', 'terminal shell dépôt copie worktree serveur ssh script npm lancer'),
     ] : []),
     ...(open && n ? [c('Ranger la note dans un projet…', 'folder', () => { const a = $('[data-act=project]'); if (a) menu(a, projectsPage.projectMenuItems(n)); }, '', 'projet déplacer tag')] : []),
-    ...projectsModel.projects().map(p => c(`Projet : ${p.name}`, 'folder', () => setView({ type: 'projets', project: p.id }), '', 'projet ouvrir ' + p.repos.join(' '))),
     c('Tâches', 'check', () => setView({ type: 'tasks' }), SC.tasks, 'todo liste à faire'),
     c('Linear : mes tickets', 'linear', () => setView({ type: 'linear', tab: 'issues' }), SC.notifs, 'linear issues tickets'),
     c('Linear : projets', 'linear', () => setView({ type: 'linear', tab: 'projects' }), '', 'linear projects roadmap'),
@@ -1128,7 +1143,49 @@ function foldedBody(n: Note, body: string): string {
   const folded = fold(body); foldedBodies.set(n, { body, folded }); return folded;
 }
 
-function paletteResults(raw: string): PaletteSection[] {
+/** Palette, section Projets : ceux de la barre d'abord (avec leur ⌘n), agents au travail et fils en attente en sous-titre. */
+function paletteProjects(q: string, fromBar = false): PaletteItem[] {
+  const order = new Map(projbar.tabs().map((p, i) => [p.id, i])), out: PaletteItem[] = [];
+  for (const p of projectsModel.projects()) {
+    const f = q ? fuzzy(q, p.name) || (fuzzy(q, p.repos.join(' ')) && { score: 30, pos: [] as number[] }) : { score: 0, pos: [] as number[] };
+    if (!f) continue;
+    const s = projbar.status(p.id), k = projbar.shortcut(p.id);
+    const sub = [s.live ? '<span class="pal-live">au travail</span>' : '', s.wait ? `${s.wait} <span>à toi</span>` : ''].filter(Boolean).join(' · ');
+    out.push({ score: q ? f.score * 2 + 20 : -(order.get(p.id) ?? 99), icon: 'folder', tile: projIcons.tile(p, 'pal-tile', 16), title: `<span data-no-i18n>${hl(p.name, f.pos)}</span>`,
+      ...(sub ? { sub } : {}), hint: 'projet', ...(k ? { keys: k } : {}), run: () => openProjectHere(p.id) });
+  }
+  out.sort((a, b) => (b.score ?? 0) - (a.score ?? 0));
+  return out.slice(0, q ? 6 : fromBar ? 9 : 4);
+}
+/** Palette, fils du Salon en cours (au travail, ouverts, PR, copies à relire) de tous les projets : Entrée ouvre le fil dans le Salon. */
+function paletteThreads(q: string, fromBar = false): PaletteItem[] {
+  if (!projectsPage.claudeAvailable() || (!q && !fromBar)) return [];
+  const out: PaletteItem[] = [];
+  for (const p of projectsModel.projects()) for (const s of projectsPage.sideSessions(p.id)) {
+    const title = s.title || 'Sans titre', f = q ? fuzzy(q, title) : { score: s.live ? 1 : 0, pos: [] as number[] };
+    if (!f) continue;
+    out.push({ score: q ? f.score * 2 : f.score, icon: 'sparkle', tile: projIcons.tile(p, 'pal-tile', 16), title: hl(title, f.pos),
+      ...(s.live ? { sub: '<span class="pal-live">au travail</span>' } : s.stage ? { sub: esc(s.stage.label) } : {}), hint: p.name, run: () => salon.openThread(p.id, s.id) });
+  }
+  out.sort((a, b) => (b.score ?? 0) - (a.score ?? 0));
+  return out.slice(0, q ? 6 : 5);
+}
+/** Palette, vues : celles de l'app que les commandes ne nomment pas déjà, et chaque onglet de projet (« Lightbox › Code »). */
+function paletteViews(q: string, named: Set<string>): PaletteItem[] {
+  const out: PaletteItem[] = [], off = new Set([...(commerce.available() ? [] : ['commerce']), ...(models.available() ? [] : ['models']), ...(projectsPage.claudeAvailable() ? [] : ['planner', 'claude']), 'tag']);
+  for (const [k, v] of Object.entries(VIEWS)) {
+    if (off.has(k) || named.has(fold(v.label))) continue;
+    const f = fuzzy(q, v.label); if (f) out.push({ score: f.score, icon: v.icon, title: hl(v.label, f.pos), hint: 'vue', run: () => setView({ type: k }) });
+  }
+  for (const p of projectsModel.projects()) for (const [k, label, ic] of projectsPage.tabsOf(p)) {
+    const text = `${p.name} › ${label}`, f = fuzzy(q, text); if (!f) continue;
+    out.push({ score: f.score, icon: ic, tile: projIcons.tile(p, 'pal-tile', 16), title: hl(text, f.pos), hint: 'onglet', run: () => openSideRow({ pjOpen: p.id, pjTab: k }) });
+  }
+  out.sort((a, b) => (b.score ?? 0) - (a.score ?? 0));
+  return out.slice(0, 6);
+}
+
+function paletteResults(raw: string, opts: { projects?: boolean } = {}): PaletteSection[] {
   const cmdOnly = raw.startsWith('>'), tagOnly = raw.startsWith('#');
   const q = raw.replace(/^[>#]/, '').trim(), out: PaletteSection[] = [];
   const idx = store.index();
@@ -1156,11 +1213,20 @@ function paletteResults(raw: string): PaletteSection[] {
     }
     notes.sort((a, b) => (b.score ?? 0) - (a.score ?? 0)); notes = notes.slice(0, q ? 8 : 5);
   }
-  const found = commands().flatMap(c => { const f = q ? (fuzzy(q, c.label) || (fuzzy(q, c.kw) && { score: 40, pos: [] as number[] })) : { score: 0, pos: [] as number[] }; return f && (!q || f.score > 0 || f.pos.length) ? [{ c, f }] : []; });
+  const all = commands();
+  const found = all.flatMap(c => { const f = q ? (fuzzy(q, c.label) || (fuzzy(q, c.kw) && { score: 40, pos: [] as number[] })) : { score: 0, pos: [] as number[] }; return f && (!q || f.score > 0 || f.pos.length) ? [{ c, f }] : []; });
   if (q) found.sort((a, b) => b.f.score - a.f.score);
   const cmds: PaletteItem[] = found.slice(0, q ? 7 : 40).map(x => ({ score: x.f.score, icon: x.c.icon, title: hl(x.c.label, x.f.pos), keys: x.c.keys, run: x.c.run }));
   const sn = { label: q ? 'Notes' : 'Récentes', items: notes }, sc = { label: 'Commandes', items: cmds };
-  if (q && (cmds[0]?.score ?? -Infinity) > (notes[0]?.score ?? -Infinity) && notes.length) out.push(sc, sn); else out.push(sn, sc);
+  const sp: PaletteItem[] = cmdOnly ? [] : paletteProjects(q, opts.projects), st: PaletteItem[] = cmdOnly ? [] : paletteThreads(q, opts.projects);
+  const sv: PaletteItem[] = cmdOnly || !q ? [] : paletteViews(q, new Set(all.map(c => fold(c.label))));
+  const main: PaletteSection[] = [sn, { label: 'Projets', items: sp }, { label: 'Fils du Salon', items: st }, sc, { label: 'Vues', items: sv }];
+  // Sans recherche : depuis la barre des projets, projets et fils d'abord ; sinon notes récentes, projets, commandes.
+  // Avec une recherche : la section dont le meilleur résultat l'emporte passe devant (tri stable).
+  const best = (s: PaletteSection) => s.items[0]?.score ?? -Infinity;
+  if (q) main.sort((a, b) => best(b) - best(a));
+  else if (opts.projects) main.unshift(...main.splice(1, 2));
+  out.push(...main.filter(s => s.items.length));
   // Commandes enregistrées dans les blocs ```commandes : Entrée les copie.
   if (q && !cmdOnly) {
     const saved = savedCommands.all().flatMap(({ note, c }) => {
@@ -1173,16 +1239,17 @@ function paletteResults(raw: string): PaletteSection[] {
   return out.filter(s => s.items.length);
 }
 
-function openPalette(prefill = ''): void {
+/** Palette de commandes ; `projects` (bouton « Ouvrir » de la barre des projets) met projets et fils en tête. */
+function openPalette(prefill = '', opts: { projects?: boolean } = {}): void {
   onboarding.mark('palette');
   if ($('.palette')) { closeTop(); return; }
-  const m = modal({ cls: 'palette', html: `<div class="pal-input">${icon('search')}<input type="text" placeholder="Rechercher une note, lancer une commande…" aria-label="Palette de commandes" autocomplete="off" spellcheck="false" autofocus></div><div class="pal-list" role="listbox"></div><div class="pal-foot"><span>${kbd('enter')} ouvrir</span><span><kbd>↑</kbd><kbd>↓</kbd> naviguer</span><span><kbd>&gt;</kbd> commandes</span><span><kbd>#</kbd> tags</span><span>${kbd('esc')} fermer</span></div>` });
+  const m = modal({ cls: 'palette', html: `<div class="pal-input">${icon('search')}<input type="text" placeholder="${opts.projects ? 'Chercher un projet, un fil ou une note' : 'Rechercher une note, lancer une commande…'}" aria-label="Palette de commandes" autocomplete="off" spellcheck="false" autofocus></div><div class="pal-list" role="listbox"></div><div class="pal-foot"><span>${kbd('enter')} ouvrir</span><span><kbd>↑</kbd><kbd>↓</kbd> naviguer</span><span><kbd>&gt;</kbd> commandes</span><span><kbd>#</kbd> tags</span><span>${kbd('esc')} fermer</span></div>` });
   const input = need<HTMLInputElement>('input', m.node), list = need('.pal-list', m.node);
   let flat: PaletteItem[] = [], sel = 0;
   const paint = () => { $$('.pal-item', list).forEach((b, i) => { b.classList.toggle('sel', i === sel); if (i === sel) b.scrollIntoView({ block: 'nearest' }); }); };
   const update = () => {
-    const secs = paletteResults(input.value); flat = secs.flatMap(s => s.items); sel = 0; let i = 0;
-    list.innerHTML = flat.length ? secs.map(s => `<div class="pal-label">${s.label}</div>${s.items.map(it => `<button class="pal-item" data-i="${i++}" role="option" tabindex="-1">${icon(it.icon)}<span class="pal-main"><span class="pal-title">${it.title}</span>${it.sub ? `<span class="pal-sub">${it.sub}</span>` : ''}</span>${it.hint ? `<span class="pal-hint">${esc(it.hint)}</span>` : ''}${kbd(it.keys)}</button>`).join('')}`).join('') : `<div class="pal-empty">Aucun résultat</div>`;
+    const secs = paletteResults(input.value, opts); flat = secs.flatMap(s => s.items); sel = 0; let i = 0;
+    list.innerHTML = flat.length ? secs.map(s => `<div class="pal-label">${s.label}</div>${s.items.map(it => `<button class="pal-item" data-i="${i++}" role="option" tabindex="-1">${it.tile ?? icon(it.icon)}<span class="pal-main"><span class="pal-title">${it.title}</span>${it.sub ? `<span class="pal-sub">${it.sub}</span>` : ''}</span>${it.hint ? `<span class="pal-hint">${esc(it.hint)}</span>` : ''}${kbd(it.keys)}</button>`).join('')}`).join('') : `<div class="pal-empty">Aucun résultat</div>`;
     list.scrollTop = 0; paint();
   };
   const run = (i: number) => { const it = flat[i]; if (!it) return; m.close(); void it.run(); };
@@ -1199,7 +1266,7 @@ function openPalette(prefill = ''): void {
 
 /** Tous les raccourcis, pour la page d'aide. */
 function shortcutRows(): [string, string][] {
-  return [['Palette de commandes', SC.palette], ['Capture rapide', SC.capture], ['Nouvelle note', SC.newNote], ['Aujourd’hui', SC.today], ['Mode focus', SC.focus], ['Graphe', SC.graph], ['Historique', SC.history], ['Verrouiller la note chiffrée', SC.lock], ['Barre latérale', SC.sidebar], ['Réglages', SC.settings], ['Tâches', SC.tasks], ['Linear', SC.notifs], ['Demander à l’IA', SC.ask], ['Créer ou cocher une tâche', SC.task], ['Gras / italique', SC.bold], ['Indenter / désindenter', 'tab'], ['Aide et raccourcis', '?'],
+  return [['Palette de commandes', SC.palette], ['Projets 1 à 9 de la barre', 'mod+1'], ['Projet suivant', 'ctrl+tab'], ['Projet précédent', 'ctrl+shift+tab'],['Capture rapide', SC.capture], ['Nouvelle note', SC.newNote], ['Aujourd’hui', SC.today], ['Mode focus', SC.focus], ['Graphe', SC.graph], ['Historique', SC.history], ['Verrouiller la note chiffrée', SC.lock], ['Barre latérale', SC.sidebar], ['Réglages', SC.settings], ['Tâches', SC.tasks], ['Linear', SC.notifs], ['Demander à l’IA', SC.ask], ['Créer ou cocher une tâche', SC.task], ['Gras / italique', SC.bold], ['Indenter / désindenter', 'tab'], ['Aide et raccourcis', '?'],
     ...(terminal.available() ? [['Terminaux du projet (dans un projet)', 'mod+j'], ['Agrandir le tiroir de terminaux', 'mod+shift+j']] as [string, string][] : [])];
 }
 function openHelp(): void { void setView({ type: 'help' }); }
@@ -1505,6 +1572,7 @@ async function start() {
   i18n.init(); i18n.guard(k => store.findByTitle(k)?.title.trim() === k); applyTheme(); motion.init(); cat.init();
   if (!VIEWS[ui.view?.type] && ui.view?.type !== 'tag') ui.view = { type: 'home' };
   await hub.gate(); // coffre : rien n'est lu avant le déverrouillage
+  const pbHost = $('#projbar'); if (pbHost) projbar.mount(pbHost); // squelette jusqu'à `configure`, plus bas
   const gone = await store.init();
   todo.init({ flush, refreshNote, toggleTask, tbLeft, crumb });
   const shared = { setView, openNote, capture: quickCapture, view: () => ui.view.type, viewState: () => ui.view, renderSidebar, tbLeft, crumb,
@@ -1538,6 +1606,7 @@ async function start() {
   if (ui.view.type === 'today') ui.id = (await store.dailyNote()).id;
   if (!store.get(ui.id)) ui.id = WIDE.has(ui.view.type) ? null : viewNotes()[0]?.id ?? null;
   if (matchMedia('(max-width: 900px)').matches) ui.side = false;
+  projbar.configure({ current: shownProject, open: openProjectHere, palette: () => openPalette('', { projects: true }) });
   render();
   notifs.init(shared); github.init(shared);
   // Notes et tâches envoyées par les agents Claude Code à leur projet (app Mac) : créées ici, à leur arrivée.

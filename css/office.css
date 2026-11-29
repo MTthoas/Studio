@@ -1,0 +1,21 @@
+/* Bureau des agents (src/features/projects/office.ts) : seul le cadre suit le thème ;
+   la scène pixel art garde ses couleurs fixes. */
+.of-box {
+  position: relative; display: grid; justify-items: center; align-content: start;
+  padding: 8px; border: 1px solid var(--border); border-radius: 10px;
+  background: color-mix(in srgb, var(--bg-list) 70%, var(--bg));
+  min-width: 0; max-width: 1400px; box-sizing: border-box;
+}
+.of-cv {
+  display: block; max-width: 100%; border-radius: 6px;
+  background: #2b2638; image-rendering: pixelated; image-rendering: crisp-edges;
+  outline: none; transition: box-shadow var(--t-1, .12s) ease;
+}
+.of-cv.of-on { cursor: pointer; }
+.of-cv:focus-visible { box-shadow: 0 0 0 2px var(--accent-soft), 0 0 0 3px var(--accent); }
+.of-sr {
+  position: absolute; width: 1px; height: 1px; margin: -1px; padding: 0; border: 0;
+  overflow: hidden; clip: rect(0 0 0 0); clip-path: inset(50%); white-space: nowrap;
+}
+@media (prefers-reduced-motion: reduce) { .of-cv { transition: none; } }
+:root[data-motion="off"] .of-cv { transition: none; }

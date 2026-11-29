@@ -27,6 +27,7 @@ import * as subagents from './subagents.ts';
 import { diffHTML, hasDiff } from './team.ts';
 import * as noteseal from '../../integrations/noteseal.ts';
 import * as infra from './infra.ts';
+import * as porter from './porter.ts';
 import { t as tr } from '../../ui/i18n.ts';
 import type { Project } from './model.ts';
 
@@ -761,6 +762,7 @@ export function bindComposer(root: HTMLElement, p: Project, onStarted: (r: Agent
       toast(r.queued > 1 ? `${r.queued} messages en attente : Claude les lira ensemble à la fin de son tour` : 'Message en attente : Claude le lira à la fin de son tour');
       if (sid) redraw(sid);
       if (cur) { calm = ''; void paint(cur.box, cur.p); }
+      if (sid) void doorman(p, sid, text, r.sealed === true || built.some(b => !!b.sealed));
       return;
     }
     // Plusieurs agents : on reste sur la liste, où chacun a sa carte.
@@ -769,6 +771,27 @@ export function bindComposer(root: HTMLElement, p: Project, onStarted: (r: Agent
     if (cut || !f.dataset.session) toast(cut ? 'Tour interrompu : Claude lit ton message' : 'Claude Code est au travail');
     onStarted(r as unknown as AgentRun);
   });
+}
+
+/** Portier (porter.ts) : fait lire un message mis en attente par un modèle léger et le transmet au tableau d'équipe.
+ *  En tâche de fond : le message reste dans la file (Claude le relit en fin de tour), seule sa bulle change. */
+const doorSeen = new Set<string>();
+async function doorman(p: Project, sid: string, text: string, sealed: boolean): Promise<void> {
+  try {
+    const run = runs.find(r => r.session === sid && live(r)) ?? runs.find(r => r.session === sid);
+    const worktree = run?.mode === 'edit' && run.machine !== 'server' ? run.worktree : '';
+    const l = await bridge.call('agent', 'list', { project: p.id }, 10000);
+    const all = l.ok ? (l.queued as Queued[] | undefined) ?? queued : queued;
+    // Le dernier message de ce fil pas encore lu par le portier (deux envois identiques coup sur coup : chacun le sien).
+    const mine = all.filter(q => q.session === sid && !doorSeen.has(q.id)), q = [...mine].reverse().find(x => x.text === text) ?? mine.at(-1);
+    if (!q) return;
+    doorSeen.add(q.id);
+    const t = saved.team(p.id), team = t.on ? t.members.map(m => m.name) : [];
+    const got = await porter.route({ project: p.id, worktree, session: sid, queuedId: q.id, text, team, sealed });
+    if (!got) return;
+    if (got.kind !== 'fin') toast(`Portier : transmis à ${got.to === 'principal' ? 'l’agent principal' : got.to}`);
+    redraw(sid);
+  } catch { /* le message reste en attente, comme avant */ }
 }
 
 // ---------- Vues ----------
@@ -930,6 +953,14 @@ export const answerHTML = (text: string): string => renderMarkdown(text)
 const echoHTML = (e: echo.Echo): string => `<div class="ss-msg user echo ${e.state}"><header><strong>Toi</strong><em class="fx-state">${e.state === 'sent' ? icon('check') : '<span class="fx-dots"><i></i><i></i><i></i></span>'}${echo.stateLabel(e)}</em><time>${esc(clock(new Date(e.at).toISOString()))}</time></header><p>${esc(e.text)}</p>${e.pics ? `<small class="fx-pics">${icon('upload')}${e.pics} image${e.pics > 1 ? 's' : ''}</small>` : ''}</div>`;
 
 /** Découpe les étapes en blocs de conversation : demandes, réponses, et outils consécutifs regroupés. */
+const KIND_LABEL: Record<string, string> = { cap: 'changement de cap', consigne: 'consigne', question: 'question' };
+/** Pastille d'un message en attente : « en attente », ou, une fois lu par le portier, à qui il a été transmis. */
+function waitTag(session: string, id: string): string {
+  const g = session ? porter.routedFor(session).find(x => x.id === id) : undefined;
+  if (!g || g.kind === 'fin') return `<em class="ss-wait">${icon('history')}en attente</em>`;
+  return `<em class="ss-wait ss-routed" title="${esc(g.summary)}">${icon('arrowUp')}transmis à ${esc(g.to === 'principal' ? 'l’agent principal' : g.to)} · ${KIND_LABEL[g.kind]}<small>portier</small></em>`;
+}
+
 export function feedBlocks(actions: Action[], root: string | null, working: boolean, waiting: Queued[] = [], stalled = false, sidechain = false, session = ''): Block[] {
   // Dans le fil d'un sous-agent, c'est Claude qui donne la consigne et le sous-agent qui répond.
   const asker = sidechain ? 'Claude' : 'Toi', answerer = sidechain ? 'Sous-agent' : 'Claude';
@@ -967,7 +998,7 @@ export function feedBlocks(actions: Action[], root: string | null, working: bool
   for (const e of echoes) out.push({ key: `echo|${e.id}`, html: echoHTML(e) });
   if (working || echoes.length) out.push({ key: 'working', html: `<div class="ss-working"><span class="fx-dots"><i></i><i></i><i></i></span>${sidechain ? 'Le sous-agent' : 'Claude'} ${echoes.some(e => e.state === 'sending') ? 'reçoit ton message…' : 'travaille…'}</div>` });
   // Messages secondaires, pas encore lus par Claude : remis ensemble à la fin de son tour.
-  for (const q of waiting) out.push({ key: `queued|${q.id}`, html: `<div class="ss-msg user queued"><header><strong>Toi</strong><em class="ss-wait">${icon('history')}en attente</em><time>${esc(clock(q.at))}</time><button class="icon-btn" data-ag="unqueue" data-q="${esc(q.id)}" title="Retirer ce message" aria-label="Retirer ce message">${icon('trash')}</button></header><p>${esc(q.text)}</p>${attach.galleryHTML(q.images)}</div>` });
+  for (const q of waiting) out.push({ key: `queued|${q.id}`, html: `<div class="ss-msg user queued"><header><strong>Toi</strong>${waitTag(session, q.id)}<time>${esc(clock(q.at))}</time><button class="icon-btn" data-ag="unqueue" data-q="${esc(q.id)}" title="Retirer ce message" aria-label="Retirer ce message">${icon('trash')}</button></header><p>${esc(q.text)}</p>${attach.galleryHTML(q.images)}</div>` });
   // Le tour s'est fini sans eux (agent arrêté ou en erreur) : ils partent quand l'utilisateur le décide.
   if (waiting.length && stalled) out.push({ key: 'queued-send', html: `<p class="ss-cut">${waiting.length > 1 ? 'Ces messages n’ont pas été transmis' : 'Ce message n’a pas été transmis'} : l’agent s’est arrêté avant la fin de son tour. <button class="link-btn" data-ag="flush">${icon('play')}Envoyer maintenant</button></p>` });
   return out;

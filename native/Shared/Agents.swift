@@ -1241,14 +1241,15 @@ enum AgentBoard {
     }
 
     /// Ajoute une consigne de l'utilisateur à `utilisateur.md` (les agents le relisent à chaque étape).
-    static func note(project pid: String, worktree: String, text: String) -> [String: Any] {
+    static func note(project pid: String, worktree: String, text: String, to: String = "") -> [String: Any] {
         let t = text.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !t.isEmpty else { return ["ok": false, "message": "Message vide."] }
         guard let repo = ProjectFolders.shared.path(pid), let d = dir(repo: repo, worktree: worktree),
               (try? FileManager.default.createDirectory(atPath: d, withIntermediateDirectories: true)) != nil else { return ["ok": false, "message": "Tableau introuvable."] }
         let f = DateFormatter(); f.dateFormat = "HH:mm"
         let p = d + "/" + user
-        let line = "- [\(f.string(from: Date()))] → tous : " + String(t.prefix(4000)).replacingOccurrences(of: "\n", with: "\n  ") + "\n"
+        let dest = to.range(of: "\\A[a-z0-9][a-z0-9-]{0,39}\\z", options: .regularExpression) != nil ? to : "tous"
+        let line = "- [\(f.string(from: Date()))] → \(dest) : " + String(t.prefix(4000)).replacingOccurrences(of: "\r", with: "").replacingOccurrences(of: "\n", with: "\n  > ") + "\n"
         if let h = FileHandle(forWritingAtPath: p) { h.seekToEndOfFile(); h.write(Data(line.utf8)); h.closeFile() }
         else if !FileManager.default.createFile(atPath: p, contents: Data(("# Consignes de l'utilisateur\n\n" + line).utf8)) { return ["ok": false, "message": "Écriture impossible."] }
         return read(project: pid, worktree: worktree)

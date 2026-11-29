@@ -109,4 +109,11 @@ export default {
   'Icônes de projet': 'Project icons',
   'vingt-six icônes animées et huit couleurs, au choix depuis l’en-tête du projet': 'twenty-six animated icons and eight colors, picked from the project header',
   'Photos': 'Photos',
+  // Portier des messages en attente
+  'transmis à {0} · changement de cap': 'passed to {0} · change of course',
+  'transmis à {0} · consigne': 'passed to {0} · instruction',
+  'transmis à {0} · question': 'passed to {0} · question',
+  'l’agent principal': 'the lead agent',
+  'Portier : transmis à {0}': 'Doorman: passed to {0}',
+  'portier': 'doorman',
 } satisfies Record<string, string>;

@@ -411,7 +411,7 @@ final class ShellCoordinator: NSObject, WKNavigationDelegate, WKUIDelegate, WKDo
         // Tableau d'équipe d'une copie (AgentBoard) : lecture, ou consigne de l'utilisateur ajoutée à utilisateur.md.
         case "board":
             let name = body["worktree"] as? String ?? ""
-            if let text = body["note"] as? String { bg { AgentBoard.note(project: pid, worktree: name, text: text) } }
+            if let text = body["note"] as? String { bg { AgentBoard.note(project: pid, worktree: name, text: text, to: body["to"] as? String ?? "") } }
             else { bg { AgentBoard.read(project: pid, worktree: name) } }
         case "job": send(Orchestrator.shared.job(body["job"] as? String ?? ""))
         case "jobs": send(Orchestrator.shared.list(project: pid))
