@@ -5,11 +5,33 @@ export interface Box { iv: string; ct: string }
 /** Texte chiffré par une clé dérivée d'un mot de passe (le sel accompagne le chiffré). */
 export interface SaltedBox extends Box { salt: string }
 
+/** Types de bloc de l'éditeur de notes. */
+export type BlockType = 'p' | 'h1' | 'h2' | 'h3' | 'todo' | 'bullet' | 'number' | 'quote' | 'callout' | 'toggle' | 'code' | 'divider' | 'image';
+/** Un bloc : `text` est du Markdown en ligne (ou le code brut pour `code`). */
+export interface Block {
+  id: string;
+  type: BlockType;
+  text: string;
+  /** Tâche cochée. */
+  checked?: boolean;
+  /** Tâche « en cours » (marqueur [/]). */
+  doing?: boolean;
+  /** Langage d'un bloc de code. */
+  lang?: string;
+  children?: Block[];
+  /** Image : adresse (le texte sert de légende). */
+  src?: string;
+}
+/** Contenu structuré d'une note : source de vérité, le `body` Markdown en est dérivé. */
+export interface NoteDoc { v: 1; blocks: Block[] }
+
 export interface Note {
   id: string;
   title: string;
   /** Vide quand la note est chiffrée par mot de passe : le contenu est alors dans `enc`. */
   body: string;
+  /** Blocs de l'éditeur (absent tant que la note n'a pas été modifiée dans l'éditeur ; jamais stocké pour une note chiffrée). */
+  doc?: NoteDoc;
   created: number;
   updated: number;
   pinned: boolean;

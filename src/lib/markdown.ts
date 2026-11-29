@@ -12,7 +12,7 @@ export interface RenderContext {
   exists?: (title: string) => boolean;
   fence?: (lang: string, code: string, index: number) => string | null | undefined;
 }
-interface RenderState { timer: number; fence: number; ctx: RenderContext }
+export interface RenderState { timer: number; fence: number; ctx: RenderContext }
 interface ListItem { indent: number; ordered: boolean; num: number; text: string; line: number }
 
 const ESC: Record<string, string> = { '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' };
@@ -58,6 +58,11 @@ export function calcHtml(expr: string) {
 }
 
 const safeUrl = (u: string) => /^(https?:|mailto:|#|\/|\.\/)/i.test(u) ? u : null;
+
+/** Rendu d'une ligne de Markdown (gras, liens, tags, minuteurs…) ; `st.timer` numérote les minuteurs d'un bloc à l'autre. */
+export const renderInline = (text: string, st: RenderState): string => inline(text, st);
+/** Rendu d'un fragment de Markdown (paragraphe, tableau, calcul, bloc de code) avec un état partagé : les minuteurs et blocs spéciaux gardent leur numéro d'un fragment à l'autre. */
+export const renderBlocks = (src: string, st: RenderState): string => blocks(src.split('\n'), 0, st);
 
 function inline(text: string, st: RenderState): string {
   const held: string[] = [];

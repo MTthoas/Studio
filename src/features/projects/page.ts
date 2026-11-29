@@ -731,8 +731,8 @@ function projectMenu(p: Project, anchor: Element): void {
     return live ? `${live} au travail` : review ? 'prêt à publier' : '';
   };
   menu(anchor, [{ label: 'Projets' },
-    ...model.projects().map(x => ({ label: x.name, hint: state(x), checked: x.id === p.id, run: () => go(x.id, defaultTab(x)) })),
-    '-', { label: 'Tous les projets', icon: 'list', run: () => go(null) }, { label: 'Nouveau projet…', icon: 'plus', run: () => createDialog() },
+    ...model.projects().map(x => ({ label: x.name, hint: state(x), checked: !salon.current().all && x.id === p.id, run: () => { salon.setScope(x.id); void go(x.id, defaultTab(x)); } })),
+    '-', { label: 'Tous les projets', icon: 'list', checked: salon.current().all, run: () => salon.setScope('') }, { label: 'Liste des projets', icon: 'board', run: () => go(null) }, { label: 'Nouveau projet…', icon: 'plus', run: () => createDialog() },
     { label: 'Planification', icon: 'history', run: () => app.setView({ type: 'planner' }) }]);
 }
 

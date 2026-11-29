@@ -19,12 +19,12 @@ import * as hub from './hub.ts';
 import { renderMarkdown, esc, plain } from '../lib/markdown.ts';
 import { icon, kbd, menu, toast, errMsg } from '../ui/kit.ts';
 import type { MenuItem } from '../ui/kit.ts';
+import type { SelHost } from '../ui/selask.ts';
 import type { Note } from '../types.ts';
 
 export interface NoteAiApi {
   /** Note ouverte dans l'éditeur et son champ (null si verrouillée ou en lecture seule). */
-  editor(): { note: Note; ta: HTMLTextAreaElement | null } | null;
-  replace(start: number, end: number, text: string): void;
+  editor(): { note: Note; field: SelHost | null } | null;
   flush(id: string): Promise<void>;
   openNote(id: string): void;
   /** Recharge une note modifiée par un outil de l'IA (éditeur et aperçu si elle est ouverte). */
@@ -137,19 +137,19 @@ export const opened = (): boolean => isOpen;
 export function open(o: { prompt?: string; kind?: Msg['kind']; focus?: boolean } = {}): void {
   const ed = api.editor(); if (!ed) { if (!o.kind) hub.askAI(o.prompt ?? ''); return; }
   isOpen = true; localStorage.setItem(OPEN, '1');
-  grabSelection(ed.ta);
+  grabSelection(ed.field);
   paint();
   if (o.prompt) void send(o.prompt, o.kind);
   else if (o.focus !== false) composer()?.focus();
 }
-export function close(): void { isOpen = false; localStorage.setItem(OPEN, '0'); paint(); api.editor()?.ta?.focus(); }
+export function close(): void { isOpen = false; localStorage.setItem(OPEN, '0'); paint(); api.editor()?.field?.focus(); }
 export function toggle(): void { if (isOpen) close(); else open(); }
 export const improve = (): void => open({ prompt: IMPROVE, kind: 'improve' });
 
-function grabSelection(ta: HTMLTextAreaElement | null | undefined) {
-  if (!ta || ta.readOnly) return;
-  const { selectionStart: a, selectionEnd: b } = ta, text = ta.value.slice(a, b);
-  sel = b > a && text.trim() ? { s: a, e: b, text } : null;
+function grabSelection(f: SelHost | null | undefined) {
+  if (!f || f.readOnly()) return;
+  const c = f.selection();
+  sel = c && c.e > c.s && c.text.trim() ? { s: c.s, e: c.e, text: c.text } : null;
 }
 
 // ---------- Rendu ----------
@@ -157,16 +157,16 @@ const host = () => document.querySelector<HTMLElement>('.nai');
 const composer = () => document.querySelector<HTMLTextAreaElement>('.nai-in');
 
 /** Appelé par l'éditeur à chaque rendu de la note : (re)dessine le panneau et suit la sélection du champ. */
-export function mount(ta: HTMLTextAreaElement | null): void {
+export function mount(f: SelHost | null): void {
   paint();
-  if (!ta) return;
+  if (!f) return;
   let wait = 0;
   const follow = () => {
-    if (!isOpen || document.activeElement !== ta) return;
+    if (!isOpen || !f.hasFocus()) return;
     clearTimeout(wait);
-    wait = window.setTimeout(() => { const was = sel?.text; grabSelection(ta); if (was !== sel?.text) paintCtx(); }, 200);
+    wait = window.setTimeout(() => { const was = sel?.text; grabSelection(f); if (was !== sel?.text) paintCtx(); }, 200);
   };
-  document.addEventListener('selectionchange', function onSel() { if (!ta.isConnected) return document.removeEventListener('selectionchange', onSel); follow(); });
+  document.addEventListener('selectionchange', function onSel() { if (!f.el.isConnected) return document.removeEventListener('selectionchange', onSel); follow(); });
 }
 
 function paint(): void {
@@ -231,7 +231,7 @@ function paintThread(): void {
   const el = host(), ed = api?.editor(), th = el?.querySelector<HTMLElement>('.nai-thread'); if (!el || !ed || !th) return;
   const n = ed.note, t = thread(n.id);
   if (!t.msgs.length) { paintQuick(); return; }
-  const canEdit = !!ed.ta && !ed.ta.readOnly;
+  const canEdit = !!ed.field && !ed.field.readOnly();
   th.innerHTML = t.msgs.map((m, i) => {
     if (m.role === 'user') return `<div class="nai-msg me">${m.sel ? `<blockquote>${esc(clip(m.sel.text.replace(/\s+/g, ' '), 140))}</blockquote>` : ''}<p>${esc(clip(m.text, 600))}</p></div>`;
     if (m.error) return `<div class="nai-msg ai err"><p>${esc(m.text)}</p><div class="nai-acts"><button type="button" data-retry="${i}">Réessayer</button></div></div>`;
@@ -294,17 +294,16 @@ async function use(how: string, m: Msg): Promise<void> {
     const p = model.projectOfNote(ed.note); if (p) { try { await model.setNoteProject(nn, p); } catch { /* note créée sans projet */ } }
     api.openNote(nn.id); return;
   }
-  const ta = ed.ta; if (!ta || ta.readOnly) return;
-  const v = ta.value, out = m.text;
+  const f = ed.field; if (!f || f.readOnly()) return;
+  const v = f.value(), out = m.text;
   if (how === 'sel' || how === 'after') {
     const s = m.sel; if (!s) return;
     if (v.slice(s.s, s.e) !== s.text) { toast('Le texte sélectionné a changé depuis : sélectionne-le de nouveau.'); return; }
-    if (how === 'sel') { api.replace(s.s, s.e, out); ta.setSelectionRange(s.s, s.s + out.length); }
-    else { api.replace(s.e, s.e, '\n\n' + out); ta.setSelectionRange(s.e + 2, s.e + 2 + out.length); }
-  } else if (how === 'note') { api.replace(0, v.length, out.replace(/\n*$/, '\n')); ta.setSelectionRange(0, 0); toast('Note remplacée — Cmd+Z pour revenir'); }
-  else if (how === 'end') { const base = v.replace(/\s*$/, ''), add = (base ? '\n\n' : '') + out + '\n'; api.replace(base.length, v.length, add); ta.setSelectionRange(base.length + add.length, base.length + add.length); }
-  else if (how === 'cursor') { const a = ta.selectionStart, b = ta.selectionEnd; api.replace(a, b, out); ta.setSelectionRange(a, a + out.length); }
-  sel = null; paintCtx(); ta.focus();
+    if (how === 'sel') f.replace(s.s, s.e, out); else f.insertAfter(s.e, out);
+  } else if (how === 'note') { f.replaceAll(out.replace(/\n*$/, '\n')); toast('Note remplacée — Cmd+Z pour revenir'); }
+  else if (how === 'end') f.appendEnd(out);
+  else if (how === 'cursor') { const c = f.selection(); if (c) f.replace(c.s, c.e, out); else f.appendEnd(out); }
+  sel = null; paintCtx(); f.focus();
 }
 
 function bind(el: HTMLElement, n: Note): void {

@@ -721,7 +721,7 @@ export function bindComposer(root: HTMLElement, p: Project, onStarted: (r: Agent
       if (!early || pics) btn.innerHTML = many ? `<span class="spin"></span>Agent ${started + 1}/${built.length}…` : '<span class="spin"></span>Envoi…';
       // Sous-agents : l'équipe du projet part avec chaque consigne, reprise comprise (l'outil se donne à chaque tour) ;
       // avec « auto », les spécialistes utiles à cette consigne y sont d'abord ajoutés.
-      const team = subagents.body(p.id, units[started]?.text ?? b.text, String(body.mode ?? 'edit'));
+      const team = subagents.body(p.id, units[started]?.text ?? b.text, String(body.mode ?? 'edit'), body.tests === true);
       for (const n of subagents.lastCreated()) if (!made.includes(n)) made.push(n);
       // `sealedV` : un Mac ancien ignore `sealed` et ne répond pas `sealed: true` ; l'agent n'aurait alors pas les notes.
       const one = await bridge.call('agent', 'start', { ...body, prompt: b.text, ...(team ? { subagents: team } : {}), ...(b.sealed ? { sealed: b.sealed, sealedV: 1 } : {}), ...(group ? { group, slot: started + 1, of: built.length } : {}), ...(images.length ? { images } : {}) }, images.length ? 120000 : 60000);
@@ -1386,7 +1386,7 @@ export async function publishRun(p: Project, wt: string, prep: PubPrep, ask: Pub
   return { kind: 'pr', opened, failed, perm: perm && failed.length > 0, desc, log };
 }
 
-/** Fenêtre de publication (Espace agents, onglet Claude Code) ; le Salon publie dans le fil, voir `pubcard.ts`. */
+/** Fenêtre de publication (onglet Claude Code, grille du Salon) ; le Salon publie dans le fil, voir `pubcard.ts`. */
 async function publish(p: Project, wt: string, root: HTMLElement | null): Promise<void> {
   const prep = await publishPrep(p, wt, root), { repo, targets } = prep;
   const m = modal({ cls: 'ag-pub', title: 'Publier le travail de l’agent', html: `

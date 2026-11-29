@@ -19,16 +19,17 @@ const AGENT_ITEMS: Omit<Field, 'value' | 'changed'>[] = [
   { key: 'intro', kind: 'text', label: 'Cadre et ton', hint: 'Où l’agent se trouve, comment tu lui parles, et le ton de ses messages (un collègue, pas un assistant).' },
   { key: 'edit', kind: 'text', label: 'Mode « Modifier »', hint: 'Règles de la copie isolée. Contient la ligne « Commit: … » que Studio relit pour proposer le message de commit : garde-la.' },
   { key: 'read', kind: 'text', label: 'Mode « Analyser »', hint: 'Remplace les règles de modification quand l’agent est en lecture seule.' },
-  { key: 'context', kind: 'text', label: 'Mémoire du dépôt · lire contexte.md', hint: 'Chaque agent lit le début de contexte.md, à la racine du dépôt, puis y cherche ce qui concerne sa tâche, au lieu de réexplorer le code ou de lire tout le fichier. Vide : il ne le lit plus.' },
-  { key: 'contextEdit', kind: 'text', label: 'Mémoire du dépôt · tenir contexte.md à jour', hint: 'Mode « Modifier » seulement : l’agent y ajoute ce qu’il a appris de durable, et le crée s’il manque. Le fichier part avec ses changements, dans la même pull request. Vide : il n’y touche pas.' },
+  { key: 'context', kind: 'text', label: 'Mémoire du dépôt · lire contexte.md', hint: 'Chaque agent lit contexte.md (un index court, à la racine du dépôt) ; s’il renvoie à des fiches contexte/<sujet>.md, il n’ouvre que celle de sa tâche et y cherche avec Grep, au lieu de réexplorer le code. Vide : il ne le lit plus.' },
+  { key: 'contextEdit', kind: 'text', label: 'Mémoire du dépôt · tenir contexte.md à jour', hint: 'Mode « Modifier » seulement : l’agent ajoute ce qu’il a appris de durable dans la bonne fiche (ou dans contexte.md sans fiches), lignes de 300 caractères au plus. Le fichier part avec ses changements, dans la même pull request. Vide : il n’y touche pas.' },
   { key: 'economy', kind: 'text', label: 'Économie de contexte', hint: 'Un agent relit tout son contexte à chaque appel d’outil : ce qu’il y fait entrer se paie à chaque tour suivant. Vide : aucune consigne d’économie.' },
-  { key: 'tests', kind: 'text', label: 'Avec les commandes', hint: 'Ajouté seulement quand « Commandes » est coché, suivi de la liste des commandes permises (Réglages → Autorisations).' },
+  { key: 'security', kind: 'text', label: 'Audit avant clone ou téléchargement', hint: 'Avant de cloner un dépôt ou de récupérer quoi que ce soit sur internet, l’agent en fait un audit de sécurité et le poste dans le Salon, avec un verdict. Vide : pas d’audit.' },
+  { key: 'tests', kind: 'text', label: 'Avec les commandes', hint: 'Ajouté seulement quand « Commandes » est coché, suivi de la liste des commandes permises (Réglages → Autorisations). Omis quand l’équipe a un testeur : lui seul lance les tests.' },
   { key: 'behavior', kind: 'text', label: 'Façon de travailler', hint: 'Quand agir seul, quand discuter, et la forme du compte rendu.' },
   { key: 'extra', kind: 'text', label: 'Tes consignes', hint: 'Ajoutées à la fin, pour tous les agents de tous les projets : conventions, langue, style de code, ce qu’il ne faut jamais toucher.' },
   { key: 'compactWindow', kind: 'num', label: 'Résumer le contexte à partir de', hint: 'Au-delà, Claude Code résume la conversation au lieu de tout relire à chaque appel d’outil, même avec un modèle qui accepte un million de tokens. 0 : laisser Claude Code décider.', min: 0, max: 2000000, step: 50000, unit: 'tokens' },
   { key: 'lean', kind: 'bool', label: 'Pas d’appels accessoires au modèle', hint: 'Coupe les appels de confort de Claude Code (textes d’attente, suggestions).' },
 ];
-const AGENT_PROMPT = ['intro', 'edit', 'context', 'contextEdit', 'economy', 'behavior', 'extra'];
+const AGENT_PROMPT = ['intro', 'edit', 'context', 'contextEdit', 'economy', 'security', 'behavior', 'extra'];
 const agentText = (k: string): string => { const v = agent?.values[k]; return typeof v === 'string' ? v : ''; };
 
 async function agentCall(body: Record<string, unknown> = {}): Promise<boolean> {

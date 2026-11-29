@@ -24,10 +24,27 @@ interface Card {
   sug: { st: 'read' | 'ai' | 'ok' | 'err'; text: string; ai: boolean };
   off: Set<string>; err: string; log: string[]; running: boolean; out: PubOutcome | null;
   html: string; dirty: boolean; fresh: boolean;
+  /** Publication finie : la copie a été relue (sinon son état serait celui d'avant la publication) ; puis l'état de la copie à ce moment-là. */
+  ready: boolean; at: string;
   /** Champ qui avait le focus quand la carte a été redessinée : repris après (`after`). */
   focus: { f: string; a: number; b: number } | null;
 }
 export interface CardInfo { title: string; meta: string; files: string[]; agent: string }
+/** Publication terminée, rangée en historique quand la copie passe à autre chose (nouvelle branche, nouveaux commits). */
+export interface Past { branch: string; title: string; links: { label: string; url: string }[]; at: number }
+const pasts = new Map<string, Past[]>();
+/** Les publications précédentes de la copie (la plus récente d'abord) : une ligne chacune dans le fil, jamais une carte qui bloque. */
+export const past = (pid: string, wt: string): Past[] => pasts.get(kOf(pid, wt)) ?? [];
+/** Une carte finie (PR ouverte, branche poussée) quitte la place : le fil peut proposer la publication suivante. */
+function retire(k: string, c: Card): void {
+  cards.delete(k);
+  const o = c.out; if (!o || (o.kind !== 'pr' && o.kind !== 'pushed')) return;
+  const many = o.kind === 'pr' && o.opened.length > 1;
+  const links = o.kind === 'pr' ? o.opened.map(x => ({ label: many ? `${short(x.repo)} #${x.number}` : `#${x.number}`, url: x.url })) : [];
+  const list = pasts.get(k) ?? [];
+  list.unshift({ branch: o.kind === 'pushed' ? o.branches[0]?.branch ?? c.branch : c.branch, title: head(c) || c.title, links, at: Date.now() });
+  pasts.set(k, list.slice(0, 12));
+}
 
 const cards = new Map<string, Card>();
 const kOf = (pid: string, wt: string): string => `${pid}/${wt}`;
@@ -49,11 +66,12 @@ const repos = (c: Card): string[] => c.prep?.repo ? (c.prep.targets.length ? c.p
 /** Ouvre la carte de publication de la copie (ou la reprend telle qu'elle était). */
 export function open(p: Project, wt: string): void {
   const k = kOf(p.id, wt), had = cards.get(k);
+  if (had?.phase === 'done') retire(k, had);
   if (had && had.phase !== 'done') { had.focus = { f: 'subject', a: had.subject.length, b: had.subject.length }; touch(had); return; }
   const c: Card = {
     pid: p.id, wt, phase: 'edit', prep: null, type: '', scope: '', subject: '', body: '', title: '', branch: '',
     edited: { msg: false, type: false, title: false, branch: false }, sug: { st: 'read', text: 'Lecture des changements…', ai: false },
-    off: new Set(), err: '', log: [], running: false, out: null, html: '', dirty: true, fresh: true, focus: { f: 'subject', a: 0, b: 0 },
+    off: new Set(), err: '', log: [], running: false, out: null, html: '', dirty: true, fresh: true, ready: false, at: '', focus: { f: 'subject', a: 0, b: 0 },
   };
   cards.set(k, c); repaint();
   void publishPrep(p, wt).then(prep => {
@@ -195,9 +213,16 @@ export function after(feed: HTMLElement): void {
   }
 }
 /** La carte de cette copie est-elle ouverte ? Fusionnée depuis : elle s'efface au profit de la carte de livraison. */
-export function shown(pid: string, wt: string, merged: boolean): boolean {
-  const c = cards.get(kOf(pid, wt)); if (!c) return false;
-  if (merged && c.phase === 'done') { cards.delete(kOf(pid, wt)); return false; }
+export function shown(pid: string, wt: string, merged: boolean, now: { branch: string; head?: string; changes: number }): boolean {
+  const k = kOf(pid, wt), c = cards.get(k); if (!c) return false;
+  if (merged && c.phase === 'done') { cards.delete(k); return false; }
+  if (c.phase === 'done' && c.ready) {
+    // La PR est par branche, pas par fil : dès que la copie change de branche, de commit ou reçoit de nouveaux changements, la carte finie
+    // part en historique et le fil repropose « Publier » (ou « Ouvrir la PR » pour une branche déjà poussée).
+    const at = `${now.branch}|${now.head ?? ''}|${now.changes > 0}`;
+    if (!c.at) c.at = at;
+    else if (c.at !== at) { retire(k, c); return false; }
+  }
   return true;
 }
 
@@ -208,7 +233,7 @@ async function go(p: Project, c: Card): Promise<void> {
   if (!c.subject.trim()) { card?.querySelector<HTMLInputElement>('[data-f=subject]')?.focus(); return; }
   if (!c.type) { c.type = 'feat'; sync(c); }
   if (badBranch(c.branch.trim())) { c.err = 'Nom de branche invalide : minuscules, chiffres, - _ . / (ex. feat/export-pdf).'; c.focus = { f: 'branch', a: 0, b: c.branch.length }; touch(c); return; }
-  c.err = ''; c.phase = 'run'; c.log = ['Démarrage…']; c.running = true; c.out = null; touch(c);
+  c.err = ''; c.ready = false; c.at = ''; c.phase = 'run'; c.log = ['Démarrage…']; c.running = true; c.out = null; touch(c);
   const k = kOf(c.pid, c.wt), off = new Set(c.off);
   let o: PubOutcome | null = null;
   try {
@@ -222,7 +247,7 @@ async function go(p: Project, c: Card): Promise<void> {
   c.out = o; c.running = false;
   if (o.kind === 'error') { c.phase = 'edit'; c.err = o.message; }
   else c.phase = o.kind === 'blocked' ? 'blocked' : 'done';
-  touch(c); void reload().then(repaint, () => undefined);
+  touch(c); const settle = (): void => { c.ready = true; repaint(); }; void reload().then(settle, settle);
 }
 
 /** Clic sur un bouton `data-sl="pub-…"` de la carte ; vrai si c'en était un. */

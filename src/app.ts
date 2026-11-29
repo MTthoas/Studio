@@ -2,7 +2,7 @@
 import * as store from './core/store.ts';
 import * as events from './core/events.ts';
 import * as cr from './core/crypto.ts';
-import { renderMarkdown, esc, plain, LINK_RE } from './lib/markdown.ts';
+import { esc, plain, LINK_RE } from './lib/markdown.ts';
 import { fuzzy, fold } from './lib/fuzzy.ts';
 import { diffLines, diffWords } from './lib/diff.ts';
 import { zip } from './lib/zip.ts';
@@ -19,7 +19,6 @@ import * as voice from './features/voice.ts';
 import * as home from './features/home.ts';
 import * as journal from './features/journal.ts';
 import * as chat from './features/chat.ts';
-import * as workspace from './features/workspace.ts';
 import * as planner from './features/planner.ts';
 import * as usagebar from './features/usagebar.ts';
 import * as models from './features/models.ts';
@@ -38,7 +37,9 @@ import * as agentItems from './features/projects/items.ts';
 import * as agentGuard from './features/projects/guard.ts';
 import { registerBuiltins } from './plugins/builtin.ts';
 import * as plugins from './plugins/registry.ts';
-import * as caret from './ui/caret.ts';
+import * as notesEd from './features/notes/editor.ts';
+import type { NoteEditor, Focus } from './features/notes/editor.ts';
+import * as blocks from './features/notes/blocks.ts';
 import * as i18n from './ui/i18n.ts';
 import * as selask from './ui/selask.ts';
 import * as noteai from './features/noteai.ts';
@@ -53,14 +54,14 @@ import type { MenuItem } from './ui/kit.ts';
 import * as sky from './ui/sky.ts';
 import * as motion from './ui/motion.ts';
 import * as cat from './ui/cat.ts';
-import type { Note, Version, ViewState } from './types.ts';
+import type { Block, Note, NoteDoc, Version, ViewState } from './types.ts';
 import type { Graph, GraphInput } from './lib/graph.ts';
 
 // ---------- Préférences ----------
 /** État d'interface mémorisé entre deux visites. */
 type Backdrop = 'sky' | 'plain';
 interface UiState {
-  view: ViewState; id: string | null; mode: 'edit' | 'split' | 'read'; side: boolean; theme: string; /** Fond : `plain` (uni, défaut) ou `sky` (ciel en pixels, css/sky.css). */ backdrop: Backdrop; tagsOpen: boolean; /** Groupe « Plus » de la barre latérale déplié. */ moreOpen: boolean;
+  view: ViewState; id: string | null; side: boolean; theme: string; /** Fond : `plain` (uni, défaut) ou `sky` (ciel en pixels, css/sky.css). */ backdrop: Backdrop; tagsOpen: boolean; /** Groupe « Plus » de la barre latérale déplié. */ moreOpen: boolean;
   /** Notes dont les sous-notes sont dépliées dans l’arborescence (sous « Notes » dans la barre latérale). */
   treeOpen: string[];
 }
@@ -68,11 +69,12 @@ interface UiState {
 interface Editor {
   note: Note; title: HTMLInputElement;
   /** Absents quand la note est verrouillée (seul le formulaire de mot de passe est affiché). */
-  ta: HTMLTextAreaElement | null; preview: HTMLElement | null; read: HTMLElement | null;
+  ne: NoteEditor | null; read: HTMLElement | null;
   sorts: Map<number, { col: number; dir: number }>; titleAtFocus: string;
 }
 /** Position de lecture et de saisie conservée quand la note est redessinée. */
-interface Keep { s: number; e: number; top: number; ptop: number | null; focus: boolean }
+/** Position de lecture et de saisie conservée quand la note est redessinée. */
+interface Keep { f: Focus | null; top: number; focus: boolean }
 /** Minuteur [timer 25m] : en cours (endAt) ou en pause (left, en secondes). */
 interface TimerState { dur: number; endAt?: number; left?: number }
 /** Opération de diff ligne à ligne. */
@@ -82,13 +84,10 @@ interface PaletteItem { icon: string; title: string; run: () => unknown; score?:
 interface PaletteSection { label: string; items: PaletteItem[] }
 /** Liste d'autocomplétion des [[liens]]. */
 interface Autocomplete { node: HTMLElement; sel: number; items: string[]; q: string }
-/** Éditeur avec sa zone de saisie (note déverrouillée). */
-type OpenEditor = Editor & { ta: HTMLTextAreaElement };
-const editing = (): OpenEditor | null => (ed && ed.ta ? ed as OpenEditor : null);
 
 const read = <T>(k: string, d: T): T => { try { return (JSON.parse(localStorage.getItem(k) || 'null') as T | null) ?? d; } catch { return d; } };
 const write = (k: string, v: unknown): void => { try { localStorage.setItem(k, JSON.stringify(v)); } catch { /* stockage indisponible */ } };
-const ui: UiState = Object.assign({ view: { type: 'home' }, id: null, mode: 'split', side: true, theme: 'auto', backdrop: 'plain', tagsOpen: true, moreOpen: false, treeOpen: [] } as UiState, read<Partial<UiState>>('carnet.ui', {}));
+const ui: UiState = Object.assign({ view: { type: 'home' }, id: null, side: true, theme: 'auto', backdrop: 'plain', tagsOpen: true, moreOpen: false, treeOpen: [] } as UiState, read<Partial<UiState>>('carnet.ui', {}));
 const saveUI = () => write('carnet.ui', ui);
 // Les fonds « Horizon » et « Mon image » ont été retirés : qui les avait retrouve le Ciel.
 // Uni par défaut : le ciel ne revient que s'il a été choisi depuis (drapeau studio.backdrop.v3, lu aussi par boot.ts).
@@ -96,23 +95,23 @@ if (ui.backdrop !== 'sky' || !localStorage.getItem('studio.backdrop.v3')) ui.bac
 let focusMode = false, ed: Editor | null = null, graph: Graph | null = null;
 
 const SC = {
-  palette: 'mod+k', ask: 'mod+shift+i', settings: 'mod+,', tasks: 'mod+shift+t', notifs: 'mod+shift+l', capture: 'mod+j', newNote: 'mod+alt+n', mode: 'mod+e', focus: 'mod+shift+f',
+  palette: 'mod+k', ask: 'mod+shift+i', settings: 'mod+,', tasks: 'mod+shift+t', notifs: 'mod+shift+l', capture: 'mod+j', newNote: 'mod+alt+n', focus: 'mod+shift+f',
   today: 'mod+shift+d', graph: 'mod+shift+g', history: 'mod+shift+h', lock: 'mod+shift+l',
   workspace: 'mod+shift+a', sidebar: isMac ? 'ctrl+mod+s' : 'mod+alt+s', task: 'mod+enter', bold: 'mod+b', italic: 'mod+i',
 };
 const VIEWS: Record<string, { label: string; icon: string }> = {
-  home: { label: 'Accueil', icon: 'home' }, workspace: { label: 'Espace agents', icon: 'board' }, planner: { label: 'Planification', icon: 'today' }, models: { label: 'Modèles', icon: 'cpu' }, commerce: { label: 'Boutiques', icon: 'shop' }, claude: { label: 'Claude', icon: 'sparkle' }, agents: { label: 'Automatisations', icon: 'bot' }, help: { label: 'Aide', icon: 'help' }, news: { label: 'Nouveautés', icon: 'bolt' }, projets: { label: 'Projets', icon: 'folder' }, settings: { label: 'Réglages', icon: 'gear' },
+  home: { label: 'Accueil', icon: 'home' }, planner: { label: 'Planification', icon: 'today' }, models: { label: 'Modèles', icon: 'cpu' }, commerce: { label: 'Boutiques', icon: 'shop' }, claude: { label: 'Claude', icon: 'sparkle' }, agents: { label: 'Automatisations', icon: 'bot' }, help: { label: 'Aide', icon: 'help' }, news: { label: 'Nouveautés', icon: 'bolt' }, projets: { label: 'Projets', icon: 'folder' }, settings: { label: 'Réglages', icon: 'gear' },
   today: { label: 'Aujourd’hui', icon: 'today' }, journal: { label: 'Journal', icon: 'journal' }, tasks: { label: 'Tâches', icon: 'check' }, linear: { label: 'Linear', icon: 'linear' }, github: { label: 'GitHub', icon: 'github' }, all: { label: 'Notes', icon: 'notes' },
   inbox: { label: 'Boîte de réception', icon: 'inbox' }, ephemeral: { label: 'Éphémères', icon: 'hourglass' },
   graph: { label: 'Graphe', icon: 'graph' }, trash: { label: 'Corbeille', icon: 'trash' },
 };
 /** Teinte des icônes de la barre latérale, une par zone et non plus une par vue (25 nov. 2026 : l'arc-en-ciel ne disait rien) :
  *  Accueil = accent de la marque, « Écrire » = ambre, « Piloter » = violet, le reste en gris. Le vert reste réservé à « au travail ». */
-const SIDE_HUE: Record<string, string> = { home: 'accent', all: 'amber', journal: 'amber', ephemeral: 'amber', inbox: 'amber', today: 'amber', workspace: 'violet', planner: 'violet', projets: 'violet', agents: 'violet', tasks: 'violet', claude: 'violet' };
+const SIDE_HUE: Record<string, string> = { home: 'accent', all: 'amber', journal: 'amber', ephemeral: 'amber', inbox: 'amber', today: 'amber', planner: 'violet', projets: 'violet', agents: 'violet', tasks: 'violet', claude: 'violet' };
 /** Catégories de « Plus » dans la barre latérale (les vues absentes sont sautées). Le Journal est sous « Écrire », les extensions allumées sous « Extensions ». */
 const MORE_CATS: [string, string[]][] = [['Écriture', ['ephemeral']], ['Outils', ['models', 'graph']], ['Connexions', ['linear', 'github']], ['Divers', ['trash', 'news', 'help']]];
 const titleOf = (n: Note) => n.title.trim() || 'Sans titre';
-const WIDE = new Set(['workspace', 'planner', 'models', 'commerce', 'graph', 'home', 'claude', 'settings', 'tasks', 'linear', 'github', 'agents', 'help', 'news', 'projets', 'journal']); // vues sans colonne de liste
+const WIDE = new Set(['planner', 'models', 'commerce', 'graph', 'home', 'claude', 'settings', 'tasks', 'linear', 'github', 'agents', 'help', 'news', 'projets', 'journal']); // vues sans colonne de liste
 
 function applyTheme() {
   const dark = ui.theme === 'dark' || (ui.theme === 'auto' && matchMedia('(prefers-color-scheme: dark)').matches);
@@ -192,7 +191,7 @@ async function openNote(id: string, { edit = false } = {}) {
   if (WIDE.has(t) || (t !== 'today' && !viewNotes().some(x => x.id === id))) ui.view = { type: n.deletedAt ? 'trash' : 'all' };
   document.body.classList.add('pane-main');
   saveUI(); render();
-  if (edit) { if (ui.mode === 'read') setMode('edit'); (n.title ? ed?.ta : ed?.title)?.focus(); }
+  if (edit) { (n.title ? ed?.ne : ed?.title)?.focus(); }
 }
 
 async function newNote(props: Partial<Note> = {}): Promise<Note> {
@@ -234,7 +233,7 @@ const ZONES: Record<Zone, { label: string; icon: string; side: boolean }> = {
   home: { label: 'Accueil', icon: 'home', side: false }, write: { label: 'Écrire', icon: 'notes', side: true },
   pilot: { label: 'Salon', icon: 'star', side: true }, more: { label: 'Plus', icon: 'more', side: true }, none: { label: '', icon: '', side: false },
 };
-const ZONE_OF: Record<string, Zone> = { home: 'home', settings: 'none', all: 'write', tag: 'write', journal: 'write', ephemeral: 'write', inbox: 'write', today: 'write', projets: 'pilot', planner: 'pilot', workspace: 'pilot', claude: 'pilot', agents: 'pilot', tasks: 'pilot' };
+const ZONE_OF: Record<string, Zone> = { home: 'home', settings: 'none', all: 'write', tag: 'write', journal: 'write', ephemeral: 'write', inbox: 'write', today: 'write', projets: 'pilot', planner: 'pilot', claude: 'pilot', agents: 'pilot', tasks: 'pilot' };
 const zoneOf = (type: string): Zone => ZONE_OF[type] ?? 'more';
 /** Zone choisie au rail sans changer de vue (« Plus ») ; oubliée au changement de vue. */
 let zonePick: Zone | '' = '';
@@ -282,10 +281,9 @@ function renderSidebar() {
   if (v.type === 'projets' && v.project && v.project !== salonLast) { salonLast = v.project; try { localStorage.setItem(SALON_LAST, v.project); } catch { /* plein */ } }
   const salonPid = salonOn ? (projectsModel.byId(salonLast)?.id ?? projectsModel.projects()[0]?.id ?? '') : '';
   const salonP = projectsModel.byId(salonPid), salonTab = v.type === 'projets' && v.project === salonPid && (v.tab ?? projectsPage.defaultTab(salonP)) === 'salon';
-  // Le fil retenu par le Salon ne compte que s'il est listé (au travail ou en PR) : sinon c'est la ligne « Salon » qui est choisie.
-  const salonTalks = salonP ? projectsPage.sideSessions(salonPid) : [], salonLive = salonTalks.filter(s => s.live).length;
-  const salonPick = salonTab ? salon.chosenThread(salonPid) : '', salonPicked = !!salonPick && salonTalks.some(s => s.id === salonPick);
-  const salonTop = salonP ? `<button class="side-item side-salon-top${salonTab && !salonPicked ? ' sel' : ''}" data-pj-open="${esc(salonPid)}" data-pj-tab="salon" style="--ic:var(--c-violet)" title="Salon de ${esc(salonP.name)}">${icon('sparkle')}<span>Salon</span><small class="side-ctx"><i class="tag-dot" style="--c:var(--c-${salonP.hue})"></i><b>${esc(salonP.name)}</b></small>${salonLive ? sideCount('salon:' + salonPid, salonLive) : ''}</button>` : '';
+  // « Salon » est global : la ligne est choisie quand le filtre est « Tous » ; un projet filtré se lit sur sa propre ligne.
+  const salonAll = salonTab && salon.current().all, salonLiveAll = projectsModel.projects().reduce((a, x) => a + projectsPage.sideSessions(x.id).filter(t => t.live).length, 0);
+  const salonTop = salonP ? `<button class="side-item side-salon-top${salonAll ? ' sel' : ''}" data-pj-open="${esc(salonPid)}" data-pj-tab="salon" data-salon-all="1" style="--ic:var(--c-violet)" title="Salon : les fils de tous les projets">${icon('sparkle')}<span>Salon</span><small class="side-ctx"><b>Tous les projets</b></small>${salonLiveAll ? sideCount('salon:all', salonLiveAll) : ''}</button>` : '';
   const kids = (rows: string) => rows ? `<div class="side-kids">${rows}</div>` : '';
   const projRows = projectsModel.projects().slice(0, 8).map(p => {
       const open = v.type === 'projets' && v.project === p.id, tab = v.tab ?? projectsPage.defaultTab(p);
@@ -396,10 +394,19 @@ function treeHTML(live: Note[]): string {
   return roots.map(r => branch(r, 1)).join('');
 }
 
+/** ⇧⌘A et la palette : le Salon de tous les projets, en grille de quatre (l'ancien Espace agents n'est plus une vue à part). */
+function openSalonGrid(): void {
+  if (!projectsPage.claudeAvailable()) return;
+  const pid = projectsModel.byId(salonLast)?.id ?? projectsModel.projects()[0]?.id ?? '';
+  if (!pid) { void setView({ type: 'projets' }); return; }
+  salon.setScope(''); salon.openAll('4');
+}
 /** Clic sur une ligne de projet de la barre latérale (projet, onglet, conversation, sous-agent, serveur). */
 async function openSideRow(d: Record<string, string | undefined>): Promise<void> {
   if (d.pjOpen && d.pjTerm) { await terminal.show(d.pjOpen, d.pjTerm); return; } // le tiroir s'ouvre sur ce terminal
   if (d.pjOpen && d.pjSalon && d.pjSession) { salon.openThread(d.pjOpen, d.pjSession); return; } // le fil s'ouvre dans le Salon (qui ouvre l'onglet)
+  // Le Salon est un seul lieu : « Salon » le montre pour tous les projets, un projet le filtre sur lui.
+  if (d.pjOpen && !d.pjSession && d.pjSession === undefined && d.pjServer === undefined && (d.pjTab ?? projectsPage.defaultTab(projectsModel.byId(d.pjOpen))) === 'salon') salon.setScope(d.salonAll ? '' : d.pjOpen);
   if (d.pjOpen && d.pjSession !== undefined) projectsPage.openSession(d.pjOpen, d.pjSession || null, d.pjSub || null);
   if (d.pjOpen && d.pjServer !== undefined) projectsPage.openServer(d.pjOpen, d.pjServer);
   await setView({ type: 'projets', project: d.pjOpen || d.projectOpen || null, ...(d.pjTab ? { tab: d.pjTab } : {}) });
@@ -497,8 +504,8 @@ const crumb = (cur: string, trail: [string, string][] = []) => {
 
 function renderMain() {
   const main = need('#main');
-  const keep = ed && ed.note.id === ui.id && ed.ta ? { s: ed.ta.selectionStart, e: ed.ta.selectionEnd, top: ed.ta.scrollTop, ptop: ed.read?.scrollTop ?? null, focus: document.activeElement === ed.ta } : null;
-  closeAc(); graph?.destroy(); graph = null; ed = null;
+  const keep: Keep | null = ed && ed.note.id === ui.id && ed.ne ? { f: ed.ne.state(), top: $('.note-scroll')?.scrollTop ?? 0, focus: ed.ne.hasFocus() } : null;
+  closeAc(); graph?.destroy(); graph = null; ed?.ne?.destroy(); ed = null;
   document.body.classList.remove('lounge'); // posé par la fiche projet quand le Salon prend tout l'écran (projects/page.ts)
   if (ui.view.type === 'commerce' && !commerce.available()) ui.view = { type: 'home' }; // extension éteinte depuis la dernière fois
   if (ui.view.type === 'graph') return mountGraph(main);
@@ -508,7 +515,6 @@ function renderMain() {
   if (ui.view.type === 'settings') return hub.mountSettings(main, ui.view.tab || 'coffre');
   if (ui.view.type === 'tasks') return todo.mount(main);
   if (ui.view.type === 'agents') return automations.mount(main);
-  if (ui.view.type === 'workspace') return workspace.mount(main, tbLeft());
   if (ui.view.type === 'planner') return planner.mount(main, tbLeft());
   if (ui.view.type === 'projets') return projectsPage.mount(main);
   if (ui.view.type === 'models') return models.mount(main);
@@ -527,15 +533,12 @@ function renderMain() {
 
 function mountNote(main: HTMLElement, n: Note, keep: Keep | null): void {
   const locked = store.isLocked(n), trashed = !!n.deletedAt, ro = locked || trashed;
-  const mode = trashed ? 'read' : ui.mode;
-  const seg = [['edit', 'pencil', 'Écrire'], ['split', 'split', 'Côte à côte'], ['read', 'eye', 'Lire']];
   main.innerHTML = `
     <header class="toolbar">
       ${tbLeft()}${crumb(titleOf(n), store.ancestors(n).map((a): [string, string] => [titleOf(a),`data-open-note="${esc(a.id)}"`]))}
       <div class="tb-side tb-right">
         ${n.expiresAt && !trashed ? `<button class="chip chip-warn" data-act="expire" title="Autodestruction le ${esc(full(n.expiresAt))}">${icon('hourglass')}${until(n.expiresAt)}</button>` : ''}
         ${n.enc && !trashed ? tb('lock', locked ? 'lock' : 'unlock', locked ? 'Note verrouillée' : 'Verrouiller maintenant', locked ? '' : SC.lock, 'on') : ''}
-        ${ro ? '' : `<div class="seg" role="tablist" title="Changer de mode (${keys(SC.mode)})">${seg.map(([m, ic, l]) => `<button role="tab" data-mode="${m}" aria-selected="${m === mode}" aria-label="${l}" title="${l}">${icon(ic)}</button>`).join('')}</div>`}
         ${ro || !noteai.eligible(n) ? '' : `<button class="btn btn-ghost nai-btn" data-act="ai" aria-pressed="${noteai.opened()}" title="Panneau IA : demander, améliorer, réécrire la sélection (${keys(SC.ask)})">${icon('sparkle')}<span>IA</span></button>`}
         ${ro || !projectsModel.projectOfNote(n) || !projectsPage.claudeAvailable() || !ai.linkable(n) ? '' : `<button class="btn btn-ghost" data-act="claude" title="Confier cette note à Claude Code, dans le projet ${esc(projectsModel.projectOfNote(n)?.name ?? '')}">${icon('terminal')}<span>Claude Code</span></button>`}
         ${ro ? '' : `<button class="btn btn-ghost pj-pick" data-act="project" title="Projet de la note">${icon('folder')}<span>${esc(projectsModel.projectOfNote(n)?.name ?? 'Projet')}</span></button>`}
@@ -543,19 +546,15 @@ function mountNote(main: HTMLElement, n: Note, keep: Keep | null): void {
       </div>
     </header>
     ${trashed ? `<div class="banner">${icon('trash')}<span>Cette note est dans la corbeille.</span><button class="btn" data-act="restore">Restaurer</button><button class="btn btn-danger" data-act="destroy">Supprimer définitivement</button></div>` : ''}
-    <div class="note-wrap"><div class="note" data-mode="${mode}" style="--note-font:${NOTE_FONTS.find(f => f[0] === noteFont())?.[1] ?? 'var(--font)'}">
+    <div class="note-wrap"><div class="note" style="--note-font:${NOTE_FONTS.find(f => f[0] === noteFont())?.[1] ?? 'var(--font)'}">
       <div class="note-head"><input class="title" placeholder="Sans titre" value="${esc(n.title)}" ${trashed ? 'disabled' : ''} aria-label="Titre" spellcheck="false" autocomplete="off"></div>
       ${locked ? `<div class="lock-pane"><form class="lock-card">${icon('lock')}<h3>Note chiffrée</h3><p>Le contenu est chiffré dans ce navigateur. Saisis le mot de passe pour le lire.</p><input type="password" placeholder="Mot de passe" autocomplete="off" aria-label="Mot de passe"><button class="btn btn-primary">Déverrouiller</button><p class="lock-err" role="alert"></p></form></div>`
-      : `<div class="panes">
-          <div class="pane pane-edit">${ro ? '' : fmtBar()}<textarea class="body" placeholder="Écris en Markdown…  [[ pour lier une note, # pour un tag" spellcheck="true" aria-label="Contenu"></textarea></div>
-          <div class="pane pane-read"><article class="md"></article><section class="backlinks subnotes"></section><section class="backlinks"></section></div>
-        </div>`}
+      : `<div class="note-scroll"><div class="ed-host"></div><div class="note-foot"><section class="backlinks subnotes"></section><section class="backlinks"></section></div></div>`}
     </div><aside class="nai" hidden></aside></div>
-    <footer class="status"><span class="save-state"><i></i><span>Enregistré sur cet appareil</span></span><span class="status-right"></span></footer>`;
+    <footer class="status"><span class="save-state"><i></i><span>Enregistré sur cet appareil</span></span>${ro ? '' : fontSelect()}<span class="status-right"></span></footer>`;
 
-  const E: Editor = { note: n, title: need<HTMLInputElement>('.title', main), ta: $<HTMLTextAreaElement>('.body', main), preview: $('.md', main), read: $('.pane-read', main), sorts: new Map(), titleAtFocus: n.title };
+  const E: Editor = { note: n, title: need<HTMLInputElement>('.title', main), ne: null, read: $('.note-foot', main), sorts: new Map(), titleAtFocus: n.title };
   ed = E;
-  noteai.mount(ro ? null : E.ta);
   E.title.addEventListener('focus', () => { E.titleAtFocus = n.title; });
   E.title.addEventListener('input', () => { store.touch(n); n.title = E.title.value; n.updated = Date.now(); scheduleSave(n); const c = $('.crumb-cur', main); if (c) c.textContent = titleOf(n); });
   E.title.addEventListener('blur', async () => {
@@ -563,7 +562,7 @@ function mountNote(main: HTMLElement, n: Note, keep: Keep | null): void {
     const c = await store.renameLinks(old, n.title, n.id);
     if (c) toast(`Liens mis à jour dans ${c} note${c > 1 ? 's' : ''}`);
   });
-  E.title.addEventListener('keydown', e => { if (e.key === 'Enter' || e.key === 'ArrowDown') { e.preventDefault(); (E.ta || $<HTMLInputElement>('.lock-card input'))?.focus(); } });
+  E.title.addEventListener('keydown', e => { if (e.key === 'Enter' || e.key === 'ArrowDown') { e.preventDefault(); (E.ne || $<HTMLInputElement>('.lock-card input'))?.focus(); } });
 
   if (locked) {
     const form = need('.lock-card', main), input = need<HTMLInputElement>('input', form);
@@ -576,43 +575,48 @@ function mountNote(main: HTMLElement, n: Note, keep: Keep | null): void {
     if (!matchMedia('(max-width: 700px)').matches) input.focus();
     return;
   }
-  const ta = E.ta, rd = E.read; if (!ta) return;
-  caret.attach(ta);
-  bindFmt(main, ta);
-  selask.attach(ta, {
+  bindFont(main);
+  const scroller = need('.note-scroll', main);
+  const ne = notesEd.mount(need('.ed-host', main), {
+    // Source de vérité : les blocs. Un body modifié ailleurs (IA, agent, tâche cochée) l'emporte et les blocs sont recalculés.
+    doc: blocks.docOf(n, store.getBody(n) ?? ''),
+    readOnly: trashed,
+    exists: t => !!store.findByTitle(t),
+    fence: () => hub.fenceFor(n),
+    onChange: doc => docChanged(n, doc),
+    onPaint: root => {
+      hub.hydrate(root);
+      $$<HTMLTableElement>('table.sortable', root).forEach((t, i) => { const s = E.sorts.get(i); if (s) sortTable(t, s.col, s.dir); });
+      paintTimers();
+    },
+    onCaret: updateAc,
+    beforeKey: noteKey,
+  });
+  E.ne = ne;
+  noteai.mount(ro ? null : ne);
+  selask.attach(ne, {
     enabled: () => noteai.eligible(n) && noteai.linked(n) && !noteai.opened(), // panneau ouvert : la sélection s'y joint d'elle-même
     locked: () => !ai.notesAllowed(),
     unlock: () => noteai.allow(),
     run: (s, prompt) => noteai.quick(n, s, prompt),
     more: (s, prompt, answer) => noteai.adopt(n, s, prompt, answer),
-    replace: (s, e, t) => replaceRange(ta, s, e, t),
   });
-  ta.value = store.getBody(n) ?? '';
-  ta.readOnly = trashed;
-  ta.addEventListener('input', onBodyInput);
-  ta.addEventListener('keydown', onBodyKey);
-  ta.addEventListener('blur', () => setTimeout(closeAc, 120));
-  ta.addEventListener('click', updateAc);
-  ta.addEventListener('scroll', () => { // défilement synchronisé en mode côte à côte
-    if (ui.mode !== 'split' || !rd) return;
-    const a = ta, b = rd, max = a.scrollHeight - a.clientHeight;
-    if (max > 0) b.scrollTop = a.scrollTop / max * (b.scrollHeight - b.clientHeight);
-  }, { passive: true });
-  // Trait sous le titre dès que le volet visible a défilé (scroll ne remonte pas : écoute en capture).
-  const head = need('.note-head', main), edge = (): void => { head.classList.toggle('scrolled', (!!ta.offsetParent && ta.scrollTop > 0) || (!!rd?.offsetParent && rd.scrollTop > 0)); };
-  need('.panes', main).addEventListener('scroll', edge, { capture: true, passive: true });
+  ne.el.addEventListener('focusout', () => setTimeout(closeAc, 120));
+  // Trait sous le titre dès que la note a défilé.
+  const head = need('.note-head', main), edge = (): void => { head.classList.toggle('scrolled', scroller.scrollTop > 0); };
+  scroller.addEventListener('scroll', edge, { passive: true });
   renderPreview();
-  if (keep) { ta.setSelectionRange(keep.s, keep.e); ta.scrollTop = keep.top; if (keep.ptop != null && rd) rd.scrollTop = keep.ptop; if (keep.focus) ta.focus(); }
+  if (keep) { scroller.scrollTop = keep.top; if (keep.focus) ne.restore(keep.f); }
   edge();
 }
 
-function onBodyInput(): void {
-  const E = editing(); if (!E) return;
-  if (E.ta.value.includes(']]')) onboarding.mark('link');
-  const n = E.note;
-  store.touch(n); store.setBody(n, E.ta.value); n.updated = Date.now();
-  // Aperçu masqué (mode Écrire) ou très longue note : on attend une pause dans la frappe plutôt que de tout refaire à chaque touche.
-  scheduleSave(n); schedulePreview(ui.mode === 'edit' ? 350 : E.ta.value.length > 30000 ? 150 : 0); updateAc();
+/** Un changement venu de l'éditeur : le body est régénéré depuis les blocs (la note chiffrée ne garde pas les blocs sur le disque : le store les écarte). */
+function docChanged(n: Note, doc: NoteDoc): void {
+  const md = blocks.toMarkdown(doc);
+  store.touch(n); if (!n.enc) n.doc = doc;
+  store.setBody(n, md); n.updated = Date.now();
+  if (md.includes(']]')) onboarding.mark('link');
+  scheduleSave(n); schedulePreview(md.length > 30000 ? 400 : 150);
 }
 
 let previewRaf = 0, previewT = 0;
@@ -623,14 +627,10 @@ function schedulePreview(delay = 0) {
 /** Sous-notes et rétroliens ne dépendent que des autres notes : refaits seulement quand l'index change. */
 let linksCache: { idx: object; id: string; title: string; deleted: boolean; kids: string; back: string; count: number } | null = null;
 
+/** Sous-notes, rétroliens et compteur de mots : le contenu de la note est dessiné par l'éditeur. */
 function renderPreview() {
-  if (!ed || !ed.preview) return;
+  if (!ed) return;
   const n = ed.note, body = store.getBody(n) ?? '';
-  ed.preview.innerHTML = body.trim() ? renderMarkdown(body, { exists: t => !!store.findByTitle(t), fence: hub.fenceFor(n) }) : `<p class="placeholder">Rien à afficher pour l’instant.</p>`;
-  hub.hydrate(ed.preview);
-  const sorts = ed.sorts;
-  $$<HTMLTableElement>('table.sortable', ed.preview).forEach((t, i) => { const s = sorts.get(i); if (s) sortTable(t, s.col, s.dir); });
-  paintTimers();
   const index = store.index();
   let lc = linksCache;
   if (!lc || lc.idx !== index || lc.id !== n.id || lc.title !== n.title || lc.deleted !== !!n.deletedAt) {
@@ -651,145 +651,39 @@ function renderPreview() {
   need('.status-right').innerHTML = `${back.length ? `<button class="status-btn" data-act="backlinks">${back.length} rétrolien${back.length > 1 ? 's' : ''}</button>` : ''}<span>${words} mot${words > 1 ? 's' : ''}</span>`;
 }
 
-function setMode(m: UiState['mode']) {
-  ui.mode = m; saveUI();
-  const note = $('.note'); if (!note || !ed?.ta) return;
-  note.dataset.mode = m;
-  $$('.seg button').forEach(b => b.setAttribute('aria-selected', String(b.dataset.mode === m)));
-  if (m !== 'edit' && previewT) { clearTimeout(previewT); previewT = 0; renderPreview(); }
-  if (m === 'read') ed.ta.blur(); else ed.ta.focus();
-  $('.panes')?.dispatchEvent(new Event('scroll')); // le volet visible a changé : trait sous le titre à revoir
-}
 
 function setFocus(on: boolean) {
   focusMode = on; document.body.classList.toggle('focus', on);
-  if (on) { ed?.ta?.focus(); toast(`Mode focus — ${keys('esc')} pour quitter`); }
+  if (on) { ed?.ne?.focus(); toast(`Mode focus — ${keys('esc')} pour quitter`); }
 }
 
 /** « Demander à l'IA » : le panneau de la note quand une note est ouverte à l'écran, la fenêtre générale sinon. */
 function askAI(): void { if (ed && noteai.eligible(ed.note) && $('.nai')) noteai.open(); else hub.askAI(); }
 function toggleSidebar() { ui.side = !ui.side; saveUI(); document.body.classList.toggle('no-side', !ui.side); document.body.classList.toggle('side-open', ui.side); }
 
-// ---------- Éditeur : confort d'écriture ----------
-function replaceRange(ta: HTMLTextAreaElement, start: number, end: number, text: string) {
-  ta.focus(); ta.setSelectionRange(start, end);
-  const ok = text === '' ? document.execCommand('delete') : document.execCommand('insertText', false, text);
-  if (!ok) { ta.setRangeText(text, start, end, 'end'); ta.dispatchEvent(new Event('input', { bubbles: true })); }
-}
-function wrapSelection(ta: HTMLTextAreaElement, mark: string) {
-  const { selectionStart: s, selectionEnd: e, value: v } = ta, sel = v.slice(s, e);
-  if (v.slice(s - mark.length, s) === mark && v.slice(e, e + mark.length) === mark) { replaceRange(ta, s - mark.length, e + mark.length, sel); ta.setSelectionRange(s - mark.length, e - mark.length); }
-  else { replaceRange(ta, s, e, mark + sel + mark); ta.setSelectionRange(s + mark.length, e + mark.length); }
-}
 
 /** Polices proposées pour les notes (réglage d'appareil `studio.noteFont`, appliqué par `--note-font` sur `.note`). */
 const NOTE_FONTS: [string, string][] = [['', 'var(--font)'], ['serif', 'Georgia, "Times New Roman", serif'], ['mono', 'var(--mono)'], ['rounded', 'ui-rounded, "SF Pro Rounded", "Nunito", system-ui, sans-serif'], ['hand', '"Bradley Hand", "Segoe Print", "Comic Sans MS", cursive']];
 const FONT_LABELS: Record<string, string> = { '': 'Police par défaut', serif: 'Serif', mono: 'Monospace', rounded: 'Arrondie', hand: 'Manuscrite' };
 const noteFont = (): string => { try { return localStorage.getItem('studio.noteFont') ?? ''; } catch { return ''; } };
-/** Barre de mise en forme au-dessus de la zone de saisie : insère du Markdown (le soulignement est du `<u>`). */
-const FMT: [string, string, string][] = [['bold', 'bold', 'Gras (⌘B)'], ['italic', 'italic', 'Italique (⌘I)'], ['underline', 'underline', 'Souligné'], ['strike', 'strike', 'Barré'], ['mark', 'highlight', 'Surligné'], ['|', '', ''], ['h', 'heading', 'Titre (change le niveau)'], ['ul', 'ul', 'Liste à puces'], ['ol', 'ol', 'Liste numérotée'], ['task', 'task', 'Tâche'], ['quote', 'quote', 'Citation'], ['|', '', ''], ['code', 'code', 'Code'], ['link', 'link', 'Lien']];
-function fmtBar(): string {
-  return `<div class="fmt" role="toolbar" aria-label="Mise en forme">${FMT.map(([k, ic, t]) => k === '|' ? '<span class="fmt-sep" aria-hidden="true"></span>' : `<button type="button" class="fmt-b" data-fmt="${k}" title="${t}" aria-label="${t}">${icon(ic)}</button>`).join('')}<select class="fmt-font" aria-label="Police des notes" title="Police des notes">${NOTE_FONTS.map(([k]) => `<option value="${k}"${k === noteFont() ? ' selected' : ''}>${FONT_LABELS[k]}</option>`).join('')}</select></div>`;
+function fontSelect(): string {
+  return `<select class="fmt-font" aria-label="Police des notes" title="Police des notes">${NOTE_FONTS.map(([k]) => `<option value="${k}"${k === noteFont() ? ' selected' : ''}>${FONT_LABELS[k]}</option>`).join('')}</select>`;
 }
-function bindFmt(main: HTMLElement, ta: HTMLTextAreaElement): void {
-  const bar = $('.fmt', main); if (!bar) return;
-  bar.addEventListener('mousedown', e => { if ((e.target as HTMLElement).closest('.fmt-b')) e.preventDefault(); }); // garde la sélection du texte
-  bar.addEventListener('click', e => {
-    const b = (e.target as HTMLElement).closest<HTMLElement>('.fmt-b'); if (!b || ta.readOnly) return;
-    ta.focus(); applyFmt(ta, b.dataset.fmt || '');
-  });
-  const sel = need<HTMLSelectElement>('.fmt-font', bar);
+function bindFont(main: HTMLElement): void {
+  const sel = $<HTMLSelectElement>('.fmt-font', main); if (!sel) return;
   sel.addEventListener('change', () => {
     try { localStorage.setItem('studio.noteFont', sel.value); } catch { /* stockage refusé : la police vaut pour cette note seulement */ }
     need('.note', main).style.setProperty('--note-font', NOTE_FONTS.find(f => f[0] === sel.value)?.[1] ?? 'var(--font)');
   });
 }
-function applyFmt(ta: HTMLTextAreaElement, k: string): void {
-  const wraps: Record<string, [string, string]> = { bold: ['**', '**'], italic: ['*', '*'], strike: ['~~', '~~'], mark: ['==', '=='], code: ['`', '`'], underline: ['<u>', '</u>'] };
-  const w = wraps[k];
-  if (w) {
-    const { selectionStart: s, selectionEnd: e, value: v } = ta, [a, z] = w;
-    if (v.slice(s - a.length, s) === a && v.slice(e, e + z.length) === z) { replaceRange(ta, s - a.length, e + z.length, v.slice(s, e)); ta.setSelectionRange(s - a.length, e - a.length); }
-    else { replaceRange(ta, s, e, a + v.slice(s, e) + z); ta.setSelectionRange(s + a.length, e + a.length); }
-    return;
-  }
-  if (k === 'link') {
-    const { selectionStart: s, selectionEnd: e, value: v } = ta, label = v.slice(s, e) || 'texte';
-    replaceRange(ta, s, e, `[${label}](https://)`); const u = s + label.length + 3; ta.setSelectionRange(u, u + 8); return;
-  }
-  // Préfixes de ligne, sur toutes les lignes touchées par la sélection.
-  const v = ta.value, [ls] = lineBounds(v, ta.selectionStart), [, le] = lineBounds(v, Math.max(ta.selectionStart, ta.selectionEnd - (ta.selectionEnd > ta.selectionStart && v[ta.selectionEnd - 1] === '\n' ? 1 : 0)));
-  const lines = v.slice(ls, le).split('\n'), strip = (l: string) => l.replace(/^(?:#{1,6}\s+|>\s?|[-*+]\s+\[[ xX]\]\s+|[-*+]\s+|\d+[.)]\s+)/, '');
-  const has = (re: RegExp) => lines.every(l => re.test(l));
-  let out: string[];
-  if (k === 'h') { const m = lines[0].match(/^(#{1,6})\s/), lvl = m ? m[1].length : 0; out = lines.map(l => (lvl >= 3 ? '' : '#'.repeat(lvl + 1) + ' ') + strip(l)); }
-  else if (k === 'ul') out = has(/^[-*+]\s+(?!\[)/) ? lines.map(strip) : lines.map(l => '- ' + strip(l));
-  else if (k === 'task') out = has(/^[-*+]\s+\[[ xX]\]\s/) ? lines.map(strip) : lines.map(l => '- [ ] ' + strip(l));
-  else if (k === 'quote') out = has(/^>/) ? lines.map(strip) : lines.map(l => '> ' + strip(l));
-  else out = has(/^\d+[.)]\s/) ? lines.map(strip) : lines.map((l, i) => `${i + 1}. ${strip(l)}`);
-  const text = out.map((l, i) => lines[i].trim() ? l : lines[i]).join('\n'); replaceRange(ta, ls, le, text); ta.setSelectionRange(ls, ls + text.length);
-}
-const lineBounds = (v: string, pos: number) => { const s = v.lastIndexOf('\n', pos - 1) + 1; let e = v.indexOf('\n', pos); if (e < 0) e = v.length; return [s, e]; };
-
-function onBodyKey(e: KeyboardEvent): void {
-  const E = editing(); if (!E) return;
-  const ta = E.ta, v = ta.value;
-  if (ac) {
-    if (e.key === 'ArrowDown' || e.key === 'ArrowUp') { e.preventDefault(); ac.sel = (ac.sel + (e.key === 'ArrowDown' ? 1 : -1) + ac.items.length) % ac.items.length; paintAc(); return; }
-    if (e.key === 'Enter' || e.key === 'Tab') { e.preventDefault(); pickAc(ac.sel); return; }
-  }
-  if (e.isComposing) return;
-  if (matches(e, SC.bold)) { e.preventDefault(); return wrapSelection(ta, '**'); }
-  if (matches(e, SC.italic)) { e.preventDefault(); return wrapSelection(ta, '*'); }
-  const [ls, le] = lineBounds(v, ta.selectionStart);
-  if (matches(e, SC.task)) { // ⌘↵ : crée, coche ou décoche la tâche de la ligne courante
-    e.preventDefault();
-    const line = v.slice(ls, le), pos = ta.selectionStart;
-    let next;
-    if (/^\s*(?:[-*+]|\d+[.)])\s+\[[ xX/]\]/.test(line)) next = line.replace(/\[([ xX/])\]/, (_, c: string) => c === 'x' || c === 'X' ? '[ ]' : '[x]');
-    else if (/^\s*(?:[-*+]|\d+[.)])\s+/.test(line)) next = line.replace(/^(\s*(?:[-*+]|\d+[.)])\s+)/, '$1[ ] ');
-    else next = line.replace(/^(\s*)/, '$1- [ ] ');
-    replaceRange(ta, ls, le, next);
-    const p = Math.max(ls, pos + next.length - line.length); ta.setSelectionRange(p, p);
-    return;
-  }
-  if (e.key === 'Enter' && !e.shiftKey && !e.metaKey && !e.ctrlKey && !e.altKey && ta.selectionStart === ta.selectionEnd) {
-    const m = v.slice(ls, ta.selectionStart).match(/^(\s*)([-*+]|\d+[.)])(\s+)(\[[ xX/]\]\s+)?(.*)$/);
-    if (!m) return;
-    e.preventDefault();
-    if (!m[5].trim() && ta.selectionStart === le) return replaceRange(ta, ls, le, ''); // puce vide : on sort de la liste
-    const num = m[2].match(/^(\d+)([.)])$/);
-    replaceRange(ta, ta.selectionStart, ta.selectionEnd, `\n${m[1]}${num ? (+num[1] + 1) + num[2] : m[2]}${m[3]}${m[4] ? '[ ] ' : ''}`);
-    return;
-  }
-  if (e.key === 'Tab' && !e.metaKey && !e.ctrlKey && !e.altKey) {
-    e.preventDefault();
-    const s = ta.selectionStart, en = ta.selectionEnd, [bs] = lineBounds(v, s), [, be] = lineBounds(v, en);
-    const block = v.slice(bs, be), lines = block.split('\n');
-    const out = lines.map(l => e.shiftKey ? l.replace(/^( {1,2}|\t)/, '') : '  ' + l);
-    const first = out[0].length - lines[0].length, total = out.join('\n').length - block.length;
-    if (!total) return;
-    replaceRange(ta, bs, be, out.join('\n'));
-    ta.setSelectionRange(Math.max(bs, s + first), Math.max(bs, en + total));
-  }
-}
 
 // Autocomplétion des [[liens]]
 let ac: Autocomplete | null = null;
-function caretXY(ta: HTMLTextAreaElement) {
-  const cs = getComputedStyle(ta), d = document.createElement('div');
-  for (const p of ['fontFamily', 'fontSize', 'fontWeight', 'lineHeight', 'letterSpacing', 'paddingTop', 'paddingRight', 'paddingBottom', 'paddingLeft', 'tabSize'] as const) d.style[p] = cs[p];
-  Object.assign(d.style, { position: 'absolute', visibility: 'hidden', whiteSpace: 'pre-wrap', overflowWrap: 'break-word', boxSizing: 'border-box', width: ta.clientWidth + 'px', top: '0', left: '0' });
-  d.textContent = ta.value.slice(0, ta.selectionStart);
-  const s = document.createElement('span'); s.textContent = '​'; d.append(s); document.body.append(d);
-  const r = ta.getBoundingClientRect(), out = { x: r.left + s.offsetLeft - ta.scrollLeft, y: r.top + s.offsetTop - ta.scrollTop + parseFloat(cs.lineHeight) };
-  d.remove(); return out;
-}
 function updateAc(): void {
-  const E = editing();
-  if (!E || document.activeElement !== E.ta) { closeAc(); return; }
-  const ta = E.ta, m = ta.value.slice(0, ta.selectionStart).match(/\[\[([^\[\]\n|]*)$/);
-  if (!m || ta.selectionStart !== ta.selectionEnd) { closeAc(); return; }
+  const E = ed, ne = E?.ne;
+  if (!E || !ne || !ne.hasFocus()) { closeAc(); return; }
+  const m = ne.textBefore()?.match(/\[\[([^\[\]\n|]*)$/), at = ne.caretPoint();
+  if (!m || !at) { closeAc(); return; }
   const q = m[1] ?? '';
   const items = store.index().live.filter(n => n.id !== E.note.id && n.title.trim())
     .flatMap(n => { const f = fuzzy(q, n.title); return f ? [{ n, f }] : []; })
@@ -800,7 +694,7 @@ function updateAc(): void {
   const A = ac;
   A.items = items; A.q = q; A.sel = Math.min(A.sel, items.length - 1);
   paintAc();
-  const { x, y } = caretXY(ta), w = A.node.offsetWidth, h = A.node.offsetHeight;
+  const { x, y } = at, w = A.node.offsetWidth, h = A.node.offsetHeight;
   A.node.style.left = Math.max(8, Math.min(x, innerWidth - w - 8)) + 'px';
   A.node.style.top = (y + h > innerHeight - 8 ? y - h - 28 : y + 4) + 'px';
 }
@@ -809,14 +703,32 @@ function paintAc(): void {
   A.node.innerHTML = A.items.map((t, i) => `<div class="ac-item${i === A.sel ? ' sel' : ''}" data-i="${i}" role="option">${icon(store.findByTitle(t) ? 'notes' : 'plus')}<span>${esc(t)}</span>${store.findByTitle(t) ? '' : '<em>nouvelle note</em>'}</div>`).join('');
 }
 function pickAc(i: number): void {
-  const E = editing(), A = ac; if (!E || !A) return;
-  const ta = E.ta, pos = ta.selectionStart, title = A.items[i], q = A.q;
+  const ne = ed?.ne, A = ac; if (!ne || !A) return;
+  const title = A.items[i], q = A.q;
   if (title === undefined) return;
-  const closed = ta.value.slice(pos, pos + 2) === ']]';
+  const closed = ne.textAfter().startsWith(']]');
   closeAc();
-  replaceRange(ta, pos - q.length, pos + (closed ? 2 : 0), title + ']]');
+  ne.replaceNear(q.length, closed ? 2 : 0, title + ']]');
 }
 function closeAc() { if (!ac) return false; ac.node.remove(); ac = null; return true; }
+
+/** Touches traitées avant l'éditeur : liste d'autocomplétion ouverte, ⌘↵ (crée, coche ou décoche la tâche du bloc courant). */
+function noteKey(e: KeyboardEvent): boolean {
+  if (ac) {
+    if (e.key === 'ArrowDown' || e.key === 'ArrowUp') { e.preventDefault(); ac.sel = (ac.sel + (e.key === 'ArrowDown' ? 1 : -1) + ac.items.length) % ac.items.length; paintAc(); return true; }
+    if (e.key === 'Enter' || e.key === 'Tab') { e.preventDefault(); pickAc(ac.sel); return true; }
+  }
+  if (e.isComposing || !ed?.ne || !matches(e, SC.task)) return false;
+  e.preventDefault();
+  const ne = ed.ne, f = ne.state(); if (!f || ne.readOnly()) return true;
+  const doc = structuredClone(ne.doc()), // copie : l'état d'avant reste intact pour l'annulation
+    hit = (list: Block[]): Block | null => { for (const b of list) { if (b.id === f.id) return b; const c = hit(b.children ?? []); if (c) return c; } return null; }, b = hit(doc.blocks);
+  if (!b || b.type === 'code' || b.type === 'divider' || b.type === 'image') return true;
+  if (b.type === 'todo') { if (b.checked) delete b.checked; else b.checked = true; delete b.doing; }
+  else b.type = 'todo';
+  ne.setDoc(doc); ne.restore(f); docChanged(ed.note, ne.doc());
+  return true;
+}
 
 // ---------- Blocs intelligents : tableaux triables et minuteurs ----------
 function sortTable(table: HTMLTableElement, col: number, dir: number) {
@@ -835,9 +747,9 @@ const saveTimers = () => write('carnet.timers', timers);
 const tLeft = (t: TimerState | undefined, dur: number): number => !t || t.dur !== dur ? dur : t.endAt ? Math.max(0, (t.endAt - Date.now()) / 1000) : t.left ?? dur;
 const fmt = (s: number) => { s = Math.ceil(s); const h = Math.floor(s / 3600), m = Math.floor(s % 3600 / 60), x = String(s % 60).padStart(2, '0'); return h ? `${h}:${String(m).padStart(2, '0')}:${x}` : `${m}:${x}`; };
 function paintTimers(): void {
-  if (!ed?.preview) return;
+  if (!ed?.ne) return;
   const id = ed.note.id;
-  for (const node of $$('.timer', ed.preview)) {
+  for (const node of $$('.timer', ed.ne.el)) {
     const dur = num(node, 'dur'), t = timers[`${id}:${node.dataset.timer}`], left = tLeft(t, dur);
     const running = !!(t && t.dur === dur && t.endAt);
     node.classList.toggle('running', running); node.classList.toggle('done', left <= 0);
@@ -879,21 +791,27 @@ function tickTimers() {
 async function toggleTask(n: Note, line: number) {
   await flush(n.id);
   await store.toggleTask(n, line);
-  if (ed?.note === n && ed.ta) { const s = ed.ta.selectionStart, e = ed.ta.selectionEnd, top = ed.ta.scrollTop; ed.ta.value = store.getBody(n) ?? ''; ed.ta.setSelectionRange(s, e); ed.ta.scrollTop = top; renderPreview(); }
+  syncDoc(n); renderPreview();
+}
+
+/** Le texte de la note a changé en dehors de l'éditeur (agent, IA, tâche cochée, synchro) : le body gagne, les blocs sont recalculés. */
+function syncDoc(n: Note): void {
+  const ne = ed?.note === n ? ed.ne : null; if (!ne) return;
+  const body = store.getBody(n) ?? '';
+  if (body === ne.markdown()) return;
+  const f = ne.state(), top = need('.note-scroll').scrollTop;
+  ne.setDoc(blocks.fromMarkdown(body)); ne.restore(f); need('.note-scroll').scrollTop = top;
 }
 
 // Une note modifiée en dehors de l'éditeur (agent, IA, synchro) : on recharge le texte affiché.
 function refreshNote(n: Note) {
-  if (!n || ed?.note !== n || !ed.ta) return;
-  const s = ed.ta.selectionStart, e = ed.ta.selectionEnd, top = ed.ta.scrollTop;
-  ed.ta.value = store.getBody(n) ?? ''; ed.ta.setSelectionRange(s, e); ed.ta.scrollTop = top; renderPreview();
+  if (!n || ed?.note !== n || !ed.ne) return;
+  syncDoc(n); renderPreview();
 }
 function insertBlock(text: string) {
-  if (!ed?.ta) return;
-  const ta = ed.ta, [, le] = lineBounds(ta.value, ta.selectionEnd);
-  const before = ta.value.slice(0, le), lead = !before.trim() ? '' : before.endsWith('\n\n') ? '' : before.endsWith('\n') ? '\n' : '\n\n';
-  replaceRange(ta, le, le, lead + text);
-  if (ui.mode === 'read') setMode('split');
+  const ne = ed?.ne; if (!ne || ne.readOnly()) return;
+  const end = ne.selectionText()?.end;
+  if (end == null) ne.appendEnd(text); else ne.insertAfter(end, text);
 }
 // « #todo » sur une seule ligne : la tâche va dans la liste « Tâches » plutôt que dans une nouvelle note.
 async function captureTodo(text: string) {
@@ -1129,7 +1047,7 @@ function commands() {
     c('Aujourd’hui', 'today', () => setView({ type: 'today' }), SC.today, 'note du jour quotidienne daily'),
     c('Journal des demandes', 'journal', () => setView({ type: 'journal' }), '', 'journal prompts demandes résumé journée claude code historique'),
     c('Projets', 'folder', () => setView({ type: 'projets', project: null }), '', 'dossier dépôt github vscode cockpit'),
-    c('Espace agents', 'board', () => setView({ type: 'workspace' }), SC.workspace, 'agents claude code vues split grille parallèle diffuser'),
+    ...(projectsPage.claudeAvailable() ? [c('Salon en grille', 'board', openSalonGrid, SC.workspace, 'espace agents salon claude code vues split grille parallèle diffuser côte à côte')] : []),
     ...(projectsPage.claudeAvailable() ? [c('Planification', 'today', () => setView({ type: 'planner' }), '', 'planifier file attente cron récurrent nuit fenêtre 5 h quota abonnement agents')] : []),
     ...(commerce.available() ? [c('Boutiques', 'shop', () => setView({ type: 'commerce' }), '', 'shopify boutique e-commerce ventes commandes produits stock chiffres publicité meta facebook marketplace marketing')] : []),
     ...(models.available() ? [c('Modèles locaux', 'cpu', () => setView({ type: 'models' }), '', 'modèle local ollama llama qwen mistral gemma installer télécharger serveur déployer open source')] : []),
@@ -1151,7 +1069,7 @@ function commands() {
     c('Boîte de réception', 'inbox', () => setView({ type: 'inbox' }), '', 'inbox'),
     c('Accueil', 'home', () => setView({ type: 'home' }), '', 'widgets tableau de bord dashboard'),
     c('Demander à l’IA', 'sparkle', askAI, SC.ask, 'claude chatgpt openai assistant question panneau'),
-    ...(store.get(ui.id) ? [c('Améliorer la note avec l’IA', 'sparkle', () => (ed?.ta ? noteai.improve() : hub.askAI('', { improve: true })), '', 'réécrire corriger orthographe clarifier ia')] : []),
+    ...(store.get(ui.id) ? [c('Améliorer la note avec l’IA', 'sparkle', () => (ed?.ne ? noteai.improve() : hub.askAI('', { improve: true })), '', 'réécrire corriger orthographe clarifier ia')] : []),
     c('Automatisations', 'bot', () => setView({ type: 'agents' }), '', 'agents ia automatiser routine planifier déclencheur'),
     c('Nouvelle automatisation', 'bot', () => setView({ type: 'agents' }), '', 'créer agent modèle planifier'),
     c('Réglages : sécurité et chiffrement', 'shield', () => hub.openConnections('coffre'), '', 'sécurité mot de passe face id touch id passkey'),
@@ -1165,9 +1083,6 @@ function commands() {
     c('Corbeille', 'trash', () => setView({ type: 'trash' }), '', 'supprimées'),
     ...(open ? [
       c('Mode focus', 'focus', () => setFocus(!focusMode), SC.focus, 'zen concentration plein écran'),
-      c('Mode : écrire', 'pencil', () => setMode('edit'), '', 'édition éditeur'),
-      c('Mode : côte à côte', 'split', () => setMode('split'), '', 'split aperçu'),
-      c('Mode : lire', 'eye', () => setMode('read'), '', 'lecture aperçu preview'),
       c('Historique des versions', 'history', () => openHistory(n), SC.history, 'diff restaurer version'),
       c('Exporter cette note en Markdown', 'download', () => exportNote(n), '', 'md télécharger'),
       c('Insérer un agent', 'bot', () => insertBlock(hub.AGENT_TEMPLATE), '', 'bloc automatisation'),
@@ -1284,7 +1199,7 @@ function openPalette(prefill = ''): void {
 
 /** Tous les raccourcis, pour la page d'aide. */
 function shortcutRows(): [string, string][] {
-  return [['Palette de commandes', SC.palette], ['Capture rapide', SC.capture], ['Nouvelle note', SC.newNote], ['Aujourd’hui', SC.today], ['Changer de mode (écrire, côte à côte, lire)', SC.mode], ['Mode focus', SC.focus], ['Graphe', SC.graph], ['Historique', SC.history], ['Verrouiller la note chiffrée', SC.lock], ['Barre latérale', SC.sidebar], ['Réglages', SC.settings], ['Tâches', SC.tasks], ['Linear', SC.notifs], ['Demander à l’IA', SC.ask], ['Créer ou cocher une tâche', SC.task], ['Gras / italique', SC.bold], ['Indenter / désindenter', 'tab'], ['Aide et raccourcis', '?'],
+  return [['Palette de commandes', SC.palette], ['Capture rapide', SC.capture], ['Nouvelle note', SC.newNote], ['Aujourd’hui', SC.today], ['Mode focus', SC.focus], ['Graphe', SC.graph], ['Historique', SC.history], ['Verrouiller la note chiffrée', SC.lock], ['Barre latérale', SC.sidebar], ['Réglages', SC.settings], ['Tâches', SC.tasks], ['Linear', SC.notifs], ['Demander à l’IA', SC.ask], ['Créer ou cocher une tâche', SC.task], ['Gras / italique', SC.bold], ['Indenter / désindenter', 'tab'], ['Aide et raccourcis', '?'],
     ...(terminal.available() ? [['Terminaux du projet (dans un projet)', 'mod+j'], ['Agrandir le tiroir de terminaux', 'mod+shift+j']] as [string, string][] : [])];
 }
 function openHelp(): void { void setView({ type: 'help' }); }
@@ -1416,15 +1331,14 @@ async function onClick(e: MouseEvent): Promise<void> {
   if ((x = t.closest('[data-view]'))) { await setView({ type: x.dataset.view ?? 'home' }); return; }
   if ((x = t.closest('[data-open-note]')) && store.get(x.dataset.openNote)) { await openNote(x.dataset.openNote ?? ''); return; }
   if ((x = t.closest('[data-tag]'))) { e.preventDefault(); await setView({ type: 'tag', tag: x.dataset.tag ?? '' }); return; }
-  if ((x = t.closest('.seg [data-mode]'))) { const m = x.dataset.mode; if (m === 'edit' || m === 'split' || m === 'read') setMode(m); return; }
   if ((x = t.closest('#list [data-id], .backlink[data-id]'))) { await openNote(x.dataset.id ?? ''); return; }
   if ((x = t.closest('.wikilink'))) { e.preventDefault(); await openByTitle(x.dataset.link ?? ''); return; }
-  const E = ed; if (!E?.preview || !E.preview.contains(t)) return;
+  const E = ed; if (!E?.ne || !E.ne.el.contains(t)) return;
   if ((x = t.closest('.calc[data-copy]'))) { const v = x.dataset.copy ?? ''; await navigator.clipboard?.writeText(v); toast(`Résultat copié : ${v}`); return; }
   const timer = t.closest('.timer'); if (timer && t.closest('button')) { toggleTimer(timer, !!t.closest('.timer-reset')); return; }
   const th = t.closest<HTMLTableCellElement>('table.sortable th'), table = th?.closest<HTMLTableElement>('table');
   if (th && table) {
-    const i = $$('table.sortable', E.preview).indexOf(table), col = th.cellIndex;
+    const i = $$('table.sortable', E.ne.el).indexOf(table), col = th.cellIndex;
     const dir = th.getAttribute('aria-sort') === 'ascending' ? -1 : 1;
     E.sorts.set(i, { col, dir }); sortTable(table, col, dir);
   }
@@ -1460,7 +1374,7 @@ document.addEventListener('keydown', e => {
   if (matches(e, SC.palette) || (isMac && e.ctrlKey && !e.metaKey && !e.altKey && e.key.toLowerCase() === 'k')) { e.preventDefault(); return openPalette(); }
   if (matches(e, SC.capture)) { e.preventDefault(); return openCapture(); }
   if (matches(e, SC.ask)) { e.preventDefault(); return askAI(); }
-  if (matches(e, SC.workspace)) { e.preventDefault(); return setView({ type: 'workspace' }); }
+  if (matches(e, SC.workspace)) { e.preventDefault(); return openSalonGrid(); }
   if (matches(e, SC.settings)) { e.preventDefault(); return hub.openConnections('coffre'); }
   if (matches(e, SC.tasks)) { e.preventDefault(); return setView({ type: 'tasks' }); }
   if (matches(e, SC.notifs)) { e.preventDefault(); return setView({ type: 'linear' }); }
@@ -1470,7 +1384,7 @@ document.addEventListener('keydown', e => {
   const on = (combo: string, fn: () => unknown): boolean => { if (!matches(e, combo)) return false; e.preventDefault(); void fn(); return true; };
   on(SC.newNote, () => newNote()) || on(SC.today, () => setView({ type: 'today' })) || on(SC.graph, () => setView({ type: 'graph' }))
     || on(SC.sidebar, toggleSidebar)
-    || (open && (on(SC.mode, () => setMode(({ edit: 'split', split: 'read', read: 'edit' } as const)[ui.mode])) || on(SC.focus, () => setFocus(!focusMode)) || on(SC.history, () => openHistory(n))))
+    || (open && (on(SC.focus, () => setFocus(!focusMode)) || on(SC.history, () => openHistory(n))))
     || (n && n.enc && on(SC.lock, () => lockAction(n)));
 });
 
@@ -1601,16 +1515,15 @@ async function start() {
   terminal.init({ ...shared, salonOn: projectsPage.claudeAvailable });
 
   noteai.init({
-    editor: () => (ed && $('.nai') && !ed.note.deletedAt && !store.isLocked(ed.note) ? { note: ed.note, ta: ed.ta } : null),
-    replace: (s, e, t) => { if (ed?.ta) replaceRange(ed.ta, s, e, t); },
+    editor: () => (ed && $('.nai') && !ed.note.deletedAt && !store.isLocked(ed.note) ? { note: ed.note, field: ed.ne } : null),
     flush, openNote: id => void openNote(id), refreshNote,
   });
   hub.init({
     openNote, setView, renderMain, flush, flushAll, refreshNote, capture: quickCapture, crumb,
     theme: () => ui.theme, setTheme, backdrop: () => ui.backdrop, setBackdrop, exportJSON, exportZip, pickFiles: () => need('#file').click(), openHelp,
     refreshPreview: () => renderPreview(), current: () => store.get(ui.id), view: () => ui.view.type, tbLeft,
-    selection: () => { if (!ed?.ta) return null; const { selectionStart: a, selectionEnd: b, value: v } = ed.ta, [ls] = lineBounds(v, a), [, le] = lineBounds(v, b); return { text: a === b ? v.slice(ls, le) : v.slice(a, b), end: le }; },
-    insertAtLineEnd: (pos, text) => { if (ed?.ta) replaceRange(ed.ta, pos, pos, text); },
+    selection: () => ed?.ne?.selectionText() ?? null,
+    insertAtLineEnd: (pos, text) => { ed?.ne?.replace(pos, pos, text); },
   });
   // Plugins optionnels (Spotify, n8n…) : démarrés ici, coffre ouvert, avant que l'adresse de la page ne soit nettoyée.
   plugins.boot({ settings: hub.refreshSettings, note: () => { const n = store.get(ui.id); return n && !n.deletedAt && !store.isLocked(n) ? { title: n.title, body: store.getBody(n) ?? '' } : null; } });

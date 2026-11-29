@@ -14,7 +14,7 @@
 //   hooks/), ~/.claude (sauf réglages, hooks, commandes…), les caches des outils et le trousseau. Hors du dossier
 //   personnel : les dossiers temporaires (/tmp, /var/folders) et /dev seulement ; /Applications, /opt/homebrew,
 //   /usr/local, /Library… sont fermés (pas d'installation globale depuis la bulle).
-// - Supprimer ou installer : confirmé par Touch ID ou mot de passe avant chaque commande (AgentGuard.swift).
+// - Ce qui sort de la bulle (paquet nouveau, sudo, brew, branche distante, push --force…) : confirmé par Touch ID ou mot de passe (AgentGuard.swift) ; le reste passe.
 // - Réseau : ouvert (git push, npm install, gh). Ce qu'il peut envoyer se limite à ce qu'il peut lire.
 // - Vie privée (`privacy`) : ni Apple Events, ni caméra, micro, localisation, presse-papiers, ni préférences et caches
 //   des apps qui gardent ton activité (lus par cfprefsd, hors des règles de fichiers). Chaque règle est vérifiée seule.

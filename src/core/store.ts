@@ -137,7 +137,7 @@ export async function saveNote(n: Note, { version = true } = {}): Promise<void> 
   if (n.enc) {
     const u = unlocked.get(n.id);
     if (u) { rec.enc = n.enc = { salt: n.enc.salt, ...(await cr.encrypt(u.key, u.body)) }; }
-    rec.body = '';
+    rec.body = ''; delete rec.doc; // le document en blocs serait le texte en clair : il n'est jamais écrit pour une note chiffrée
   }
   await db.put('notes', rec);
   if (version) await snapshot(n).catch(console.error);
@@ -283,7 +283,7 @@ export async function encryptNote(n: Note, password: string): Promise<void> {
   await db.delMany('versions', (await db.byIndex<Version>('versions', 'noteId', n.id)).map(v => v.id));
   bursts.delete(n.id); pre.delete(n.id);
   unlocked.set(n.id, { key, body });
-  n.enc = { salt, iv: '', ct: '' }; n.body = '';
+  n.enc = { salt, iv: '', ct: '' }; n.body = ''; delete n.doc;
   await saveNote(n, { version: false });
 }
 
@@ -295,7 +295,7 @@ export async function unlock(n: Note, password: string): Promise<void> {
   emit('unlock', n.id);
 }
 
-export function lock(id: string): void { if (unlocked.delete(id)) { bursts.delete(id); pre.delete(id); emit('lock', id); } }
+export function lock(id: string): void { if (unlocked.delete(id)) { delete notes.get(id)?.doc; bursts.delete(id); pre.delete(id); emit('lock', id); } }
 export function lockAll(): number { const ids = [...unlocked.keys()]; ids.forEach(lock); return ids.length; }
 
 export async function decryptNote(n: Note): Promise<void> {
@@ -319,6 +319,7 @@ export async function importJSON(text: string): Promise<number> {
     if (!isNoteRecord(rec)) continue;
     const cur = notes.get(rec.id);
     if (cur && cur.updated >= rec.updated) continue;
+    if (rec.enc) { delete rec.doc; rec.body = ''; }
     await db.put('notes', rec); count++;
   }
   if (Array.isArray(data.versions)) await db.putMany('versions', (data.versions as Version[]).filter(v => v && typeof v.id === 'string' && typeof v.noteId === 'string'));
@@ -387,7 +388,7 @@ function tomb(id: string): void { const t = tombs(); t[id] = Date.now(); try { l
 
 export const manifest = () => [...notes.values()].map(n => ({ id: n.id, updated: n.updated, deletedAt: n.deletedAt || null }));
 // Enregistrement tel qu'il est stocké : une note chiffrée par mot de passe voyage chiffrée.
-export const record = (id: string): Note | null => { const n = notes.get(id); if (!n) return null; const r = { ...n }; if (r.enc) r.body = ''; return r; };
+export const record = (id: string): Note | null => { const n = notes.get(id); if (!n) return null; const r = { ...n }; if (r.enc) { r.body = ''; delete r.doc; } return r; };
 
 // Applique des notes reçues. Règle : la version la plus récente gagne, mais la version locale
 // écrasée est d'abord rangée dans l'historique — rien n'est perdu en cas d'édition des deux côtés.
@@ -403,7 +404,7 @@ export async function mergeRemote(records: unknown[] = [], remoteTombs: Record<s
       if (!cur.enc && body != null && (body !== rec.body || cur.title !== rec.title)) await db.put('versions', { id: uid(), noteId: cur.id, ts: cur.updated, title: cur.title, body });
       else if (cur.enc && cur.enc.ct && rec.enc?.ct !== cur.enc.ct) await db.put('versions', { id: uid(), noteId: cur.id, ts: cur.updated, title: cur.title, enc: { iv: cur.enc.iv, ct: cur.enc.ct } });
     }
-    const clean = { ...rec }; if (clean.enc) clean.body = '';
+    const clean = { ...rec }; if (clean.enc) { clean.body = ''; delete clean.doc; }
     await db.put('notes', clean); changed++;
   }
   for (const [id, ts] of Object.entries(remoteTombs)) {

@@ -3,6 +3,25 @@
 // la sélection, insérer la réponse dessous, la copier ou continuer l'échange dans le panneau IA.
 // La demande part par `hooks.run` (features/noteai.ts `quick`) : même contexte que le panneau (note, notes du projet).
 
+/** Ce que la bulle attend de l'éditeur de la note (l'éditeur en blocs de features/notes/editor.ts le fournit). */
+export interface SelHost {
+  /** Élément racine de l'éditeur : son parent (positionné) accueille la bulle. */
+  el: HTMLElement;
+  readOnly(): boolean;
+  hasFocus(): boolean;
+  /** Sélection en texte « à plat » (blocs séparés par un saut de ligne). */
+  selection(): { s: number; e: number; text: string } | null;
+  value(): string;
+  /** Copie de la sélection du document, pour retrouver sa position à l'écran (null dans un bloc de code). */
+  range(): Range | null;
+  setSelection(s: number, e: number): void;
+  focus(): void;
+  replace(s: number, e: number, text: string): void;
+  insertAfter(pos: number, md: string): void;
+  replaceAll(md: string): void;
+  appendEnd(md: string): void;
+}
+
 export interface SelAskHooks {
   /** La note peut-elle partir vers l'IA ? (#privé, chiffrée verrouillée : la bulle ne s'affiche pas) */
   enabled: () => boolean;
@@ -12,8 +31,6 @@ export interface SelAskHooks {
   run: (sel: { s: number; e: number; text: string }, prompt: string) => Promise<string>;
   /** Reprendre l'échange dans le panneau IA de la note. */
   more: (sel: { s: number; e: number; text: string }, prompt: string, answer: string) => void;
-  /** Remplace [start, end[ en gardant l'historique d'annulation de l'éditeur (`replaceRange` d'app.ts). */
-  replace: (start: number, end: number, text: string) => void;
 }
 
 const MIN = 3; // en dessous, ce n'est pas un passage
@@ -28,44 +45,42 @@ const QUICK: [string, string][] = [
 const esc = (s: string) => s.replace(/[&<>"]/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' })[c]!);
 const SPARK = '<svg class="sa-ic" viewBox="0 0 16 16" width="14" height="14" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M7 2l1.2 3.3 3.3 1.2-3.3 1.2L7 11 5.8 7.7 2.5 6.5l3.3-1.2zM12.5 10l.5 1.5 1.5.5-1.5.5-.5 1.5-.5-1.5-1.5-.5 1.5-.5z"/></svg>';
 
-export function attach(ta: HTMLTextAreaElement, hooks: SelAskHooks) {
-  if (!ta?.parentElement) return;
-  const host = ta.parentElement, box = document.createElement('div');
+export function attach(field: SelHost, hooks: SelAskHooks) {
+  const host = field.el.parentElement;
+  if (!host) return;
+  const box = document.createElement('div');
   box.className = 'selask'; box.hidden = true;
   box.setAttribute('role', 'dialog'); box.setAttribute('aria-label', 'Demander à l’IA');
   host.append(box);
 
-  const mirror = document.createElement('div'), mark = document.createElement('span');
-  mark.textContent = '​';
   let range = { s: 0, e: 0 }, text = '', open = false, busy = false, token = 0, answer = '', frame = 0;
+  // Position de la sélection à l'écran : un Range gardé tant que la bulle est ouverte, sinon le dernier rectangle connu.
+  let dom: Range | null = null, last = { x: 0, top: 0, bottom: 0, x2: 0, top2: 0, bottom2: 0 };
   const input = () => box.querySelector<HTMLInputElement>('.sa-in');
 
-  function close() { token++; open = busy = false; answer = ''; box.hidden = true; box.innerHTML = ''; box.classList.remove('wide'); }
+  function close() { token++; open = busy = false; answer = ''; box.hidden = true; box.innerHTML = ''; box.classList.remove('wide'); dom = null; }
 
-  // Position, dans le parent du champ, du point `pos` du texte (même double invisible que caret.ts).
-  function pointAt(pos: number) {
-    const cs = getComputedStyle(ta);
-    for (const p of ['fontFamily', 'fontSize', 'fontWeight', 'letterSpacing', 'paddingTop', 'paddingRight', 'paddingBottom', 'paddingLeft', 'tabSize', 'lineHeight'] as const) mirror.style[p] = cs[p];
-    Object.assign(mirror.style, { position: 'absolute', visibility: 'hidden', pointerEvents: 'none', whiteSpace: 'pre-wrap', overflowWrap: 'break-word', boxSizing: 'border-box', width: ta.clientWidth + 'px', top: 0, left: 0 });
-    mirror.textContent = ta.value.slice(0, pos);
-    mirror.append(mark);
-    host.append(mirror);
-    const lh = parseFloat(cs.lineHeight) || parseFloat(cs.fontSize) * 1.5, top = mark.offsetTop - ta.scrollTop;
-    const pt = { x: mark.offsetLeft - ta.scrollLeft + ta.offsetLeft, top: top + ta.offsetTop, bottom: top + ta.offsetTop + lh, inView: top > -lh && top < ta.clientHeight };
-    mirror.remove();
-    return pt;
+  /** Rectangles du début et de la fin de la sélection, en pixels de la fenêtre. */
+  function rects() {
+    const r = dom?.getClientRects();
+    if (r && r.length) {
+      const a = r[0], z = r[r.length - 1];
+      last = { x: a.left, top: a.top, bottom: a.bottom, x2: z.right, top2: z.top, bottom2: z.bottom };
+    }
+    return last;
   }
 
   function place() {
     if (!open) return;
-    const end = pointAt(range.e), start = pointAt(range.s);
-    if (!end.inView && !start.inView && !busy && !answer) { close(); return; } // sélection sortie de la zone visible
-    const w = box.offsetWidth, h = box.offsetHeight, maxX = host.clientWidth - w - 8;
-    const x = Math.max(8, Math.min(end.x - 24, maxX));
-    // Sous la sélection, ou au-dessus s'il n'y a pas la place en bas.
-    const below = end.bottom + 6, above = start.top - h - 6;
-    const y = below + h > host.clientHeight - 4 && above > 4 ? above : Math.max(4, Math.min(below, host.clientHeight - h - 4));
-    box.style.transform = `translate(${Math.round(x)}px,${Math.round(y)}px)`;
+    const k = rects(), hr = host!.getBoundingClientRect(), st = host!.scrollTop;
+    const inView = k.bottom2 > hr.top && k.top2 < hr.bottom;
+    if (!inView && !busy && !answer) { close(); return; } // sélection sortie de la zone visible
+    const w = box.offsetWidth, h = box.offsetHeight, maxX = host!.clientWidth - w - 8;
+    const x = Math.max(8, Math.min(k.x2 - hr.left - 24, maxX));
+    // Sous la sélection, ou au-dessus s'il n'y a pas la place en bas ; en pixels du contenu défilant du parent.
+    const below = k.bottom2 - hr.top + 6, above = k.top - hr.top - h - 6;
+    const y = below + h > host!.clientHeight - 4 && above > 4 ? above : Math.max(4, Math.min(below, host!.clientHeight - h - 4));
+    box.style.transform = `translate(${Math.round(x)}px,${Math.round(y + st)}px)`;
   }
 
   function show() {
@@ -79,20 +94,24 @@ export function attach(ta: HTMLTextAreaElement, hooks: SelAskHooks) {
     place();
   }
 
-  function grab() { range = { s: ta.selectionStart, e: ta.selectionEnd }; text = ta.value.slice(range.s, range.e); }
+  function grab(sel: { s: number; e: number; text: string }) {
+    range = { s: sel.s, e: sel.e }; text = sel.text;
+    dom = field.range();
+    if (!dom) { const a = document.activeElement?.getBoundingClientRect(); if (a) last = { x: a.left, top: a.top, bottom: a.top + 20, x2: a.left + 40, top2: a.top, bottom2: a.top + 20 }; }
+  }
 
   function sync() {
     frame = 0;
     if (busy || answer || (open && document.activeElement === input())) return; // on est en train de s'en servir
-    const len = ta.selectionEnd - ta.selectionStart;
-    if (ta.readOnly || !hooks.enabled() || document.activeElement !== ta || len < MIN || !ta.value.slice(ta.selectionStart, ta.selectionEnd).trim()) { if (open) close(); return; }
-    const same = open && range.s === ta.selectionStart && range.e === ta.selectionEnd;
-    grab();
+    const sel = field.selection();
+    if (field.readOnly() || !hooks.enabled() || !field.hasFocus() || !sel || sel.e - sel.s < MIN || !sel.text.trim()) { if (open) close(); return; }
+    const same = open && range.s === sel.s && range.e === sel.e;
+    grab(sel);
     if (!same) { if (open) place(); else show(); }
   }
   const soon = () => { if (!frame) frame = requestAnimationFrame(sync); };
 
-  const changed = () => ta.value.slice(range.s, range.e) !== text;
+  const changed = () => field.value().slice(range.s, range.e) !== text;
 
   async function ask(instruction: string) {
     instruction = instruction.trim();
@@ -130,12 +149,12 @@ export function attach(ta: HTMLTextAreaElement, hooks: SelAskHooks) {
     if (changed()) { const a = answer; showError('Le texte a changé depuis la sélection : la réponse n’a pas été insérée.'); answer = a; return; }
     const out = answer, { s, e } = range;
     close();
-    if (kind === 'replace') { hooks.replace(s, e, out); ta.setSelectionRange(s, s + out.length); }
-    else { const sep = '\n\n'; hooks.replace(e, e, sep + out); ta.setSelectionRange(e + sep.length, e + sep.length + out.length); }
-    ta.focus();
+    if (kind === 'replace') { field.replace(s, e, out); field.setSelection(s, s + out.length); }
+    else field.insertAfter(e, out);
+    field.focus();
   }
-  function reselect() { close(); ta.focus(); ta.setSelectionRange(range.s, range.e); show(); input()?.focus(); }
-  function dismiss() { close(); ta.focus(); ta.setSelectionRange(range.e, range.e); }
+  function reselect() { close(); field.focus(); field.setSelection(range.s, range.e); const sel = field.selection(); if (sel) grab(sel); show(); input()?.focus(); }
+  function dismiss() { close(); field.focus(); field.setSelection(range.e, range.e); }
 
   // Un clic dans la bulle (hors champ) ne doit pas retirer le focus ni la sélection du texte.
   box.addEventListener('mousedown', e => { if (!(e.target as HTMLElement).closest('input, .sa-ans')) e.preventDefault(); });
@@ -158,20 +177,21 @@ export function attach(ta: HTMLTextAreaElement, hooks: SelAskHooks) {
     else if (e.key === 'Enter' && (e.metaKey || e.ctrlKey) && answer) { e.preventDefault(); apply('replace'); }
   });
 
-  ta.addEventListener('mouseup', soon);
-  ta.addEventListener('keyup', e => { if (e.key === 'Escape') { if (open && !busy) close(); } else soon(); });
-  ta.addEventListener('input', () => { if (open && !busy && !answer) close(); });
-  ta.addEventListener('scroll', () => { if (open) place(); });
-  ta.addEventListener('blur', () => setTimeout(() => { if (open && !busy && !answer && !box.contains(document.activeElement)) close(); }, 150));
-  new ResizeObserver(() => { if (open) place(); }).observe(ta);
+  const el = field.el;
+  el.addEventListener('mouseup', soon);
+  el.addEventListener('keyup', e => { if (e.key === 'Escape') { if (open && !busy) close(); } else soon(); });
+  el.addEventListener('input', () => { if (open && !busy && !answer) close(); });
+  host.addEventListener('scroll', () => { if (open) place(); }, true);
+  el.addEventListener('focusout', () => setTimeout(() => { if (open && !busy && !answer && !box.contains(document.activeElement) && !field.hasFocus()) close(); }, 150));
+  new ResizeObserver(() => { if (open) place(); }).observe(el);
   // Sélection au doigt (iPhone) ou au clavier : pas de mouseup, on suit `selectionchange`, une fois la sélection posée.
   let settle = 0;
   document.addEventListener('selectionchange', function onSel() {
-    if (!ta.isConnected) return document.removeEventListener('selectionchange', onSel);
-    if (document.activeElement === ta) { clearTimeout(settle); settle = window.setTimeout(soon, 350); }
+    if (!el.isConnected) return document.removeEventListener('selectionchange', onSel);
+    if (field.hasFocus()) { clearTimeout(settle); settle = window.setTimeout(soon, 350); }
   });
   document.addEventListener('mousedown', function onDown(e) {
-    if (!ta.isConnected) return document.removeEventListener('mousedown', onDown); // le champ a été remplacé
-    if (open && !busy && !box.contains(e.target as Node) && e.target !== ta) close();
+    if (!el.isConnected) return document.removeEventListener('mousedown', onDown); // l'éditeur a été remplacé
+    if (open && !busy && !box.contains(e.target as Node) && !el.contains(e.target as Node)) close();
   });
 }

@@ -25,8 +25,9 @@ function parts(text: string): number {
   return chained;
 }
 
-/** Spécialistes utiles pour cette consigne, dans l'ordre où ils interviennent. `mode` : 'edit' (Modifier) ou 'read' (Analyser). */
-export function pick(prompt: string, mode: string): Role[] {
+/** Spécialistes utiles pour cette consigne, dans l'ordre où ils interviennent. `mode` : 'edit' (Modifier) ou 'read' (Analyser).
+ *  `commands` : les commandes sont permises ; en mode Modifier, une équipe a alors toujours un testeur (seul à avoir Bash). */
+export function pick(prompt: string, mode: string, commands = true): Role[] {
   const text = prompt.trim();
   const edit = mode !== 'read', ui = edit && uiTask(text) === 2;
   if (text.length < SHORT && !TESTS.test(plain(text)) && !ui) return [];
@@ -37,8 +38,9 @@ export function pick(prompt: string, mode: string): Role[] {
   // Interface complexe : un designer, sur le modèle requis (`uiModel()` d'autopick.ts), puis un regard neuf sur le résultat.
   if (ui) out.push('designer');
   if (edit && (n >= 2 || text.length >= LONG || ui)) out.push('relecteur');
-  if (edit && TESTS.test(t)) out.push('testeur');
   if (edit && DOCS.test(t)) out.push('redacteur');
   if (edit && n >= 3) out.push('integrateur');
+  // Le testeur passe en dernier, une fois tout rendu. Sans commandes permises il n'aurait pas de Bash : le principal teste alors lui-même.
+  if (edit && commands) out.push('testeur');
   return out;
 }

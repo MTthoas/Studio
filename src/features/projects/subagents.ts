@@ -24,8 +24,8 @@ export const PRESETS: [label: string, m: Member][] = [
     description: 'Relit les changements une fois le travail fini : bugs, cas oubliés, régressions, conventions du dépôt.',
     prompt: 'Tu relis le travail de l’agent principal d’un œil neuf. Lis les fichiers modifiés qu’il t’indique et ce dont ils dépendent. Rends une liste courte, du plus grave au moins grave : le problème, où (chemin:ligne), la correction proposée. Ne signale que ce dont tu es sûr ; s’il n’y a rien à redire, dis-le en une ligne.' }],
   ['Testeur', { name: 'testeur', model: '', access: 'all',
-    description: 'Écrit ou complète les tests d’un changement, et les lance quand les commandes sont permises.',
-    prompt: 'Tu écris les tests du changement que l’agent principal te décrit, dans le style des tests existants du dépôt. Ne touche qu’aux fichiers de test. Rends : les fichiers créés ou modifiés, ce que chaque test vérifie, et le résultat si tu as pu les lancer.' }],
+    description: 'Une fois tout rendu, lance les tests et le build du changement et signale OK ou KO, sans rien corriger. Seul sous-agent à avoir un terminal.',
+    prompt: 'Tu lances les tests et le build du changement que l’agent principal te décrit dans son brief (but, fichiers modifiés, commandes, fiche de contexte à lire). Lance les commandes indiquées, au plus ciblé. Tu ne corriges rien et ne modifies aucun fichier source : tu signales. Rends OK ou KO ; par échec, fichier:ligne et 3 lignes d’erreur, 20 lignes au plus.' }],
   ['Intégrateur', { name: 'integrateur', model: '', access: 'all',
     description: 'Après une vague de sous-agents : assemble leurs parties, réconcilie les contrats du tableau d’équipe, corrige les raccords.',
     prompt: 'Tu intègres le travail de plusieurs sous-agents. Lis d’abord tout le tableau d’équipe (plan, contrats, notes de chacun), puis les fichiers modifiés. Corrige les raccords : noms, signatures, imports et formats qui ne concordent pas, en suivant les contrats du plan. Ne réécris pas ce qui marche. Rends la liste des raccords corrigés (chemin:ligne) et ce qui reste incohérent.' }],
@@ -48,14 +48,15 @@ export const HINT = 'Sous-agents : Claude confie de lui-même des parties de la 
 let created: string[] = [];
 export const lastCreated = (): string[] => [...created];
 
-/** Ce qui part avec la consigne ; `undefined` quand les sous-agents sont coupés. Avec `auto`, les spécialistes utiles
+/** Ce qui part avec la consigne ; `undefined` quand les sous-agents sont coupés. `commands` : la case « Commandes » est cochée
+ *  (sans elle, pas de testeur ajouté d'office : il n'aurait pas de terminal). Avec `auto`, les spécialistes utiles
  *  à la consigne qui manquent à l'équipe du projet y sont ajoutés d'abord : ils y restent, modifiables dans la fenêtre. */
-export function body(pid: string, prompt = '', mode = 'edit'): Record<string, unknown> | undefined {
+export function body(pid: string, prompt = '', mode = 'edit', commands = true): Record<string, unknown> | undefined {
   created = [];
   const t = saved.team(pid);
   if (!t.on) return undefined;
   if (t.auto && prompt.trim()) {
-    for (const role of pick(prompt, mode)) {
+    for (const role of pick(prompt, mode, commands)) {
       const preset = PRESETS.find(([, m]) => m.name === role)?.[1];
       if (!preset || t.members.length >= saved.TEAM_SIZE || t.members.some(m => m.name === preset.name)) continue;
       // Le modèle d'un spécialiste créé d'office suit le routage de l'orchestrateur (fenêtre « Auto » du Salon) : niveau
@@ -92,7 +93,7 @@ export function edit(pid: string): Promise<boolean> {
       <div class="ag-seg sa-seg" role="radiogroup" aria-label="Sous-agents"><label><input type="radio" name="on" value="1"${t.on ? ' checked' : ''}><span>${icon('sparkle')}Automatiques</span></label><label><input type="radio" name="on" value=""${t.on ? '' : ' checked'}><span>${icon('stop')}Coupés</span></label></div>
       <div data-body>
         <label class="ag-check sa-auto"><input type="checkbox" name="auto"${t.auto ? ' checked' : ''}><span>Créer les spécialistes utiles selon la consigne</span></label>
-        <p class="sa-note">Une consigne longue, en plusieurs parties ou qui parle de tests ou de documentation ajoute un explorateur, un relecteur, un testeur, un rédacteur ou un intégrateur à l’équipe du projet. Ils y restent, tu peux les modifier ou les retirer.</p>
+        <p class="sa-note">Une consigne longue, en plusieurs parties ou qui parle de tests ou de documentation ajoute un explorateur, un relecteur, un rédacteur ou un intégrateur à l’équipe du projet ; en mode Modifier avec commandes permises, un testeur s’y ajoute toujours. Ils y restent, tu peux les modifier ou les retirer.</p>
         <div class="sa-row">
           <label class="sa-field"><span>En parallèle, au plus</span><select class="field" name="max">${Array.from({ length: saved.TEAM_PARALLEL }, (_, i) => `<option${i + 1 === t.max ? ' selected' : ''}>${i + 1}</option>`).join('')}</select></label>
           <label class="sa-field"><span>Modèle par défaut des sous-agents</span><select class="field" name="model" title="Un modèle plus léger pour les sous-agents économise ton abonnement">${options(MODELS, t.model)}</select></label>
