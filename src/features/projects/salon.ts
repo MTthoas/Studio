@@ -1145,7 +1145,7 @@ function tabsHTML(t: Thread, d: Detail | undefined, crew: Crew, shots: number): 
   const tab = (v: ColTab, label: string, extra = ''): string => `<button type="button" role="tab" data-sl="ctab" data-v="${v}" aria-selected="${colTab === v}">${label}${extra}</button>`;
   const work = t.group === 'work', faces = [crew.main, ...crew.subs.values()].slice(0, 4).map(w => face(w, work ? 'work' : 'idle')).join('');
   const big = colTab !== 'team' ? `<button type="button" class="icon-btn sl-wide" data-sl="wide" aria-pressed="${wide}" title="${wide ? 'Réduire (Échap)' : 'Agrandir par-dessus la discussion'}" aria-label="${wide ? 'Réduire' : 'Agrandir'}">${icon(wide ? 'x' : 'focus')}</button>` : '';
-  return `<div class="sl-ctabs-row" role="tablist" aria-label="Colonne de droite">${tab('team', 'Team')}${tab('code', 'Code', n > 0 ? `<span>${n}</span>` : '')}${tab('look', 'Aperçu', shots ? `<span>${shots}</span>` : '')}${tab('office', 'Bureau')}</div><span class="sl-cfaces" aria-hidden="true">${colTab === 'team' ? '' : faces}</span>${big}`;
+  return `<div class="sl-ctabs-row" role="tablist" aria-label="Colonne de droite">${tab('team', 'Team')}${tab('code', 'Code', n > 0 ? `<span>${n}</span>` : '')}${tab('look', 'Aperçu', shots ? `<span>${shots}</span>` : '')}${tab('office', 'Bureau')}</div><span class="sl-cfaces" aria-hidden="true">${colTab === 'team' || colTab === 'office' ? '' : faces}</span>${big}`;
 }
 // Seul le chrono tourne, une fois par seconde : et seulement colonne visible, fenêtre au premier plan, agent au travail.
 let techTimer: ReturnType<typeof setInterval> | undefined;

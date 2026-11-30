@@ -1,79 +1,106 @@
-// Le Bureau : un open-space 2D vu de dessus, en pixel art, où les agents d'un fil (des chats) travaillent.
+// Le Bureau : un open-space en 3D isométrique (2.5D) où les agents d'un fil (des chats) travaillent.
 // Monde à part : couleurs fixes, indépendantes du thème ; seul le cadre (.of-*, css/office.css) suit l'app.
-// La scène logique fait 384×224 : elle est dessinée à 1:1 dans un tampon puis agrandie d'un facteur entier
-// (pixels nets) ; noms et bulles sont écrits par-dessus, à la résolution de l'écran.
-// mount(host, get, onPick) lit get() toutes les ~300 ms et anime les transitions : chaque état a sa place
-// (type/read → bureau, test → labo, handoff → feuille portée au bureau de `to`, wait → panneau « ? »,
-// idle → café ou plante, done → canapé). Mouvement réduit (préférence système ou data-motion="off") :
-// téléportation, pas de nuages, une image par seconde. Pause quand la scène est cachée.
+// La scène logique fait 390×268 (dalles de 32×16, pièce de 13×10 dalles) ; elle est dessinée en vectoriel à la
+// résolution de l'écran (décor fixe mis en cache), noms et bulles par-dessus, écartés pour ne jamais se chevaucher.
+// Zones, du fond vers l'entrée : café et fenêtres au mur de droite, labo de tests (écran CI) au fond à droite,
+// plan au mur de gauche, postes au centre, salon (canapé) devant à droite, accueil du portier près de la porte.
+// mount(host, get, onPick) lit get() toutes les ~200 ms et anime les transitions : chaque état a sa place
+// (type/read → poste, test → labo, handoff → feuille portée au poste de `to`, wait → pancarte « ? » au poste,
+// idle → café, fenêtre ou plante, done → canapé). Allées : CL et CR (chemins en L, avec accélération et freinage).
+// Mouvement réduit (préférence système ou data-motion="off") : téléportation, ni nuages ni particules, une image
+// par seconde. Pause quand la scène est cachée.
 import { t as tr } from '../../ui/i18n.ts';
 
 export interface OfficeAgent { id: string; name: string; role: string; color: string; state: 'type' | 'read' | 'test' | 'handoff' | 'wait' | 'idle' | 'done'; file?: string; to?: string; text?: string }
 export interface OfficeState { lead: OfficeAgent; subs: OfficeAgent[]; plan: { done: number; total: number }; waitingYou: boolean; porter: { text: string; to?: string } | null }
 
-const W = 384, H = 224;
-const CORR = 166; // allée verticale entre les bureaux (à gauche) et la pièce commune (à droite)
-const SPEED = 44; // px logiques par seconde
+const W = 390, H = 268;
+const U = 13, V = 10;          // pièce, en dalles : u le long du mur de droite, v le long du mur de gauche
+const HW = 16, HH = 8;         // demi-dalle à l'écran
+const WALL = 66, TH = 0.3;     // hauteur et épaisseur des murs
+const OX = V * HW + 11, OY = WALL + 8; // cadrage serré : la pièce occupe toute la largeur
+const CL = 2.75, CR = 10.85;   // allées : entre l'espace plan et les postes, entre les postes et le salon
+const SPEED = 5;               // dalles par seconde, en vitesse de croisière
+const SEAT = 9;                // hauteur de l'assise des chaises
 type St = OfficeAgent['state'];
-type Pt = { x: number; y: number };
-type Face = 'up' | 'down' | 'left' | 'right';
-type Pose = 'walk' | 'sit' | 'stand' | 'nap' | 'sign' | 'yarn' | 'lab' | 'coffee' | 'plant' | 'board';
-interface Goal { key: string; x: number; y: number; pose: Pose; face: Face }
-interface Pal { c: string; d: string; l: string }
-interface Desk { x: number; y: number; w: number; seat: Pt }
+type Pt = { u: number; v: number };
+type Face = 'pu' | 'pv' | 'nu' | 'nv'; // vers +u (bas-droite), +v (bas-gauche), -u (haut-gauche), -v (haut-droite)
+type Pose = 'walk' | 'sit' | 'stand' | 'nap' | 'sign' | 'lab' | 'coffee' | 'plant' | 'board' | 'window';
+interface Goal { key: string; u: number; v: number; pose: Pose; face: Face }
+interface Pal { c: string; d: string; l: string; b: string }
+interface Desk { u: number; v: number; seat: Pt }
 interface Errand { kind: 'handoff' | 'board' | 'lab'; phase: 0 | 1; t: number; to: string }
 interface Cat {
   id: string; name: string; role: string; color: string; pal: Pal; seed: number;
-  x: number; y: number; path: Pt[]; face: Face; pose: Pose; goal: Goal | null; step: number;
+  u: number; v: number; path: Pt[]; trav: number; face: Face; pose: Pose; goal: Goal | null; step: number; land: number; hl: number;
   state: St; file: string; text: string; to: string; desk: number;
-  bubble: string; bt: number; mark: '' | 'ok' | 'ko'; mt: number; got: number; carry: boolean; errand: Errand | null;
+  bubble: string; bt: number; b0: number; mark: '' | 'ok' | 'ko'; mt: number; got: number; carry: boolean; errand: Errand | null;
 }
 interface Mail { phase: 0 | 1 | 2; t: number; text: string; to: string }
+interface Fx { x: number; y: number; vx: number; vy: number; life: number; max: number; c: string; r: number }
+interface Hop { x: number; y: number; to: string; t: number; dur: number; plane: boolean }
+interface Box { x: number; y: number; w: number; h: number }
 
-const BOARD: Pt = { x: 205, y: 58 };
-const COFFEE: Pt[] = [{ x: 256, y: 68 }, { x: 274, y: 70 }];
-const LAB: Pt[] = [{ x: 310, y: 94 }, { x: 328, y: 94 }, { x: 346, y: 94 }];
-const SOFA: Pt[] = [{ x: 312, y: 186 }, { x: 327, y: 186 }, { x: 341, y: 186 }];
-const PLANT: Pt = { x: 352, y: 130 };
-const YARN: Pt = { x: 184, y: 194 };
-const DOOR: Pt = { x: 207, y: 228 };
-const PORTER: Pt = { x: 238, y: 199 };
-const PLANTS: Pt[] = [{ x: 366, y: 112 }, { x: 282, y: 194 }, { x: 150, y: 198 }];
-const WINDOWS = [14, 60, 106];
+const DOOR: Pt = { u: 0.45, v: 8.65 };
+const PORTER: Pt = { u: 0.55, v: 7.0 };
+const BOARD: Pt = { u: 0.95, v: 3.6 };
+const COFFEE: Pt[] = [{ u: 1.15, v: 1.55 }, { u: 2.2, v: 1.55 }];
+const WINDOW: Pt[] = [{ u: 4.6, v: 1.5 }, { u: 7.2, v: 1.5 }];
+const LAB: Pt[] = [{ u: 9.7, v: 1.6 }, { u: 10.8, v: 1.6 }, { u: 11.9, v: 1.6 }];
+const SOFA: Pt[] = [{ u: 11.95, v: 5.2 }, { u: 11.95, v: 6.25 }, { u: 11.95, v: 7.3 }];
+const RUG: Pt[] = [{ u: 11.4, v: 8.45 }, { u: 12.25, v: 8.45 }, { u: 11.4, v: 9.3 }, { u: 12.25, v: 9.3 }, { u: 11.45, v: 3.75 }, { u: 12.3, v: 3.75 }];
+const PLANT: Pt = { u: 11.6, v: 2.75 };
+const PLANTS: [number, number, number][] = [[12.45, 2.55, 1.15], [0.45, 5.75, 0.85], [8.65, 0.45, 1]];
+const WINS: [number, number][] = [[3.7, 5.5], [6.3, 8.1]];
 const SPARE = ['#f0a15e', '#7fd0a8', '#ef8fc0', '#6fd3d0', '#b9a3f0', '#f0d36f', '#8fb8f0', '#e88a7a'];
-const INK = '#231d2c', PAPER = '#fffdf8', PINK = '#f2a7b5';
-
-const GLYPH: Record<string, string> = {
-  '0': '111101101101111', '1': '010110010010111', '2': '111001111100111', '3': '111001111001111', '4': '101101111001001',
-  '5': '111100111001111', '6': '111100111101111', '7': '111001010010010', '8': '111101111101111', '9': '111101111001111',
-  '/': '001001010100100', '?': '111001011000010', '!': '010010010000010', 'z': '000111010100111',
-};
+const INK = '#2a2433', PAPER = '#fffdf8', PINK = '#f4a3b4';
+const DOT: Record<St, string> = { type: '#5aa9f0', read: '#57c79a', test: '#f0b341', handoff: '#b48cf0', wait: '#f0844b', idle: '#a7a1b3', done: '#8fbf9a' };
+const SANS = 'ui-sans-serif, system-ui, -apple-system, "Segoe UI", sans-serif';
+const MONO = 'ui-monospace, "SF Mono", Menlo, monospace';
 
 const hashStr = (s: string): number => { let h = 2166136261; for (let i = 0; i < s.length; i++) h = Math.imul(h ^ s.charCodeAt(i), 16777619); return h >>> 0; };
 const rnd = (n: number): number => ((Math.imul(n + 0x9e37, 2654435761) >>> 0) % 1000) / 1000;
-const near = (a: Pt, b: Pt): boolean => Math.abs(a.x - b.x) < 0.5 && Math.abs(a.y - b.y) < 0.5;
-const slot = (list: Pt[], i: number): Pt => { const p = list[i % list.length]; return { x: p.x, y: p.y + 12 * Math.floor(i / list.length) }; };
+const near = (a: Pt, b: Pt): boolean => Math.abs(a.u - b.u) < 0.02 && Math.abs(a.v - b.v) < 0.02;
+const slot = (list: Pt[], i: number): Pt => { const p = list[i % list.length]; return { u: p.u, v: p.v + 0.8 * Math.floor(i / list.length) }; };
 const tpl = (key: string, ...v: string[]): string => tr(key).replace(/\{(\d)\}/g, (_, i: string) => v[Number(i)] ?? '');
 const short = (f: string): string => f.split('/').filter(Boolean).slice(-2).join('/') || f;
+const X = (u: number, v: number): number => OX + (u - v) * HW;
+const Y = (u: number, v: number, z = 0): number => OY + (u + v) * HH - z;
+const ease = (k: number): number => k < 0 ? 0 : k > 1 ? 1 : k * k * (3 - 2 * k);
 
-/** Bureaux en rangées : 2×2 jusqu'à 4 chats, 3×2 jusqu'à 6, 3×3 jusqu'à 9. */
+const tones = new Map<string, string>();
+/** Éclaircit (k > 0) ou assombrit (k < 0) une couleur #rrggbb. */
+function tone(hex: string, k: number): string {
+  const key = hex + k;
+  let s = tones.get(key);
+  if (!s) {
+    const n = parseInt(hex.slice(1), 16), to = k > 0 ? [255, 255, 255] : [28, 20, 38], a = Math.abs(k);
+    s = `rgb(${[n >> 16 & 255, n >> 8 & 255, n & 255].map((c, i) => Math.round(c + (to[i] - c) * a)).join(',')})`;
+    tones.set(key, s);
+  }
+  return s;
+}
+
+/** Postes en rangées : 2×2 jusqu'à 4 chats, 3×2 jusqu'à 6, 3×3 jusqu'à 9. L'écran est au fond, la chaise devant. */
 function layout(n: number): Desk[] {
-  const cols = n <= 4 ? 2 : 3, rows = n <= 6 ? 2 : 3, w = cols === 2 ? 46 : 40;
-  const xs = cols === 2 ? [14, 90] : [8, 58, 108], ys = rows === 2 ? [72, 140] : [60, 106, 152], sy = rows === 2 ? 27 : 25;
+  const cols = n <= 4 ? [3.7, 6.7] : [3.3, 5.8, 8.3];
+  const rows = n <= 6 ? [2.6, 5.7] : [2.3, 4.75, 7.2];
   const out: Desk[] = [];
-  for (const y of ys) for (const x of xs) out.push({ x, y, w, seat: { x: x + (w >> 1), y: y + sy } });
+  for (const v of rows) for (const u of cols) out.push({ u, v, seat: { u: u + 1, v: v + 1.35 } });
   return out;
 }
 
-/** Chemin en L par l'allée : les bureaux ne se traversent pas, la paillasse du labo non plus. */
-function route(from: Pt, to: Pt): Pt[] {
-  if (near(from, to)) return [];
+/** Chemin en L par l'allée la plus proche : les postes ne se traversent pas. Le long du mur du fond, tout droit. */
+function route(a: Pt, b: Pt): Pt[] {
+  if (near(a, b)) return [];
   const pts: Pt[] = [];
-  if (Math.abs(from.y - to.y) < 2) pts.push({ x: to.x, y: from.y });
-  else if (from.x < CORR || to.x < CORR) pts.push({ x: CORR, y: from.y }, { x: CORR, y: to.y });
-  else pts.push(from.y > to.y ? { x: to.x, y: from.y } : { x: from.x, y: to.y });
-  pts.push({ x: to.x, y: to.y });
-  return pts.filter((p, i) => !near(p, i ? pts[i - 1] : from));
+  if (Math.abs(a.v - b.v) < 0.05 || (Math.abs(a.v - b.v) < 0.3 && Math.max(a.v, b.v) < 2.1)) pts.push({ u: b.u, v: a.v });
+  else {
+    const c = Math.abs(a.u - CL) + Math.abs(b.u - CL) <= Math.abs(a.u - CR) + Math.abs(b.u - CR) ? CL : CR;
+    pts.push({ u: c, v: a.v }, { u: c, v: b.v });
+  }
+  pts.push({ u: b.u, v: b.v });
+  return pts.filter((p, i) => !near(p, i ? pts[i - 1] : a));
 }
 
 export function mount(host: HTMLElement, get: () => OfficeState, onPick?: (id: string) => void): () => void {
@@ -84,68 +111,89 @@ export function mount(host: HTMLElement, get: () => OfficeState, onPick?: (id: s
   cv.setAttribute('aria-label', tr('Bureau des agents'));
   const sr = document.createElement('span'); sr.className = 'of-sr'; sr.setAttribute('aria-live', 'polite');
   box.append(cv, sr); host.append(box);
-  const g = cv.getContext('2d');
-  const buf = document.createElement('canvas'); buf.width = W; buf.height = H;
-  const b = buf.getContext('2d');
+  const g0 = cv.getContext('2d');
   const bg = document.createElement('canvas'); bg.width = W; bg.height = H;
-  if (!g || !b) { box.remove(); return () => {}; }
+  const bx0 = bg.getContext('2d');
+  if (!g0 || !bx0) { box.remove(); return () => {}; }
+  const g: CanvasRenderingContext2D = g0, bgx: CanvasRenderingContext2D = bx0;
+  let cx: CanvasRenderingContext2D = g; // contexte courant des aides de dessin
 
-  const R = (x: number, y: number, w: number, h: number, c: string): void => { b.fillStyle = c; b.fillRect(Math.round(x), Math.round(y), w, h); };
-  const glyphs = (s: string, x: number, y: number, c: string): void => {
-    let cx = Math.round(x);
-    for (const ch of s) {
-      const gl = GLYPH[ch];
-      if (gl) for (let i = 0; i < 15; i++) if (gl[i] === '1') R(cx + (i % 3), y + Math.floor(i / 3), 1, 1, c);
-      cx += 4;
-    }
+  // ---- aides de dessin (unités logiques) ----
+  const P = (u: number, v: number, z = 0): [number, number] => [X(u, v), Y(u, v, z)];
+  function poly(pts: number[], fill: string | CanvasGradient): void {
+    cx.beginPath(); cx.moveTo(pts[0], pts[1]);
+    for (let i = 2; i < pts.length; i += 2) cx.lineTo(pts[i], pts[i + 1]);
+    cx.closePath(); cx.fillStyle = fill; cx.fill();
+  }
+  /** Pavé : dessus, face avant gauche (+v), face avant droite (+u). */
+  function cube(u: number, v: number, z: number, du: number, dv: number, dz: number, col: string, top?: string, left?: string, right?: string): void {
+    poly([...P(u + du, v, z), ...P(u + du, v + dv, z), ...P(u + du, v + dv, z + dz), ...P(u + du, v, z + dz)], right ?? tone(col, -0.18));
+    poly([...P(u, v + dv, z), ...P(u + du, v + dv, z), ...P(u + du, v + dv, z + dz), ...P(u, v + dv, z + dz)], left ?? col);
+    poly([...P(u, v, z + dz), ...P(u + du, v, z + dz), ...P(u + du, v + dv, z + dz), ...P(u, v + dv, z + dz)], top ?? tone(col, 0.16));
+  }
+  /** Repère local en px posé sur un plan : 'top' (sol, dessus : x le long de u, y le long de v), 'fv' (face tournée
+   *  vers +v : x le long de u, y vers le bas), 'fu' (face tournée vers +u : x le long de -v, y vers le bas). 16 px = 1 dalle. */
+  function plane(kind: 'top' | 'fv' | 'fu', u: number, v: number, z: number, fn: () => void): void {
+    cx.save();
+    const [px, py] = P(u, v, z);
+    if (kind === 'top') cx.transform(1, 0.5, -1, 0.5, px, py);
+    else if (kind === 'fv') cx.transform(1, 0.5, 0, 1, px, py);
+    else cx.transform(1, -0.5, 0, 1, px, py);
+    fn(); cx.restore();
+  }
+  const rect = (x: number, y: number, w: number, h: number, c: string | CanvasGradient): void => { cx.fillStyle = c; cx.fillRect(x, y, w, h); };
+  const oval = (x: number, y: number, rx: number, ry: number, c: string | CanvasGradient): void => { cx.beginPath(); cx.ellipse(x, y, Math.max(0.01, rx), Math.max(0.01, ry), 0, 0, Math.PI * 2); cx.fillStyle = c; cx.fill(); };
+  const tri = (a: number, b: number, c: number, d: number, e: number, f: number, col: string): void => { cx.beginPath(); cx.moveTo(a, b); cx.lineTo(c, d); cx.lineTo(e, f); cx.closePath(); cx.fillStyle = col; cx.fill(); };
+  const rrect = (x: number, y: number, w: number, h: number, r: number, c: string): void => { cx.beginPath(); cx.roundRect(x, y, w, h, r); cx.fillStyle = c; cx.fill(); };
+  const line = (pts: number[], c: string, w: number): void => {
+    cx.beginPath(); cx.moveTo(pts[0], pts[1]);
+    if (pts.length === 6) cx.quadraticCurveTo(pts[2], pts[3], pts[4], pts[5]); else for (let i = 2; i < pts.length; i += 2) cx.lineTo(pts[i], pts[i + 1]);
+    cx.strokeStyle = c; cx.lineWidth = w; cx.lineCap = 'round'; cx.lineJoin = 'round'; cx.stroke();
   };
-  const tick = (x: number, y: number, c: string): void => { R(x, y + 2, 1, 1, c); R(x + 1, y + 3, 1, 1, c); R(x + 2, y + 2, 1, 1, c); R(x + 3, y + 1, 1, 1, c); R(x + 4, y, 1, 1, c); };
-  const cross = (x: number, y: number, c: string): void => { for (let i = 0; i < 4; i++) { R(x + i, y + i, 1, 1, c); R(x + 3 - i, y + i, 1, 1, c); } };
+  const shade = (u: number, v: number, du: number, dv: number, a: number): void => // ombre portée douce au sol
+    plane('top', u, v, 0, () => { rrect(-2, -2, du * 16 + 6, dv * 16 + 6, 5, `rgba(40,28,50,${a})`); });
 
   // ---- couleurs des chats (n'importe quelle couleur CSS ; var(--x) lue sur l'hôte ; sinon une teinte stable) ----
   const pals = new Map<string, Pal>();
-  function rgbOf(color: string, seed: number): [number, number, number] {
+  function hexOf(color: string, seed: number): string {
     let s = color.trim();
-    const v = s.match(/^var\((--[\w-]+)/);
-    if (v) s = getComputedStyle(host).getPropertyValue(v[1]).trim();
-    b!.fillStyle = '#010203'; b!.fillStyle = s || '#010203';
-    let hex = String(b!.fillStyle);
-    if (hex === '#010203' || !/^#[0-9a-f]{6}$/i.test(hex)) hex = SPARE[seed % SPARE.length];
-    const n = parseInt(hex.slice(1), 16);
-    return [n >> 16 & 255, n >> 8 & 255, n & 255];
+    const m = s.match(/^var\((--[\w-]+)/);
+    if (m) s = getComputedStyle(host).getPropertyValue(m[1]).trim();
+    bgx.fillStyle = '#010203'; bgx.fillStyle = s || '#010203';
+    const hex = String(bgx.fillStyle);
+    return hex === '#010203' || !/^#[0-9a-f]{6}$/i.test(hex) ? SPARE[seed % SPARE.length] : hex;
   }
-  const mix = (c: [number, number, number], to: [number, number, number], k: number): string =>
-    `rgb(${c.map((v, i) => Math.round(v + (to[i] - v) * k)).join(',')})`;
   function palOf(color: string, seed: number): Pal {
     const key = color + '|' + seed;
     let p = pals.get(key);
-    if (!p) { const c = rgbOf(color, seed); p = { c: mix(c, c, 0), d: mix(c, [40, 22, 48], 0.42), l: mix(c, [255, 255, 255], 0.38) }; pals.set(key, p); }
+    if (!p) { const h = hexOf(color, seed); p = { c: h, d: tone(h, -0.32), l: tone(h, 0.32), b: tone(h, 0.7) }; pals.set(key, p); }
     return p;
   }
   const porter: Cat = {
-    id: '', name: tr('Portier'), role: '', color: '#c9b48a', pal: { c: '#c9b48a', d: '#8a744a', l: '#e6d8b8' }, seed: 7,
-    x: PORTER.x, y: PORTER.y, path: [], face: 'down', pose: 'stand', goal: null, step: 0, state: 'idle', file: '', text: '', to: '',
-    desk: -1, bubble: '', bt: 0, mark: '', mt: 0, got: 0, carry: false, errand: null,
+    id: '', name: tr('Portier'), role: '', color: '#c9b48a', pal: { c: '#c9b48a', d: '#8f7a52', l: '#e2d4b4', b: '#f3ecdc' }, seed: 7,
+    u: PORTER.u, v: PORTER.v, path: [], trav: 0, face: 'pu', pose: 'stand', goal: null, step: 0, land: 0, hl: 0, state: 'idle', file: '', text: '', to: '',
+    desk: -1, bubble: '', bt: 0, b0: 0, mark: '', mt: 0, got: 0, carry: false, errand: null,
   };
 
   // ---- état de la scène ----
   const cats = new Map<string, Cat>();
   let order: string[] = [];
   let desks = layout(4);
-  let solo = true, waitingYou = false, plan = { done: 0, total: 0 }, shown = 0, flash = 0;
-  let mail: Mail | null = null, mailKey: string | null = null, planes: { from: Pt; to: string; t: number }[] = [];
-  let first = true, clock = 0, soloT = 9, soloLab = false, hover = '', focus = -1;
+  let solo = true, waitingYou = false, plan = { done: 0, total: 0 }, shown = 0, flash = -9;
+  let mail: Mail | null = null, mailKey: string | null = null, hops: Hop[] = [], fx: Fx[] = [];
+  let labMark: '' | 'ok' | 'ko' = '', labAt = -99, doorK = 0, hour = new Date().getHours() + new Date().getMinutes() / 60;
+  let first = true, clock = 0, soloT = 6, soloLab = false, hover = '', focus = -1;
   let label = '', labelAt = -1e9, pending = '';
-  let kpx = 1, raf = 0, timer = 0, last = 0, readAcc = 1, visible = true, alive = true;
+  let painted = false, S = 1, dpr = 1, raf = 0, timer = 0, last = 0, readAcc = 1, visible = true, alive = true;
   const mq = typeof matchMedia === 'function' ? matchMedia('(prefers-reduced-motion: reduce)') : null;
   const reduced = (): boolean => !!mq?.matches || document.documentElement.dataset.motion === 'off';
 
   function newCat(a: OfficeAgent, at: Pt): Cat {
     const seed = hashStr(a.id);
     return {
-      id: a.id, name: a.name, role: a.role, color: a.color, pal: palOf(a.color, seed), seed, x: at.x, y: at.y, path: [], face: 'down', pose: 'stand',
-      goal: null, step: 0, state: a.state, file: a.file ?? '', text: a.text ?? '', to: a.to ?? '', desk: -1,
-      bubble: '', bt: 0, mark: '', mt: 0, got: 0, carry: false, errand: null,
+      id: a.id, name: a.name, role: a.role, color: a.color, pal: palOf(a.color, seed), seed, u: at.u, v: at.v, path: [], trav: 0, face: 'pu', pose: 'stand',
+      goal: null, step: 0, land: 0, hl: 0, state: a.state, file: a.file ?? '', text: a.text ?? '', to: a.to ?? '', desk: -1,
+      bubble: '', bt: 0, b0: 0, mark: '', mt: 0, got: 0, carry: false, errand: null,
     };
   }
   const leadCat = (): Cat | undefined => cats.get(order[0]);
@@ -157,46 +205,51 @@ export function mount(host: HTMLElement, get: () => OfficeState, onPick?: (id: s
     for (const k of cats.values()) if (k.name.toLowerCase() === r || k.role.toLowerCase() === r) return k;
     return undefined;
   }
-  const say = (c: Cat, text: string, sec = 4): void => { c.bubble = text; c.bt = sec; };
+  const say = (c: Cat, text: string, sec = 4): void => { c.bubble = text; c.bt = sec; c.b0 = sec; };
+  const hot = (c: Cat): boolean => !!c.id && (c.id === hover || (focus >= 0 && order[focus] === c.id));
 
   /** Où doit être ce chat, et dans quelle pose. Les compteurs répartissent les places partagées. */
-  function goalFor(c: Cat, n: { lab: number; nap: number; cafe: number; plant: boolean }): Goal {
+  function goalFor(c: Cat, n: Map<string, number>): Goal {
     const d = desks[Math.max(0, c.desk)] ?? desks[0];
-    const mk = (p: Pt, pose: Pose, face: Face): Goal => ({ key: `${pose}:${p.x},${p.y}`, x: p.x, y: p.y, pose, face });
+    const mk = (p: Pt, pose: Pose, face: Face): Goal => ({ key: `${pose}:${p.u.toFixed(2)},${p.v.toFixed(2)}`, u: p.u, v: p.v, pose, face });
+    const take = (k: string): number => { const i = n.get(k) ?? 0; n.set(k, i + 1); return i; };
     const e = c.errand;
     if (e) {
-      if (e.kind === 'board') return mk(BOARD, 'board', 'up');
-      if (e.kind === 'lab') return mk(LAB[1], 'lab', 'up');
+      if (e.kind === 'board') return mk(BOARD, 'board', 'nu');
+      if (e.kind === 'lab') return mk(LAB[1], 'lab', 'nv');
       const t = find(e.to);
       if (t && t !== c) {
-        const tg = t.goal ?? { x: t.x, y: t.y };
-        return mk({ x: Math.round(tg.x + 12), y: Math.round(tg.y + 1) }, 'stand', 'left');
+        const tg = t.goal ?? { u: t.u, v: t.v };
+        return tg.u > 10.5 ? mk({ u: tg.u - 0.85, v: tg.v }, 'stand', 'pu') : mk({ u: Math.min(12.6, tg.u + 0.85), v: tg.v + 0.1 }, 'stand', 'nu');
       }
-      return mk(BOARD, 'board', 'up');
+      return mk(BOARD, 'board', 'nu');
     }
     const isLead = c.id === order[0];
-    if (isLead && c.state !== 'done' && (waitingYou || c.state === 'wait') && solo) return mk(YARN, 'yarn', 'left');
     switch (c.state) {
-      case 'test': return mk(slot(LAB, n.lab++), 'lab', 'up');
-      case 'done': return mk(n.nap < SOFA.length ? SOFA[n.nap++] : { x: 196 + 14 * (n.nap++ - SOFA.length), y: 150 }, 'nap', 'down');
-      case 'idle':
-        if (c.seed % 2 && !n.plant) { n.plant = true; return mk(PLANT, 'plant', 'right'); }
-        return mk(n.cafe < COFFEE.length ? COFFEE[n.cafe++] : { x: 240 + 14 * (n.cafe++), y: 74 }, 'coffee', 'up');
-      case 'wait': return mk(d.seat, 'sign', 'down');
+      case 'test': return mk(slot(LAB, take('lab')), 'lab', 'nv');
+      case 'done': { const i = take('nap'); return mk(i < SOFA.length ? SOFA[i] : slot(RUG, i - SOFA.length), 'nap', 'pv'); }
+      case 'idle': {
+        const prefs: [Pt[], Pose, Face][] = c.seed % 2
+          ? [[[PLANT], 'plant', 'pu'], [WINDOW, 'window', 'nv'], [COFFEE, 'coffee', 'nv']]
+          : [[COFFEE, 'coffee', 'nv'], [WINDOW, 'window', 'nv'], [[PLANT], 'plant', 'pu']];
+        for (const [list, pose, face] of prefs) if ((n.get(pose) ?? 0) < list.length) return mk(list[take(pose)], pose, face);
+        return mk(slot(COFFEE, take('coffee')), 'coffee', 'nv');
+      }
+      case 'wait': return mk(d.seat, 'sign', 'pv');
       default:
-        if (isLead && waitingYou) return mk(d.seat, 'sign', 'down');
-        return mk(d.seat, 'sit', 'up');
+        if (isLead && waitingYou) return mk(d.seat, 'sign', 'pv');
+        return mk(d.seat, 'sit', 'nv');
     }
   }
   function regoal(): void {
-    const n = { lab: 0, nap: 0, cafe: 0, plant: false };
+    const n = new Map<string, number>();
     for (const id of order) {
       const c = cats.get(id); if (!c) continue;
       const goal = goalFor(c, n);
       if (c.goal && c.goal.key === goal.key) { c.goal = goal; continue; }
       c.goal = goal;
-      if (first || reduced()) { c.x = goal.x; c.y = goal.y; c.path = []; }
-      else c.path = route({ x: c.x, y: c.y }, goal);
+      if (first || reduced()) { c.u = goal.u; c.v = goal.v; c.path = []; }
+      else { c.path = route({ u: c.u, v: c.v }, goal); c.trav = 0; }
     }
   }
 
@@ -205,6 +258,7 @@ export function mount(host: HTMLElement, get: () => OfficeState, onPick?: (id: s
     let st: OfficeState;
     try { st = get(); } catch { return; }
     if (!st || !st.lead) return;
+    const now = new Date(); hour = now.getHours() + now.getMinutes() / 60;
     const list = [st.lead, ...(st.subs ?? []).slice(0, 8)];
     solo = !st.subs || st.subs.length === 0;
     waitingYou = !!st.waitingYou;
@@ -213,11 +267,11 @@ export function mount(host: HTMLElement, get: () => OfficeState, onPick?: (id: s
     const ids = new Set(list.map(a => a.id));
     for (const id of [...cats.keys()]) if (!ids.has(id)) cats.delete(id);
     order = list.map(a => a.id);
-    // bureaux : le chef au premier, chacun garde le sien tant qu'il existe
+    // postes : le chef au premier, chacun garde le sien tant qu'il existe
     const used = new Set<number>([0]);
     list.forEach((a, i) => {
       let c = cats.get(a.id);
-      if (!c) { c = newCat(a, first ? { x: 0, y: 0 } : DOOR); cats.set(a.id, c); if (!first && a.state === 'handoff') c.state = 'idle'; }
+      if (!c) { c = newCat(a, first ? { u: 0, v: 0 } : DOOR); cats.set(a.id, c); if (!first && a.state === 'handoff') c.state = 'idle'; }
       if (i === 0) c.desk = 0;
       else if (c.desk > 0 && c.desk < desks.length && !used.has(c.desk)) used.add(c.desk);
       else c.desk = -1;
@@ -229,7 +283,10 @@ export function mount(host: HTMLElement, get: () => OfficeState, onPick?: (id: s
       const file = a.file ?? '', text = a.text ?? '', to = a.to ?? '';
       if (text && text !== c.text) {
         say(c, text, 4.5);
-        if (a.state === 'test') { c.mark = /✗|échec|echou|fail|rouge|cass/i.test(text) ? 'ko' : /✓|pass|réussi|vert|\bok\b/i.test(text) ? 'ok' : ''; c.mt = 5; }
+        if (a.state === 'test') {
+          c.mark = /✗|échec|echou|fail|rouge|cass/i.test(text) ? 'ko' : /✓|pass|réussi|vert|\bok\b/i.test(text) ? 'ok' : '';
+          c.mt = 5; if (c.mark) { labMark = c.mark; labAt = clock; }
+        }
       } else if (!text && file && file !== c.file) say(c, '✎ ' + short(file), 3.5);
       if (a.state !== c.state || (a.state === 'handoff' && to !== c.to)) {
         c.errand = null; c.carry = false;
@@ -243,18 +300,17 @@ export function mount(host: HTMLElement, get: () => OfficeState, onPick?: (id: s
     if (p.done < shown || p.total !== plan.total) shown = Math.min(p.done, shown);
     if (p.done > shown) {
       if (first || !lead || lead.errand || !['type', 'read', 'idle', 'handoff'].includes(lead.state) || waitingYou) shown = p.done;
-      else if (lead) lead.errand = { kind: 'board', phase: 0, t: 0, to: '' };
+      else lead.errand = { kind: 'board', phase: 0, t: 0, to: '' };
     }
     plan = p;
     // portier : une nouvelle lettre déclenche l'enveloppe, la lecture puis l'avion en papier
     const key = st.porter ? st.porter.text + '|' + (st.porter.to ?? '') : '';
     // Première lecture : la lettre déjà là n'est pas rejouée (retour sur l'onglet, changement de fil).
-    if (key && mailKey !== null && key !== mailKey && st.porter) mail = { phase: 0, t: reduced() ? 0 : 1.3, text: st.porter.text, to: st.porter.to ?? '' };
+    if (key && mailKey !== null && key !== mailKey && st.porter) mail = { phase: 0, t: reduced() ? 0 : 0.8, text: st.porter.text, to: st.porter.to ?? '' };
     mailKey = key;
     regoal();
     first = false;
-    // libellé accessible, au plus toutes les 2 s
-    pending = summary();
+    pending = summary(); // libellé accessible, posé au plus toutes les 2 s
   }
 
   function sentence(c: Cat): string {
@@ -280,29 +336,48 @@ export function mount(host: HTMLElement, get: () => OfficeState, onPick?: (id: s
   }
 
   // ---- simulation ----
+  const head = (c: Cat): [number, number] => [X(c.u, c.v), Y(c.u, c.v) - (c.pose === 'sit' ? SEAT + 22 : c.pose === 'nap' ? 10 : 22)];
+  function burst(x: number, y: number, cols: string[], n: number, up = 26): void {
+    if (reduced()) return;
+    for (let i = 0; i < n; i++) {
+      const a = -Math.PI / 2 + (rnd(i * 13 + Math.floor(clock * 60)) - 0.5) * 2.2, s = up * (0.5 + rnd(i * 7 + Math.floor(clock * 31)) * 0.7);
+      fx.push({ x, y, vx: Math.cos(a) * s, vy: Math.sin(a) * s, life: 0.9, max: 0.9, c: cols[i % cols.length], r: 0.9 + rnd(i) * 0.7 });
+    }
+  }
   function update(dt: number): void {
     const rm = reduced();
     for (const id of order) {
       const c = cats.get(id); if (!c) continue;
       if (c.bt > 0) c.bt -= dt;
       if (c.mt > 0) c.mt -= dt;
+      if (c.land > 0) c.land -= dt;
+      c.hl += ((hot(c) ? 1 : 0) - c.hl) * Math.min(1, dt * 14);
       if (c.path.length) {
-        let left = SPEED * dt;
+        let rem = 0, pu = c.u, pv = c.v;
+        for (const p of c.path) { rem += Math.abs(p.u - pu) + Math.abs(p.v - pv); pu = p.u; pv = p.v; }
+        let left = SPEED * Math.min(1, 0.4 + c.trav * 2.2, 0.3 + rem * 1.8) * dt; // accélère au départ, freine à l'arrivée
         while (left > 0 && c.path.length) {
-          const p = c.path[0], dx = p.x - c.x, dy = p.y - c.y, d = Math.hypot(dx, dy);
-          if (d > 0.01) c.face = Math.abs(dx) > Math.abs(dy) ? (dx > 0 ? 'right' : 'left') : (dy > 0 ? 'down' : 'up');
-          if (d <= left) { c.x = p.x; c.y = p.y; c.path.shift(); left -= d; c.step += d; }
-          else { c.x += dx / d * left; c.y += dy / d * left; c.step += left; left = 0; }
+          const p = c.path[0], du = p.u - c.u, dv = p.v - c.v, d = Math.hypot(du, dv);
+          if (d > 0.001) c.face = Math.abs(du) > Math.abs(dv) ? (du > 0 ? 'pu' : 'nu') : (dv > 0 ? 'pv' : 'nv');
+          if (d <= left) { c.u = p.u; c.v = p.v; c.path.shift(); left -= d; c.step += d; c.trav += d; }
+          else { c.u += du / d * left; c.v += dv / d * left; c.step += left; c.trav += left; left = 0; }
         }
         c.pose = 'walk';
-      } else if (c.goal) { c.pose = c.goal.pose; c.face = c.goal.face; c.x = c.goal.x; c.y = c.goal.y; }
+        if (!c.path.length) c.land = rm ? 0 : 0.3;
+      } else if (c.goal) { c.pose = c.goal.pose; c.face = c.goal.face; c.u = c.goal.u; c.v = c.goal.v; }
       const e = c.errand;
       if (e && !c.path.length && c.goal) {
         if (e.phase === 0) {
           e.phase = 1;
-          if (e.kind === 'handoff') { const t = find(e.to); c.carry = false; e.t = 1.6; if (t && t !== c) { say(c, '→ ' + t.name, 2.6); t.got = clock; } else { shown = plan.done; flash = clock; e.t = 2; } }
-          else if (e.kind === 'board') { shown = plan.done; flash = clock; e.t = 2.4; if (plan.total) say(c, `${plan.done}/${plan.total} ✓`, 2.4); }
-          else e.t = 2.2;
+          if (e.kind === 'handoff') {
+            const t = find(e.to); c.carry = false; e.t = 0.9;
+            if (t && t !== c) { say(c, '→ ' + t.name, 2.4); const [hx, hy] = head(c); hops.push({ x: hx + 4, y: hy + 8, to: t.id, t: 0, dur: rm ? 0.01 : 0.45, plane: false }); }
+            else { shown = plan.done; flash = clock; e.t = 1.2; }
+          } else if (e.kind === 'board') {
+            shown = plan.done; flash = clock; e.t = 1.3;
+            if (plan.total) say(c, `${plan.done}/${plan.total} ✓`, 2.2);
+            const [bx, by] = P(0, 3.6, 40); burst(bx + 4, by, ['#57c79a', '#f0d36f', '#5aa9f0', '#ef8fc0'], 12);
+          } else e.t = 1.4;
         } else if ((e.t -= dt) <= 0) { c.errand = null; regoal(); }
       }
     }
@@ -310,358 +385,562 @@ export function mount(host: HTMLElement, get: () => OfficeState, onPick?: (id: s
     const lead = leadCat();
     if (solo && lead && !lead.errand && !lead.path.length && (lead.state === 'type' || lead.state === 'read') && !waitingYou) {
       soloT -= dt;
-      if (soloT <= 0) { lead.errand = { kind: soloLab ? 'lab' : 'board', phase: 0, t: 0, to: '' }; soloLab = !soloLab; soloT = 11 + rnd(Math.floor(clock)) * 6; regoal(); }
+      if (soloT <= 0) { lead.errand = { kind: soloLab ? 'lab' : 'board', phase: 0, t: 0, to: '' }; soloLab = !soloLab; soloT = 8 + rnd(Math.floor(clock)) * 5; regoal(); }
     }
     if (porter.bt > 0) porter.bt -= dt;
     if (mail) {
       mail.t -= dt;
       if (mail.t <= 0) {
-        if (mail.phase === 0) { mail.phase = 1; mail.t = rm ? 0.01 : 1.8; porter.bubble = mail.text; porter.bt = 4.5; }
-        else if (mail.phase === 1) { mail.phase = 2; mail.t = rm ? 0 : 1.4; if (!rm) planes.push({ from: { x: PORTER.x, y: PORTER.y - 22 }, to: mail.to, t: 0 }); }
-        else { const t = find(mail.to) ?? leadCat(); if (t) { say(t, '✉', 2.4); t.got = clock; } mail = null; }
+        if (mail.phase === 0) { mail.phase = 1; mail.t = rm ? 0.01 : 1.1; say(porter, mail.text, 4.5); }
+        else if (mail.phase === 1) { mail.phase = 2; mail.t = rm ? 0 : 0.9; if (!rm) { const [hx, hy] = head(porter); hops.push({ x: hx + 6, y: hy - 2, to: mail.to, t: 0, dur: 0.9, plane: true }); } }
+        else { const t = find(mail.to) ?? leadCat(); if (t) { say(t, '✉', 2.2); t.got = clock; } mail = null; }
       }
     }
-    planes = planes.filter(p => (p.t += dt / 1.4) < 1);
+    for (const h of hops) {
+      h.t += dt / h.dur;
+      if (h.t >= 1 && !h.plane) { const t = find(h.to); if (t) { t.got = clock; const [tx, ty] = head(t); burst(tx, ty + 6, [PAPER, '#f0d36f'], 6, 16); } }
+    }
+    hops = hops.filter(h => h.t < 1);
+    for (const p of fx) { p.life -= dt; p.vy += 60 * dt; p.x += p.vx * dt; p.y += p.vy * dt; }
+    fx = fx.filter(p => p.life > 0);
+    const open = (!!mail && mail.phase === 0) || order.some(id => { const c = cats.get(id); return !!c && c.u < 1.6 && c.v > 7.9; });
+    doorK = rm ? (open ? 1 : 0) : Math.max(0, Math.min(1, doorK + (open ? dt * 4 : -dt * 2.5)));
   }
 
-  // ---- décor fixe (sol, mur, tapis, lumière des fenêtres), dessiné une fois ----
-  (function paintBg(): void {
-    const s = bg.getContext('2d'); if (!s) return;
-    const P = (x: number, y: number, w: number, h: number, c: string): void => { s.fillStyle = c; s.fillRect(x, y, w, h); };
-    const woods = ['#8a6a4a', '#94734f', '#86664a', '#8f6f4c'];
-    for (let y = 40, r = 0; y < H; y += 8, r++) for (let x = -(r % 2) * 16; x < W; x += 32) {
-      P(x, y, 31, 7, woods[(hashStr(`${x},${y}`) >> 3) % woods.length]);
-      P(x, y + 7, 32, 1, '#6e5236'); P(x + 31, y, 1, 7, '#6e5236');
-      if (rnd(x * 7 + y) > 0.55) P(x + 4 + Math.floor(rnd(x + y) * 20), y + 3, 5, 1, '#7d5f41');
-    }
-    P(0, 0, W, 34, '#3b3350'); P(0, 34, W, 6, '#332c46'); P(0, 34, W, 1, '#4a4062'); P(0, 40, W, 2, '#2a2438');
-    for (let x = 6; x < W; x += 24) P(x, 2, 1, 30, '#41385a');
-    // tapis
-    P(180, 112, 112, 50, '#6d5c90'); P(182, 114, 108, 46, '#5b4b7a');
-    for (let x = 188; x < 286; x += 10) for (let y = 120; y < 156; y += 10) P(x + ((y / 10) % 2 ? 5 : 0), y, 2, 2, '#6d5c90');
-    // mur du bas et porte
-    P(0, 219, 196, 5, '#3b3350'); P(218, 219, W - 218, 5, '#3b3350'); P(0, 218, 196, 1, '#2a2438'); P(218, 218, W - 218, 1, '#2a2438');
-    P(198, 210, 18, 8, '#7a4a3a'); P(200, 212, 14, 4, '#8f5a46');
-    // lumière des fenêtres sur le parquet
-    s.fillStyle = 'rgba(255,246,216,.07)';
-    for (const wx of WINDOWS) { s.beginPath(); s.moveTo(wx, 42); s.lineTo(wx + 34, 42); s.lineTo(wx + 62, 104); s.lineTo(wx + 28, 104); s.closePath(); s.fill(); }
-  })();
-
-  // ---- dessin ----
-  function windows(t: number, rm: boolean): void {
-    for (const wx of WINDOWS) { R(wx - 1, 5, 36, 27, '#6a5f80'); R(wx, 6, 34, 24, '#9fd3f0'); R(wx, 6, 34, 9, '#b8e0f6'); }
-    if (!rm) {
-      b!.save(); b!.beginPath(); for (const wx of WINDOWS) b!.rect(wx, 6, 34, 24); b!.clip();
-      for (let k = 0; k < 4; k++) {
-        const cx = ((t * (2.5 + k * 0.6) + k * 61) % (W * 0.45)) - 20 + 6, cy = 11 + (k % 3) * 5;
-        R(cx, cy, 14, 3, '#ffffff'); R(cx + 3, cy - 2, 7, 2, '#ffffff'); R(cx + 1, cy + 3, 12, 1, '#e3f2fb');
+  // ---- décor fixe (sol, zones, murs), dessiné une fois par taille dans `bg` ----
+  function paintBg(): void {
+    cx = bgx;
+    bgx.setTransform(1, 0, 0, 1, 0, 0); bgx.clearRect(0, 0, bg.width, bg.height);
+    bgx.setTransform(S, 0, 0, S, 0, 0);
+    // ombre sous la pièce
+    bgx.save(); bgx.shadowColor = 'rgba(20,12,30,.28)'; bgx.shadowBlur = 22 * S; bgx.shadowOffsetY = 8 * S;
+    poly([...P(0, 0), ...P(U, 0), ...P(U, V), ...P(0, V)], '#c9ab83'); bgx.restore();
+    // parquet en lames décalées
+    plane('top', 0, 0, 0, () => {
+      const woods = ['#dcc29c', '#d6ba92', '#dfc7a3', '#d3b68d'];
+      for (let r = 0; r < V * 2; r++) for (let x = -((r * 19) % 48); x < U * 16; x += 48) {
+        rect(Math.max(0, x), r * 8, Math.min(48, U * 16 - Math.max(0, x), x + 48), 8, woods[hashStr(`${r}:${x}`) % woods.length]);
+        rect(Math.max(0, x), r * 8 + 7.6, Math.min(48, U * 16 - Math.max(0, x)), 0.4, '#c6a67d');
+        if (x > 0) rect(x, r * 8, 0.4, 8, '#c6a67d');
       }
-      const bx = ((t * 18) % 700) - 40; // un oiseau passe de temps en temps
-      if (bx < 150) { const by = 15 + Math.round(Math.sin(t * 2) * 2), up = Math.floor(t * 6) % 2; R(bx, by - up, 1, 1, INK); R(bx + 1, by + 1 - up * 0, 1, 1, INK); R(bx + 2, by - up, 1, 1, INK); }
-      b!.restore();
-    }
-    for (const wx of WINDOWS) { R(wx + 16, 6, 2, 24, '#6a5f80'); R(wx, 17, 34, 1, '#6a5f80'); R(wx - 2, 30, 38, 2, '#8b80a3'); R(wx, 6, 34, 1, '#d7eefa'); }
-  }
-  function clockFace(): void {
-    const cx = 150, cy = 18;
-    R(cx - 6, cy - 7, 13, 15, '#2a2438'); R(cx - 5, cy - 6, 11, 13, '#f5f3ee'); R(cx - 6, cy - 7, 1, 1, '#3b3350'); R(cx + 6, cy - 7, 1, 1, '#3b3350');
-    const now = new Date(), m = now.getMinutes(), h = (now.getHours() % 12) + m / 60;
-    const hand = (ang: number, len: number, c: string): void => { for (let i = 0; i <= len; i++) R(cx + Math.round(Math.sin(ang) * i), cy - Math.round(Math.cos(ang) * i), 1, 1, c); };
-    hand((m / 60) * Math.PI * 2, 4, '#5a5266'); hand((h / 12) * Math.PI * 2, 3, INK); R(cx, cy, 1, 1, '#e8743b');
-  }
-  function boardDraw(t: number): void {
-    R(176, 5, 58, 31, '#cfcac0'); R(177, 6, 56, 28, '#f5f3ee'); R(178, 35, 54, 2, '#9a93a8'); R(182, 34, 4, 1, '#d9534f'); R(188, 34, 4, 1, '#3d6d9a');
-    R(180, 8, 18, 2, '#3d6d9a');
-    const T = plan.total, D = Math.min(shown, T);
-    if (!T) { // tableau vide : un croquis de chat et des flèches
-      R(196, 16, 1, 6, '#9a93a8'); R(204, 16, 1, 6, '#9a93a8'); R(196, 22, 9, 1, '#9a93a8'); R(196, 15, 2, 1, '#9a93a8'); R(203, 15, 2, 1, '#9a93a8');
-      R(208, 19, 10, 1, '#c98a12'); R(216, 18, 1, 3, '#c98a12'); return;
-    }
-    glyphs(`${D}/${T}`, 230 - `${D}/${T}`.length * 4, 8, D === T ? '#2f9e6e' : '#7a7486');
-    const rows = Math.min(T, 5), start = T <= 5 ? 0 : Math.max(0, Math.min(T - 5, D - 2));
-    for (let i = 0; i < rows; i++) {
-      const k = start + i, on = k < D, y = 12 + i * 4, len = 14 + Math.floor(rnd(k + 3) * 18);
-      const fresh = on && k === D - 1 && clock - flash < 1.2 && Math.floor((clock - flash) * 8) % 2 === 0;
-      R(180, y, 3, 3, on ? '#2f9e6e' : '#cfcac0'); if (!on) R(181, y + 1, 1, 1, '#f5f3ee');
-      R(185, y + 1, len, 1, fresh ? '#f0d36f' : on ? '#9ac4b0' : '#7a7486');
-    }
-    if (T > 5) { R(180, 32, 40, 1, '#cfcac0'); R(180, 32, Math.round(40 * D / T), 1, '#2f9e6e'); }
-    void t;
-  }
-  function coffeeDraw(t: number, busy: boolean, rm: boolean): void {
-    R(246, 44, 36, 10, '#c9a26e'); R(246, 44, 36, 1, '#ddb985'); R(246, 54, 36, 3, '#8a6a42'); R(248, 57, 32, 2, 'rgba(20,12,24,.22)');
-    R(252, 22, 20, 28, '#5a5266'); R(252, 20, 20, 3, '#6c6480'); R(254, 25, 9, 4, '#2a2438');
-    R(255, 26, 7, 2, busy && Math.floor(t * 2) % 2 ? '#7fd0a8' : '#3f8f69');
-    R(266, 25, 3, 3, '#d9534f'); R(260, 34, 4, 3, '#2a2438'); R(256, 38, 12, 10, '#2a2438'); R(259, 43, 6, 5, PAPER); R(265, 44, 1, 2, PAPER);
-    if (busy && !rm) R(261, 38 + Math.floor((t * 14) % 5), 1, 1, '#6b4a2e');
-    if (!rm && Math.floor(t * 1.5) % 3 !== 2) { const s = Math.floor(t * 3) % 3; R(261 + (s === 1 ? 1 : 0), 40 - s, 1, 1, 'rgba(255,255,255,.55)'); }
-    R(274, 41, 4, 4, PAPER); R(274, 37, 4, 4, '#e6e1ec'); R(278, 45, 2, 1, '#6e5434');
-    // affiche : un poisson
-    R(284, 10, 12, 14, '#2a2438'); R(285, 11, 10, 12, '#7fc6d8'); R(287, 15, 5, 3, '#f0a15e'); R(292, 14, 2, 5, '#f0a15e'); R(288, 16, 1, 1, INK);
-  }
-  function labDraw(t: number, busy: number, rm: boolean): void {
-    R(298, 14, 62, 2, '#8a6a42'); R(300, 8, 5, 6, '#7fd0a8'); R(307, 10, 4, 4, '#f0d36f'); R(314, 7, 6, 7, '#b9a3f0'); R(340, 9, 4, 5, '#ef8fc0'); R(346, 10, 8, 4, '#e6e1ec');
-    R(296, 62, 64, 14, '#e6e1ec'); R(296, 62, 64, 1, '#f5f3ee'); R(296, 76, 64, 4, '#9a93a8'); R(298, 80, 2, 4, '#7a7486'); R(356, 80, 2, 4, '#7a7486');
-    R(298, 84, 60, 2, 'rgba(20,12,24,.2)');
-    const cols = ['#7fd0a8', '#ef8fc0', '#f0d36f'];
-    cols.forEach((c, i) => {
-      const x = 304 + i * 14;
-      R(x + 2, 52, 2, 5, '#d8d4e0'); R(x + 1, 51, 4, 1, '#d8d4e0'); R(x, 57, 6, 5, '#d8d4e0'); R(x + 1, 58, 4, 4, c); R(x + 1, 58, 1, 1, '#ffffff');
-      const n = busy ? 3 : 1, sp = busy ? 9 : 3;
-      if (!rm) for (let k = 0; k < n; k++) { const ph = (t * sp + i * 2.3 + k * 2) % 8; if (ph < 6) R(x + 2 + ((k + i) % 2), 50 - ph, 1, 1, c); }
     });
-    R(348, 50, 4, 12, '#5a5266'); R(346, 49, 8, 2, '#5a5266'); R(347, 60, 7, 2, '#3d3749'); R(350, 54, 3, 1, '#9fd3f0');
-    if (busy) { R(298, 63, 4, 2, busy && Math.floor(t * 3) % 2 ? '#d9534f' : '#7a7486'); }
+    // zones au sol
+    const zone = (u: number, v: number, du: number, dv: number, a: string, b: string, check: boolean): void => plane('top', u, v, 0, () => {
+      rrect(0, 0, du * 16, dv * 16, 3, a);
+      if (check) for (let i = 0; i < du * 2; i++) for (let j = 0; j < dv * 2; j++) if ((i + j) % 2) rect(i * 8, j * 8, Math.min(8, du * 16 - i * 8), Math.min(8, dv * 16 - j * 8), b);
+      if (!check) { cx.strokeStyle = b; cx.lineWidth = 1.2; cx.beginPath(); cx.roundRect(2.5, 2.5, du * 16 - 5, dv * 16 - 5, 2); cx.stroke(); }
+    });
+    zone(0, 0, 3.1, 2.25, '#ece2d3', '#e2d5c2', true);          // café
+    zone(8.85, 0, U - 8.85, 2.35, '#dde2e8', '#d2d8df', true);   // labo
+    zone(0.25, 2.1, 2.2, 3.3, '#a9b8cf', '#93a4be', false);      // plan
+    zone(11.1, 3.3, 1.85, 6.35, '#8db5a5', '#79a393', false);    // salon
+    zone(0.05, 8.1, 0.95, 1.2, '#8f7860', '#7b6550', false);     // paillasson
+    // noms des zones, peints au sol
+    const word = (u: number, v: number, s: string, c: string): void => plane('top', u, v, 0, () => {
+      cx.font = `700 5px ${SANS}`; cx.fillStyle = c; cx.textBaseline = 'middle'; cx.fillText(s.toUpperCase(), 0, 0);
+    });
+    word(0.55, 5.05, tr('Plan'), 'rgba(52,66,96,.55)');
+    word(9.1, 2.05, tr('Tests'), 'rgba(70,80,96,.5)');
+    word(0.2, 1.95, tr('Café'), 'rgba(110,86,60,.5)');
+    word(11.25, 9.35, tr('Salon'), 'rgba(40,80,66,.55)');
+    word(1.15, 9.1, tr('Courrier'), 'rgba(110,86,60,.5)');
+    // ombre douce au pied des murs
+    plane('top', 0, 0, 0, () => {
+      const a = cx.createLinearGradient(0, 0, 0, 12); a.addColorStop(0, 'rgba(60,40,60,.2)'); a.addColorStop(1, 'rgba(60,40,60,0)'); rect(0, 0, U * 16, 12, a);
+      const b = cx.createLinearGradient(0, 0, 12, 0); b.addColorStop(0, 'rgba(60,40,60,.16)'); b.addColorStop(1, 'rgba(60,40,60,0)'); rect(0, 0, 12, V * 16, b);
+    });
+    // murs : celui du fond à droite (fenêtres, café, labo), puis celui de gauche (plan, porte)
+    cube(-TH, -TH, 0, U + TH, TH, WALL, '#f1ebe1', '#fbf8f3', '#f1ebe1', '#d9d0c2');
+    cube(-TH, 0, 0, TH, V, WALL, '#e6ded1', '#fbf8f3', '#d9d0c2', '#e6ded1');
+    plane('fv', 0, 0, WALL, () => {
+      const l = cx.createLinearGradient(0, 0, 0, WALL); l.addColorStop(0, 'rgba(255,255,255,.35)'); l.addColorStop(1, 'rgba(255,255,255,0)'); rect(0, 0, U * 16, WALL, l);
+      rect(0, WALL - 4, U * 16, 4, '#d8cebe'); rect(0, WALL - 4, U * 16, 0.6, '#e9e2d6');
+    });
+    plane('fu', 0, V, WALL, () => {
+      const l = cx.createLinearGradient(0, 0, 0, WALL); l.addColorStop(0, 'rgba(255,255,255,.22)'); l.addColorStop(1, 'rgba(255,255,255,0)'); rect(0, 0, V * 16, WALL, l);
+      rect(0, WALL - 4, V * 16, 4, '#cfc4b3'); rect(0, WALL - 4, V * 16, 0.6, '#e0d7c9');
+    });
+    // étagère du café, cadre de la porte, affiche
+    plane('fv', 0.5, 0, 44, () => {
+      rect(0, 0, 38, 2, '#b98f63'); rect(0, 2, 38, 1, '#9c7651');
+      [['#e8743b', 3, 5], ['#57c79a', 9, 4], ['#f0d36f', 14, 6], ['#5aa9f0', 22, 5], ['#ef8fc0', 29, 4]].forEach(([c, x, h]) => rrect(Number(x), -Number(h), 4, Number(h), 1, String(c)));
+    });
+    plane('fu', 0, 9.35, 47, () => { rect(0, 0, 23, 47, '#b49a7c'); rect(1.6, 1.6, 19.8, 45.4, '#3a3142'); });
+    plane('fu', 0, 6.75, 50, () => {
+      rect(0, 0, 16, 20, '#3a3446'); rect(1.2, 1.2, 13.6, 17.6, '#f6e7d0');
+      oval(8, 10, 4.5, 4.5, '#f0a15e'); oval(5, 7, 2.5, 2.5, '#5aa9f0'); rect(3, 13, 10, 2, '#57c79a');
+    });
+    cx = g;
   }
-  function plantDraw(p: Pt, i: number, t: number, rm: boolean): void {
-    const s = rm ? 0 : Math.round(Math.sin(t * 1.1 + i * 2) * 0.8);
-    R(p.x + 1, p.y + 16, 10, 2, 'rgba(20,12,24,.25)');
-    R(p.x, p.y + 8, 10, 8, '#a8673f'); R(p.x - 1, p.y + 7, 12, 2, '#c07a4c'); R(p.x + 1, p.y + 10, 2, 5, '#bd7a4e');
-    R(p.x - 2 + s, p.y + 1, 14, 7, '#4f9a5a'); R(p.x - 4 + s, p.y + 3, 4, 3, '#4f9a5a'); R(p.x + 10 + s, p.y + 2, 4, 3, '#4f9a5a');
-    R(p.x + 1 + s, p.y - 4, 8, 6, '#5fb26a'); R(p.x + 4 + s, p.y - 7, 3, 4, '#6fc27a'); R(p.x + 2 + s, p.y + 2, 2, 1, '#6fc27a');
+
+  // ---- éléments animés du décor ----
+  function sky(): [string, string, boolean, number] { // haut, bas, nuit, intensité de la lumière au sol
+    const h = hour;
+    if (h >= 8 && h < 17.5) return ['#86c3ec', '#d4ecfa', false, 1];
+    if ((h >= 17.5 && h < 20) || (h >= 6.5 && h < 8)) return ['#f0a57f', '#fbdcb3', false, 0.7];
+    return ['#1d2746', '#3a4870', true, 0];
   }
-  function sofaDraw(): void {
-    R(296, 191, 56, 3, 'rgba(20,12,24,.25)');
-    R(298, 168, 50, 9, '#7d70bd'); R(298, 168, 50, 1, '#9488cf'); R(298, 177, 50, 12, '#6b5ea8'); R(314, 178, 1, 10, '#5a4e94'); R(331, 178, 1, 10, '#5a4e94');
-    R(294, 170, 5, 20, '#5a4e94'); R(347, 170, 5, 20, '#5a4e94'); R(294, 170, 5, 1, '#7d70bd'); R(347, 170, 5, 1, '#7d70bd');
-    R(300, 171, 7, 5, '#f0d36f'); R(301, 172, 5, 1, '#f6e39a');
-    R(362, 150, 2, 38, '#5a5266'); R(358, 186, 10, 2, '#5a5266'); R(357, 144, 12, 7, '#f0d36f'); R(358, 151, 10, 1, '#c9a84f');
-    b!.fillStyle = 'rgba(240,211,111,.08)'; b!.fillRect(348, 151, 30, 34);
+  function windowsDraw(t: number, rm: boolean): void {
+    const [top, bot, night, li] = sky();
+    for (const [a, b] of WINS) {
+      const w = (b - a) * 16;
+      plane('fv', a, 0, 56, () => {
+        const gr = cx.createLinearGradient(0, 0, 0, 36); gr.addColorStop(0, top); gr.addColorStop(1, bot); rect(0, 0, w, 36, gr);
+        cx.save(); cx.beginPath(); cx.rect(0, 0, w, 36); cx.clip();
+        if (night) { for (let i = 0; i < 7; i++) oval(rnd(i * 5 + a) * w, rnd(i * 3 + a * 7) * 20 + 2, 0.4, 0.4, `rgba(255,255,255,${0.5 + 0.4 * Math.sin(t * 2 + i)})`); oval(w * 0.7, 8, 3, 3, '#f3efd6'); }
+        else for (let k = 0; k < 3; k++) {
+          const x = ((rm ? 0 : t * (1.6 + k * 0.5)) + k * 37 + a * 23) % (w + 30) - 15, y = 7 + k * 7;
+          oval(x, y, 7, 2.4, 'rgba(255,255,255,.9)'); oval(x + 3, y - 1.8, 4, 2.2, 'rgba(255,255,255,.9)');
+        }
+        // toits au loin
+        rect(0, 28, w, 8, night ? '#2b3556' : '#9db7c9'); rect(w * 0.15, 24, 7, 4, night ? '#2b3556' : '#9db7c9'); rect(w * 0.6, 22, 9, 6, night ? '#2b3556' : '#9db7c9');
+        if (night) { rect(w * 0.62, 24, 1.2, 1.2, '#f0d36f'); rect(w * 0.18, 29, 1.2, 1.2, '#f0d36f'); }
+        cx.restore();
+        cx.strokeStyle = '#ffffff'; cx.lineWidth = 2; cx.strokeRect(0, 0, w, 36);
+        rect(w / 2 - 0.8, 0, 1.6, 36, '#ffffff'); rect(0, 17, w, 1.4, '#ffffff');
+        rect(0, 0, w, 1.2, 'rgba(0,0,0,.08)');
+      });
+      cube(a - 0.08, 0, 18.5, b - a + 0.16, 0.22, 1.6, '#f7f3ec');
+      if (li > 0) plane('top', a, 0, 0, () => { // la lumière des fenêtres au sol
+        const gr = cx.createLinearGradient(0, 0, 0, 58); gr.addColorStop(0, `rgba(255,244,214,${0.42 * li})`); gr.addColorStop(1, 'rgba(255,244,214,0)');
+        cx.beginPath(); cx.moveTo(4, 4); cx.lineTo(w + 4, 4); cx.lineTo(w + 18, 58); cx.lineTo(18, 58); cx.closePath(); cx.fillStyle = gr; cx.fill();
+      });
+    }
   }
+  function clockDraw(): void {
+    plane('fv', 5.9, 0, 50, () => {
+      oval(0, 0, 5.2, 5.2, '#3a3446'); oval(0, 0, 4.4, 4.4, '#fbfaf6');
+      const now = new Date(), m = now.getMinutes(), h = (now.getHours() % 12) + m / 60;
+      const hand = (a: number, l: number, c: string, w: number): void => line([0, 0, Math.sin(a) * l, -Math.cos(a) * l], c, w);
+      hand((m / 60) * Math.PI * 2, 3.6, '#6a6478', 0.6); hand((h / 12) * Math.PI * 2, 2.5, INK, 0.9); oval(0, 0, 0.6, 0.6, '#e8743b');
+    });
+  }
+  function boardDraw(): void {
+    const T = plan.total, D = Math.min(shown, T), w = 44.8, h = 34;
+    plane('fu', 0, 5.0, 57, () => {
+      rrect(-1.6, -1.6, w + 3.2, h + 3.2, 1.5, '#8d94a3'); rect(0, 0, w, h, '#fcfcf9');
+      rect(4, h + 1.6, w - 8, 1.6, '#aeb4c0'); rect(8, h + 0.6, 4, 1, '#e8743b'); rect(13, h + 0.6, 4, 1, '#5aa9f0');
+      cx.font = `700 4.4px ${SANS}`; cx.textBaseline = 'middle'; cx.fillStyle = '#3a4560'; cx.fillText(tr('Plan').toUpperCase(), 3, 4.6);
+      if (!T) { // pas de plan : des post-it
+        [['#f6e27a', 4, 10], ['#f7b7c8', 17, 13], ['#a8d4f5', 30, 9], ['#bfe8c9', 9, 22]].forEach(([c, x, y]) => {
+          rect(Number(x), Number(y), 10, 9, String(c)); rect(Number(x) + 2, Number(y) + 3, 6, 0.7, 'rgba(0,0,0,.25)'); rect(Number(x) + 2, Number(y) + 5, 4, 0.7, 'rgba(0,0,0,.25)');
+        });
+        return;
+      }
+      const txt = `${D}/${T}`;
+      cx.font = `700 4.4px ${MONO}`; cx.fillStyle = D === T ? '#2f9e6e' : '#7a7486'; cx.fillText(txt, w - 3 - cx.measureText(txt).width, 4.6);
+      const rows = Math.min(T, 5), start = T <= 5 ? 0 : Math.max(0, Math.min(T - 5, D - 2));
+      for (let i = 0; i < rows; i++) {
+        const k = start + i, on = k < D, y = 9.5 + i * 4.4, len = 14 + Math.floor(rnd(k + 3) * 20);
+        const fresh = on && k === D - 1 && clock - flash < 1.4;
+        if (fresh) rect(1.5, y - 0.8, w - 3, 4, `rgba(240,211,111,${(0.7 * (1 - (clock - flash) / 1.4)).toFixed(2)})`);
+        rrect(3, y, 2.8, 2.8, 0.6, on ? '#2f9e6e' : '#d3d6dd');
+        if (on) line([3.6, y + 1.5, 4.3, y + 2.2, 5.3, y + 0.7], '#ffffff', 0.5);
+        rect(8, y + 1, len, 0.9, on ? '#9ac4b0' : '#8d94a3');
+      }
+      rrect(3, h - 4, w - 6, 1.6, 0.8, '#e3e6ec'); rrect(3, h - 4, Math.max(1.6, (w - 6) * D / T), 1.6, 0.8, '#2f9e6e');
+    });
+  }
+  function ciDraw(t: number, busy: boolean, rm: boolean): void {
+    const w = 46, h = 26;
+    plane('fv', 9.5, 0, 54, () => {
+      rrect(-1.5, -1.5, w + 3, h + 3, 1.5, '#2c303b'); rect(0, 0, w, h, '#161a24');
+      cx.font = `700 3.6px ${SANS}`; cx.textBaseline = 'middle'; cx.fillStyle = '#8a93a6'; cx.fillText(tr('Tests').toUpperCase(), 2.5, 3.2);
+      const recent = clock - labAt < 12 && labMark;
+      if (busy) {
+        const k = rm ? 0.6 : (t * 0.45) % 1;
+        rrect(2.5, h - 5, w - 5, 2, 1, '#2a3040'); rrect(2.5, h - 5, (w - 5) * k, 2, 1, '#f0b341');
+        for (let i = 0; i < 4; i++) { const on = (i + 1) / 5 < k; rect(2.5, 7 + i * 3.2, 1.8, 1.8, on ? '#57c79a' : '#3a4152'); rect(6, 7.4 + i * 3.2, 10 + rnd(i) * 18, 1, on ? '#5e6b84' : '#3a4152'); }
+        oval(w - 5, 3.2, 1.1, 1.1, Math.floor(t * 3) % 2 ? '#f0b341' : '#5e4a20');
+      } else if (recent) {
+        const ok = labMark === 'ok', c = ok ? '#57c79a' : '#e5534b';
+        oval(w / 2, h / 2 + 1, 7, 7, ok ? 'rgba(87,199,154,.18)' : 'rgba(229,83,75,.18)');
+        if (ok) line([w / 2 - 3.5, h / 2 + 1, w / 2 - 1, h / 2 + 3.5, w / 2 + 4, h / 2 - 2.5], c, 1.6);
+        else { line([w / 2 - 3, h / 2 - 2, w / 2 + 3, h / 2 + 4], c, 1.6); line([w / 2 + 3, h / 2 - 2, w / 2 - 3, h / 2 + 4], c, 1.6); }
+      } else {
+        for (let i = 0; i < 12; i++) rect(4 + (i % 6) * 6.6, 9 + Math.floor(i / 6) * 7, 4.5, 4.5, i % 5 === 3 ? '#2f4a3f' : '#232a38');
+      }
+      rect(0, 0, w, 0.8, 'rgba(255,255,255,.06)');
+    });
+  }
+  function doorDraw(): void {
+    const k = ease(doorK);
+    plane('fu', 0, 9.2, 45.4, () => {
+      rect(0, 0, 20.4, 45.4, '#2a2333');
+      if (k > 0.02) { const gr = cx.createLinearGradient(0, 0, 0, 45); gr.addColorStop(0, 'rgba(255,236,200,.0)'); gr.addColorStop(1, `rgba(255,236,200,${0.35 * k})`); rect(0, 0, 20.4, 45.4, gr); }
+    });
+    // le battant tourne autour de ses gonds (côté entrée)
+    const ang = k * 1.35, du = Math.sin(ang) * 1.27, dv = Math.cos(ang) * 1.27;
+    const a = P(0.02, 9.2, 0), b = P(0.02 + du, 9.2 - dv, 0), c = P(0.02 + du, 9.2 - dv, 45), d = P(0.02, 9.2, 45);
+    poly([...a, ...b, ...c, ...d], k > 0.5 ? '#9c7a5c' : '#a8845f');
+    if (k < 0.5) { const m = P(0.02, 9.2 - dv * 0.16, 22); oval(m[0], m[1], 0.9, 0.9, '#f0d36f'); }
+  }
+
+  // ---- mobilier (trié par profondeur) ----
+  function screen(d: Desk, c: Cat | undefined, here: boolean, t: number, rm: boolean, i: number): void {
+    const w = 18.6, h = 12.2;
+    plane('fv', d.u + 0.42, d.v + 0.24, 36.4, () => {
+      if (!c) { rect(0, 0, w, h, '#1b1e27'); rect(0, 0, w, 3, 'rgba(255,255,255,.05)'); return; }
+      if (!here) { // économiseur d'écran
+        rect(0, 0, w, h, '#1d2433');
+        const fx2 = 2 + ((t * 5 + i * 7) % (w - 4)), fy = h / 2 + Math.sin(t * 2 + i) * 2.5;
+        oval(fx2, fy, 1.6, 1, '#6fd3d0'); tri(fx2 - 1.5, fy, fx2 - 3, fy - 1, fx2 - 3, fy + 1, '#3aa3a0');
+        return;
+      }
+      if (c.state === 'read' || (c.pose === 'sign')) {
+        rect(0, 0, w, h, '#eeeae2');
+        const o = rm ? 0 : Math.floor(t * 1.2);
+        for (let l = 0; l < 5; l++) rect(2, 1.6 + l * 2, 4 + rnd(l + o + i) * 10, 0.8, '#9a93a8');
+        rect(1, 1.4 + ((rm ? 0 : Math.floor(t * 0.8)) % 5) * 2, 0.8, 1.2, '#e8743b');
+        return;
+      }
+      rect(0, 0, w, h, '#1f2a3e');
+      const o = rm ? 0 : Math.floor(t * 5), tints = ['#9fd0ff', '#f0d36f', '#8fe0b0', '#ef8fc0', '#c3b5ff'];
+      for (let l = 0; l < 5; l++) {
+        const k = l + o + i * 17, ind = Math.floor(rnd(k) * 3) * 1.6;
+        const w1 = 2 + rnd(k + 1) * 5, w2 = 1 + rnd(k + 2) * 5;
+        const typing = l === 4 && !rm ? ((t * 5) % 1) * (w1 + w2 + 1) : w1 + w2 + 1;
+        rect(1.5 + ind, 1.4 + l * 2, Math.min(w1, typing), 0.8, tints[k % 5]);
+        const bw = Math.max(0, Math.min(w2, typing - w1 - 1)); if (bw) rect(2.5 + ind + w1, 1.4 + l * 2, bw, 0.8, tints[(k + 1) % 5]);
+      }
+      if (Math.floor(t * 3) % 2) rect(w - 2.4, h - 2.2, 0.8, 1.2, '#ffffff');
+    });
+  }
+  function chair(u: number, v: number, col: string): void {
+    const [x, y] = P(u, v);
+    oval(x, y, 6, 2.6, 'rgba(40,28,50,.18)');
+    line([x - 4.5, y, x + 4.5, y], '#3a3f4c', 1); line([x, y - 2, x, y + 2], '#3a3f4c', 1);
+    rect(x - 0.7, y - SEAT + 2, 1.4, SEAT - 2, '#5a6070');
+    cube(u - 0.3, v - 0.3, SEAT - 2, 0.6, 0.6, 2, col);
+  }
+  const chairBack = (u: number, v: number, col: string): void => cube(u - 0.3, v + 0.2, SEAT, 0.6, 0.12, 11, col);
   function deskDraw(d: Desk, i: number, t: number, rm: boolean): void {
     const c = [...cats.values()].find(k => k.desk === i);
-    const here = !!c && c.pose === 'sit' && !c.path.length;
-    const mx = d.x + (d.w >> 1) - 9;
-    R(d.x + 2, d.y + 23, d.w - 4, 2, 'rgba(20,12,24,.22)');
-    R(d.x, d.y, d.w, 16, '#c9a26e'); R(d.x, d.y, d.w, 1, '#ddb985'); R(d.x, d.y + 16, d.w, 3, '#8a6a42');
-    R(d.x + 1, d.y + 19, 2, 4, '#6e5434'); R(d.x + d.w - 3, d.y + 19, 2, 4, '#6e5434');
-    // écran
-    R(mx, d.y - 11, 18, 12, '#2a2438'); R(mx + 7, d.y + 1, 4, 2, '#2a2438');
-    let scr = '#1c1a24';
-    if (c) scr = here ? (c.state === 'read' ? '#e8e4dc' : c.state === 'type' ? '#2f5f8f' : '#33415a') : '#1f2433';
-    R(mx + 1, d.y - 10, 16, 9, scr);
-    if (here && c && c.state === 'type') {
-      const o = rm ? 0 : Math.floor(t * 5);
-      const tints = ['#bfe3ff', '#f0d36f', '#9ae6b4', '#ef8fc0'];
-      for (let l = 0; l < 4; l++) {
-        const k = l + o + i * 17, ind = Math.floor(rnd(k) * 3) * 2;
-        const w1 = 2 + Math.floor(rnd(k + 1) * 5), w2 = 1 + Math.floor(rnd(k + 2) * 5);
-        const typing = l === 3 ? Math.floor(((t * 5) % 1) * (w1 + w2 + 1)) : w1 + w2 + 1;
-        const a = Math.min(w1, typing), bw = Math.max(0, Math.min(w2, typing - w1 - 1));
-        R(mx + 2 + ind, d.y - 9 + l * 2, a, 1, tints[k % 4]); if (bw) R(mx + 3 + ind + w1, d.y - 9 + l * 2, bw, 1, tints[(k + 1) % 4]);
-      }
-      if (Math.floor(t * 3) % 2) R(mx + 15, d.y - 3, 1, 1, '#ffffff');
-    } else if (here && c && c.state === 'read') {
-      const o = rm ? 0 : Math.floor(t * 1.5);
-      for (let l = 0; l < 4; l++) R(mx + 3, d.y - 9 + l * 2, 6 + Math.floor(rnd(l + o + i) * 7), 1, '#9a93a8');
-      R(mx + 2, d.y - 9 + ((rm ? 0 : Math.floor(t * 0.75)) % 4) * 2, 1, 1, '#e8743b');
-    } else if (c && !here && !rm) { // économiseur d'écran : un petit poisson qui nage
-      const fx = mx + 2 + Math.floor((t * 4 + i * 3) % 12), fy = d.y - 7 + Math.round(Math.sin(t * 2 + i));
-      R(fx, fy, 2, 1, '#6fd3d0'); R(fx - 1, fy, 1, 1, '#2f8f8c');
-    } else if (!c) R(mx + 16, d.y - 1, 1, 1, '#7a3a3a');
-    R(mx + 1, d.y - 10, 16, 1, 'rgba(255,255,255,.12)');
-    // clavier, lampe, papiers ou plante
-    const kx = d.x + (d.w >> 1) - 6;
-    R(kx, d.y + 5, 12, 3, '#5a5266'); R(kx + 1, d.y + 5, 10, 1, '#7a7486');
-    if (here && c && c.state === 'type' && !rm) R(kx + 1 + Math.floor(rnd(Math.floor(t * 9) + i) * 10), d.y + 6, 1, 1, '#bfe3ff');
-    const lit = !!c;
-    R(d.x + 3, d.y - 6, 2, 9, '#7a7486'); R(d.x + 1, d.y - 8, 7, 3, lit ? '#f0d36f' : '#5a5266'); R(d.x + 2, d.y + 3, 5, 1, '#5a5266');
-    if (lit) { b!.fillStyle = 'rgba(240,211,111,.16)'; b!.fillRect(d.x, d.y - 5, 10, 12); }
+    const here = !!c && (c.pose === 'sit' || c.pose === 'sign') && !c.path.length && near(c, d.seat);
+    shade(d.u, d.v, 2, 0.95, 0.12);
+    cube(d.u + 0.08, d.v + 0.08, 0, 0.12, 0.75, 15, '#4a5060'); cube(d.u + 1.8, d.v + 0.08, 0, 0.12, 0.75, 15, '#4a5060');
+    cube(d.u + 0.2, d.v + 0.1, 6, 1.6, 0.08, 9, '#dcd6cc');
+    cube(d.u, d.v, 15, 2, 0.95, 1.6, '#e9e3d9', '#f6f2eb');
+    // écran sur pied
+    cube(d.u + 0.92, d.v + 0.2, 16.6, 0.16, 0.1, 9, '#3a3f4c');
+    cube(d.u + 0.75, d.v + 0.12, 16.6, 0.5, 0.3, 0.6, '#3a3f4c');
+    cube(d.u + 0.36, d.v + 0.12, 23, 1.28, 0.1, 14, '#2c303b');
+    screen(d, c, here, t, rm, i);
+    // clavier, tasse, papiers
+    cube(d.u + 0.62, d.v + 0.5, 16.6, 0.76, 0.24, 0.8, '#d5d9e1', '#eef0f4');
+    if (here && c && c.state === 'type' && !rm) { const k = Math.floor(t * 10 + i) % 6, [kx, ky] = P(d.u + 0.68 + k * 0.11, d.v + 0.58, 17.5); oval(kx, ky, 0.8, 0.4, '#9fd0ff'); }
     if (c) {
-      R(d.x + d.w - 10, d.y + 4, 7, 8, '#f5f3ee'); R(d.x + d.w - 9, d.y + 6, 5, 1, '#9a93a8'); R(d.x + d.w - 9, d.y + 8, 4, 1, '#9a93a8');
-      if (i === 0) { R(d.x + d.w - 15, d.y + 3, 3, 4, '#e8743b'); R(d.x + d.w - 12, d.y + 4, 1, 2, '#e8743b'); if (!rm && Math.floor(t * 2) % 2) R(d.x + d.w - 14, d.y + 1 - (Math.floor(t * 4) % 2), 1, 1, 'rgba(255,255,255,.5)'); }
-      if (clock - c.got < 6 && c.got > 0) { R(d.x + 9, d.y + 9, 7, 6, PAPER); R(d.x + 10, d.y + 10, 5, 1, '#e8743b'); R(d.x + 10, d.y + 12, 4, 1, '#9a93a8'); }
+      cube(d.u + 1.6, d.v + 0.55, 16.6, 0.2, 0.2, 3, i === 0 ? '#e8743b' : '#f5f2ec');
+      if (!rm && i === 0 && here) { const [mx, my] = P(d.u + 1.7, d.v + 0.65, 21); const s = (t * 0.8) % 1; oval(mx + Math.sin(t * 3) * 0.6, my - s * 5, 0.8, 1.1, `rgba(255,255,255,${(0.5 * (1 - s)).toFixed(2)})`); }
+      if (c.got > 0 && clock - c.got < 6) plane('top', d.u + 0.15, d.v + 0.45, 16.6, () => { rect(0, 0, 7, 5.5, PAPER); rect(1, 1.2, 5, 0.6, '#e8743b'); rect(1, 2.6, 4, 0.5, '#9a93a8'); rect(1, 3.6, 4.5, 0.5, '#9a93a8'); });
     } else {
-      R(d.x + d.w - 9, d.y - 1, 6, 5, '#a8673f'); R(d.x + d.w - 10, d.y - 6, 8, 5, '#4f9a5a'); R(d.x + d.w - 8, d.y - 9, 4, 3, '#5fb26a');
+      cube(d.u + 1.55, d.v + 0.4, 16.6, 0.28, 0.28, 3, '#b9774d'); const [px, py] = P(d.u + 1.69, d.v + 0.54, 21); oval(px, py, 3, 2.4, '#5fa86a'); oval(px + 0.8, py - 1.6, 1.8, 1.6, '#72bd7d');
     }
-    if (here && c && (c.state === 'type' || c.state === 'read')) { // lumière de l'écran sur le bureau
-      b!.fillStyle = c.state === 'read' ? 'rgba(255,250,235,.14)' : 'rgba(150,205,255,.16)';
-      b!.fillRect(mx - 3, d.y + 1, 24, 12); b!.fillRect(mx - 1, d.y + 13, 20, 4);
+    if (here && c && (c.state === 'type' || c.state === 'read')) { // lueur de l'écran
+      const [gx, gy] = P(d.u + 1, d.v + 0.5, 17);
+      const gr = cx.createRadialGradient(gx, gy, 1, gx, gy, 22);
+      gr.addColorStop(0, c.state === 'read' ? 'rgba(255,248,225,.28)' : 'rgba(140,200,255,.30)'); gr.addColorStop(1, 'rgba(140,200,255,0)');
+      oval(gx, gy, 22, 11, gr);
     }
-    // chaise vide, rentrée sous le bureau
-    if (!here) { R(d.seat.x - 5, d.y + 19, 10, 4, '#4a4458'); R(d.seat.x - 4, d.y + 23, 8, 1, '#3d3749'); }
+  }
+  function labDraw(t: number, busy: number, rm: boolean): void {
+    shade(8.95, 0, 3.75, 1, 0.1);
+    cube(9.0, 0.05, 0, 3.6, 0.85, 14, '#d3d8df', undefined, '#dfe3e9', '#bcc2cb');
+    plane('fv', 9.0, 0.9, 13, () => { for (let k = 0; k < 4; k++) { rect(k * 14.4 + 1, 1.5, 12.4, 10, 'rgba(255,255,255,.18)'); rect(k * 14.4 + 6, 4, 3, 0.8, '#9aa2ae'); } });
+    cube(8.95, 0, 14, 3.7, 0.95, 1.4, '#f4f6f8', '#fbfcfd');
+    const cols = ['#57c79a', '#ef8fc0', '#f0b341'];
+    cols.forEach((c, i) => {
+      const [x, y] = P(9.6 + i * 1.1, 0.45, 15.4);
+      oval(x, y - 3, 3, 3, 'rgba(230,236,244,.9)'); rect(x - 1, y - 9, 2, 5, 'rgba(230,236,244,.9)');
+      cx.save(); cx.beginPath(); cx.ellipse(x, y - 3, 2.6, 2.6, 0, 0, Math.PI * 2); cx.clip(); rect(x - 3, y - 3.4, 6, 4, c); cx.restore();
+      oval(x - 1, y - 4.2, 0.6, 0.6, 'rgba(255,255,255,.8)');
+      if (!rm) for (let k = 0; k < (busy ? 3 : 1); k++) { const ph = (t * (busy ? 1.6 : 0.5) + i * 0.37 + k * 0.33) % 1; oval(x + Math.sin(ph * 9 + k) * 0.7, y - 6 - ph * 9, 0.6 * (1 - ph) + 0.2, 0.6 * (1 - ph) + 0.2, c); }
+    });
+    // banc de test : diodes
+    cube(12.05, 0.2, 15.4, 0.45, 0.5, 9, '#3a3f4c');
+    plane('fv', 12.05, 0.7, 23, () => { for (let k = 0; k < 3; k++) oval(2 + k * 2.2, 2, 0.6, 0.6, busy && !rm && Math.floor(t * 6 + k) % 2 ? '#57c79a' : k === 0 ? '#2f9e6e' : '#4a5262'); rect(1, 5, 5.5, 0.6, '#5e6676'); });
+  }
+  function coffeeDraw(t: number, busy: boolean, rm: boolean): void {
+    shade(0.25, 0, 2.75, 1, 0.1);
+    cube(0.3, 0.05, 0, 2.6, 0.85, 14, '#b98f63', undefined, '#b98f63', '#9c7651');
+    plane('fv', 0.3, 0.9, 13, () => { for (let k = 0; k < 3; k++) { rect(k * 13.8 + 1, 1.5, 12, 10, 'rgba(255,255,255,.1)'); rect(k * 13.8 + 5, 3, 4, 0.8, '#e9dcc8'); } });
+    cube(0.25, 0, 14, 2.7, 0.95, 1.4, '#efe9df', '#f8f5ef');
+    cube(0.55, 0.15, 15.4, 0.62, 0.5, 11, '#3a3f4c', '#4a5060');
+    plane('fv', 0.55, 0.65, 25, () => { rect(1.5, 1.5, 6.5, 3, '#1f2430'); rect(2, 2, 3, 2, busy && Math.floor(t * 2) % 2 ? '#57c79a' : '#2f6e55'); rect(3.5, 6, 3, 3.2, '#22262f'); oval(8.4, 2.6, 0.8, 0.8, '#e5534b'); });
+    for (let k = 0; k < 3; k++) { const [x, y] = P(1.6 + k * 0.35, 0.5, 15.4); rrect(x - 1.2, y - 3, 2.4, 3, 0.5, ['#f5f2ec', '#e8743b', '#5aa9f0'][k]); }
+    if (!rm) { const [x, y] = P(0.85, 0.5, 26.4); for (let k = 0; k < (busy ? 3 : 1); k++) { const s = (t * 0.7 + k / 3) % 1; oval(x + Math.sin(t * 2 + k * 2) * 1.2, y - s * 10, 1 + s, 1.2 + s * 0.8, `rgba(255,255,255,${(0.45 * (1 - s)).toFixed(2)})`); } }
+  }
+  function plantDraw(u: number, v: number, s: number, i: number, t: number, rm: boolean): void {
+    shade(u - 0.25, v - 0.25, 0.5, 0.5, 0.14);
+    cube(u - 0.22 * s, v - 0.22 * s, 0, 0.44 * s, 0.44 * s, 9 * s, '#c47f52', '#a86a44');
+    const [x, y] = P(u, v, 9 * s), sw = rm ? 0 : Math.sin(t * 1.2 + i * 2) * 0.06;
+    cx.save(); cx.translate(x, y); cx.rotate(sw);
+    const leaves: [number, number, number, number, string][] = [[-5, -5, 5, 3, '#4f9a5a'], [5, -6, 5, 3, '#4f9a5a'], [0, -9, 5.5, 5, '#5fae69'], [-3, -14, 4, 4, '#6fbf78'], [3, -15, 4, 4.5, '#5fae69'], [0, -19, 3, 3.5, '#7fcb87']];
+    for (const [lx, ly, rx, ry, c] of leaves) oval(lx * s, ly * s, rx * s, ry * s, c);
+    cx.restore();
+  }
+  function sofaDraw(part: 0 | 1): void {
+    const col = '#d08c5b';
+    if (part === 0) {
+      shade(11.5, 4.3, 1.5, 3.9, 0.14);
+      cube(11.55, 4.55, 0, 1.4, 3.3, 7, col, undefined, '#c27e4f', '#b3713f');
+      cube(12.55, 4.55, 7, 0.4, 3.3, 10, col, '#e0a274', '#c27e4f', '#a9693a');
+      for (let k = 0; k < 3; k++) cube(11.6, 4.62 + k * 1.06, 7, 0.95, 1.0, 2.2, '#dd9b6b', '#e7ae83');
+      cube(11.55, 4.3, 0, 1.4, 0.28, 12.5, col, '#e0a274');
+      cube(12.2, 4.7, 9, 0.3, 0.6, 5, '#f0d36f', '#f6e39a');
+    } else cube(11.55, 7.85, 0, 1.4, 0.28, 12.5, col, '#e0a274');
+  }
+  function lampDraw(night: boolean): void {
+    const [x, y] = P(12.6, 9.35);
+    oval(x, y, 4, 1.8, 'rgba(40,28,50,.2)'); rect(x - 0.6, y - 34, 1.2, 34, '#4a5060');
+    const top = y - 34;
+    poly([x - 5, top + 6, x + 5, top + 6, x + 3.4, top - 2, x - 3.4, top - 2], night ? '#ffe7a8' : '#f3e3c0');
+    if (night) { const gr = cx.createRadialGradient(x, top + 8, 1, x, top + 8, 40); gr.addColorStop(0, 'rgba(255,220,150,.28)'); gr.addColorStop(1, 'rgba(255,220,150,0)'); oval(x, top + 8, 40, 30, gr); }
+  }
+  function counterDraw(): void {
+    shade(0.95, 6.25, 0.8, 1.55, 0.12);
+    cube(1.0, 6.3, 0, 0.6, 1.4, 14, '#b98f63', undefined, '#a98058', '#9c7651');
+    cube(0.95, 6.25, 14, 0.75, 1.5, 1.4, '#efe9df', '#f8f5ef');
+    const [bx, by] = P(1.3, 7.3, 15.4); oval(bx, by, 2, 0.8, '#b08a3a'); cx.beginPath(); cx.arc(bx, by, 1.8, Math.PI, 0); cx.fillStyle = '#f0c44f'; cx.fill(); oval(bx, by - 2, 0.5, 0.5, '#b08a3a');
+    plane('top', 1.05, 6.45, 15.4, () => { rect(0, 0, 7, 5, '#f5f2ec'); rect(1, 1, 5, 3, '#e3dccd'); });
   }
 
+  // ---- chats ----
   function catDraw(c: Cat, t: number, rm: boolean): void {
-    const x = Math.round(c.x), y0 = Math.round(c.y), p = c.pal;
-    const moving = c.pose === 'walk';
-    const f = moving ? Math.floor(c.step / 3) % 4 : 0;
-    const bob = moving && (f === 1 || f === 3) ? -1 : 0, y = y0 + bob;
-    const sw = rm ? 0 : Math.round(Math.sin(t * 3 + c.seed % 7) * 1.4);
-    const blink = !rm && (t * 0.7 + (c.seed % 100) / 37) % 4 < 0.12;
-    const hot = c.id && (c.id === hover || (focus >= 0 && order[focus] === c.id));
-    if (hot) { R(x - 8, y0 - 1, 16, 3, 'rgba(255,255,255,.35)'); R(x - 6, y0 + 2, 12, 1, 'rgba(255,255,255,.2)'); }
-    if (c.pose === 'nap') {
-      const br = rm ? 0 : Math.floor(t * 0.8) % 2;
-      R(x - 8, y0 - 1, 18, 2, 'rgba(20,12,24,.2)');
-      R(x - 7, y0 - 7, 14, 6, p.c); R(x - 6, y0 - 8 - br, 12, 1 + br, p.c); R(x - 6, y0 - 1, 12, 1, p.d); R(x - 5, y0 - 6, 6, 1, p.l);
-      R(x + 3, y0 - 10, 7, 6, p.c); R(x + 3, y0 - 12, 2, 2, p.c); R(x + 8, y0 - 12, 2, 2, p.c); R(x + 4, y0 - 7, 2, 1, INK); R(x + 7, y0 - 7, 2, 1, INK);
-      R(x + 6, y0 - 5, 1, 1, PINK); R(x - 7, y0 - 3, 11, 2, p.d); R(x - 8, y0 - 4, 2, 2, p.d);
-      if (!rm) for (let k = 0; k < 3; k++) { const ph = (t * 0.6 + k / 3) % 1; if (ph < 0.85) glyphs('z', x + 9 + Math.round(ph * 6) + k, y0 - 15 - Math.round(ph * 12), `rgba(255,255,255,${(0.9 - ph).toFixed(2)})`); }
-      else glyphs('z', x + 10, y0 - 18, '#ffffff');
+    const [fx0, fy0] = P(c.u, c.v), p = c.pal, isHot = hot(c);
+    const pose = c.pose, sit = pose === 'sit', nap = pose === 'nap';
+    const walk = pose === 'walk', ph = c.step * 7.5;
+    const lift = c.hl * 2.5, bob = walk ? -Math.abs(Math.sin(ph)) * 1.6 : 0;
+    const k = c.land > 0 ? Math.sin((1 - c.land / 0.3) * Math.PI) : 0;
+    const br = rm ? 0 : Math.sin(t * 2.4 + (c.seed % 50)) * (nap ? 0.05 : 0.018);
+    const sx = 1 + k * 0.1 + br * 0.5, sy = 1 - k * 0.13 + br;
+    const sway = rm ? 0 : Math.sin(t * (walk ? 6 : 2.2) + (c.seed % 9)) * (walk ? 2.4 : 1.6);
+    const blink = !rm && (t * 0.6 + (c.seed % 100) / 37) % 4 < 0.1;
+    // ombre, anneau au survol
+    if (!sit) oval(fx0, fy0, (nap ? 9.5 : 7.2) - lift * 0.4, (nap ? 3.6 : 3) - lift * 0.15, 'rgba(40,24,50,.24)');
+    if (isHot) { cx.beginPath(); cx.ellipse(fx0, fy0 - (sit ? SEAT - 3 : 0), 10.5, 4.8, 0, 0, Math.PI * 2); cx.strokeStyle = p.c; cx.lineWidth = 1.4; cx.stroke(); oval(fx0, fy0 - (sit ? SEAT - 3 : 0), 10.5, 4.8, 'rgba(255,255,255,.18)'); }
+    if (sit) chair(c.u, c.v, '#4f5668');
+    cx.save();
+    cx.translate(fx0, fy0 + bob - lift - (sit ? SEAT : 0));
+    const flip = c.face === 'pv' || c.face === 'nu';
+    if (flip) cx.scale(-1, 1);
+    cx.scale(sx, sy);
+    const body = (x: number, y: number, rx: number, ry: number): void => {
+      const gr = cx.createRadialGradient(x - rx * 0.3, y - ry * 0.45, 0.5, x, y, Math.max(rx, ry) * 1.15);
+      gr.addColorStop(0, p.l); gr.addColorStop(0.55, p.c); gr.addColorStop(1, p.d); oval(x, y, rx, ry, gr);
+    };
+    if (nap) {
+      line([-7.5, -2, -4, 2, 5, 0.6], p.d, 2.4);
+      body(0, -4.4, 8.2, 4.6); oval(-1, -2.6, 4.8, 1.8, p.b);
+      body(5.2, -6.2, 4.6, 3.9);
+      tri(2.4, -8.6, 2.6, -12.2, 5.2, -9.6, p.c); tri(6.2, -9.8, 8.8, -11.8, 8.9, -8.4, p.c);
+      line([3.4, -6.4, 4.4, -5.8, 5.4, -6.4], INK, 0.6); line([6.4, -6.4, 7.2, -5.8, 8.1, -6.4], INK, 0.6);
+      oval(7.4, -4.8, 0.6, 0.45, PINK);
+      cx.restore();
+      if (!rm) for (let j = 0; j < 3; j++) {
+        const s = (t * 0.45 + j / 3) % 1;
+        cx.font = `700 ${(3.4 + s * 2.4).toFixed(1)}px ${SANS}`; cx.fillStyle = `rgba(90,110,160,${(0.85 * (1 - s)).toFixed(2)})`;
+        cx.fillText('z', fx0 + 7 + s * 6 + Math.sin(s * 6) * 1.2, fy0 - 10 - s * 12);
+      } else { cx.font = `700 5px ${SANS}`; cx.fillStyle = 'rgba(90,110,160,.8)'; cx.fillText('z', fx0 + 9, fy0 - 14); }
       return;
     }
-    R(x - 5, y0 - 1, 10, 2, 'rgba(20,12,24,.28)'); R(x - 4, y0 + 1, 8, 1, 'rgba(20,12,24,.14)');
-    const sit = c.pose === 'sit';
-    if (sit) { // de dos, sur sa chaise, face à l'écran
-      const typing = c.state === 'type' && !rm, pw = typing ? Math.floor(t * 9 + c.seed) % 2 : 0;
-      const tilt = c.state === 'read' && !rm ? (Math.floor(t * 0.5 + c.seed) % 2 ? 1 : 0) : 0;
-      R(x - 5, y - 9, 10, 7, p.c); R(x - 6, y - 5, 12, 3, p.c); R(x - 1, y - 9, 2, 6, p.d);
-      R(x - 6 + tilt, y - 17, 12, 8, p.c); R(x - 6 + tilt, y - 10, 12, 1, p.d); R(x - 2 + tilt, y - 16, 1, 3, p.d); R(x + 1 + tilt, y - 16, 1, 3, p.d);
-      R(x - 6 + tilt, y - 20, 3, 3, p.c); R(x + 3 + tilt, y - 20, 3, 3, p.c); R(x - 5 + tilt, y - 19, 1, 2, p.d); R(x + 4 + tilt, y - 19, 1, 2, p.d);
-      R(x - 5 + tilt, y - 17, 10, 1, p.l);
-      R(x - 8, y - 17 - pw, 2, 4, p.c); R(x + 6, y - 17 - (typing ? 1 - pw : 0), 2, 4, p.c);
-      R(x - 6, y - 3, 12, 4, '#4a4458'); R(x - 6, y - 3, 12, 1, '#5a5266'); R(x - 7, y + 1, 2, 1, '#2a2438'); R(x + 5, y + 1, 2, 1, '#2a2438');
-      R(x + 5, y + 1 + (sw > 0 ? 1 : 0), 2, 3, p.d);
+    const back = c.face === 'nu' || c.face === 'nv';
+    const l1 = walk ? Math.max(0, Math.sin(ph)) * 1.6 : 0, l2 = walk ? Math.max(0, -Math.sin(ph)) * 1.6 : 0;
+    const leg = (x: number, l: number, col: string): void => rrect(x - 1.3, -3.6 - l, 2.6, 3.6, 1.2, col);
+    if (sit) {
+      const typing = c.state === 'type' && !rm, pw = typing ? Math.sin(t * 22 + c.seed) * 0.9 : 0;
+      const tilt = c.state === 'read' && !rm ? Math.sin(t * 0.8 + c.seed) * 0.6 : 0;
+      line([-3, -2, -9, 0, -10 + sway * 0.6, -6], p.d, 2.4);
+      body(0, -6, 6.2, 5.2);
+      line([3.5, -8.5, 7, -11 + pw], p.c, 2.2); line([-2.5, -8.5, 3, -12.5 - pw], p.c, 2.2);
+      cx.save(); cx.translate(tilt, 0);
+      body(0.6, -14.8, 6.4, 5.7);
+      tri(-4.8, -17.8, -4.6, -24, -0.6, -19.6, p.c); tri(2.4, -19.8, 6.2, -23.6, 6.4, -17.4, p.c);
+      tri(-4, -18.6, -3.9, -22.4, -1.4, -19.8, p.d); tri(3, -19.8, 5.6, -22.2, 5.6, -18.4, p.d);
+      line([-1, -19.4, -1.2, -17], p.d, 0.9); line([1.6, -19.6, 1.6, -17.2], p.d, 0.9);
+      cx.restore();
+      cx.restore();
+      chairBack(c.u, c.v, '#4f5668');
       return;
     }
-    const face: Face = c.pose === 'sign' ? 'down' : c.face;
-    if (face === 'left' || face === 'right') {
-      const fl = face === 'left';
-      const s = (dx: number, dy: number, w: number, h: number, col: string): void => R(fl ? x - dx - w : x + dx, y + dy, w, h, col);
-      s(-8, -13 + sw, 2, 6, p.c); s(-7, -8, 2, 2, p.c); s(-8, -14 + sw, 2, 1, p.d);
-      const legs: [number, number][][] = [[[-5, 0], [-3, 0], [1, 0], [3, 0]], [[-6, 0], [-4, 1], [2, 1], [4, 0]], [[-5, 0], [-3, 0], [1, 0], [3, 0]], [[-4, 1], [-2, 0], [0, 0], [2, 1]]];
-      const pose = c.pose === 'yarn' ? (Math.floor(t * 4) % 2 ? [[-5, 0], [-3, 0], [3, 2], [1, 0]] as [number, number][] : legs[0]) : legs[f];
-      pose.forEach(([dx, lift], k) => s(dx, -3 - lift, 2, 3, k % 2 ? p.d : p.c));
-      s(-6, -10, 11, 7, p.c); s(-6, -10, 11, 1, p.l); s(-4, -5, 8, 2, p.l);
-      s(2, -17, 8, 8, p.c); s(2, -17, 8, 1, p.l); s(3, -20, 2, 3, p.c); s(7, -20, 2, 3, p.c); s(4, -19, 1, 1, PINK);
-      s(7, -14, 1, blink ? 1 : 2, INK); s(9, -12, 1, 1, PINK); s(10, -12, 2, 1, 'rgba(255,255,255,.55)'); s(2, -10, 7, 1, p.d);
-      if (c.carry) { s(6, -10, 6, 7, PAPER); s(7, -8, 4, 1, '#9a93a8'); s(7, -6, 3, 1, '#9a93a8'); }
-      if (c.pose === 'plant') { s(8, -11, 5, 4, '#5a8fd8'); s(12, -12, 2, 1, '#5a8fd8'); if (!rm) { const ph = Math.floor(t * 6) % 3; s(14, -11 + ph * 2, 1, 1, '#9fd3f0'); } }
-      if (c.pose === 'yarn') { const yx = Math.round((rm ? 0 : Math.sin(t * 2) * 3)); R(fl ? x - 14 + yx : x + 10 + yx, y0 - 5, 6, 5, '#e86a6a'); R(fl ? x - 13 + yx : x + 11 + yx, y0 - 4, 4, 1, '#f3a0a0'); R(fl ? x - 12 + yx : x + 12 + yx, y0 - 2, 3, 1, '#c24f4f'); R(fl ? x - 18 + yx : x + 15 + yx, y0 - 1, 4, 1, '#e86a6a'); }
-      return;
-    }
-    const back = face === 'up';
-    const lift = (k: number): number => (moving && ((k === 0 && f === 1) || (k === 1 && f === 3)) ? 1 : 0);
-    if (!back) { R(x + 4, y - 6 + sw, 2, 2, p.d); R(x + 5, y - 10 + sw, 2, 4, p.c); R(x + 5, y - 11 + sw, 2, 1, p.d); }
-    R(x - 4, y - 2 - lift(0), 3, 2, back ? p.d : p.c); R(x + 1, y - 2 - lift(1), 3, 2, back ? p.d : p.c);
-    R(x - 4, y - 10, 8, 8, p.c); R(x + 3, y - 10, 1, 8, p.d);
-    if (!back) R(x - 2, y - 8, 4, 5, p.l); else R(x - 1, y - 10, 2, 7, p.d);
-    R(x - 6, y - 18, 12, 8, p.c); R(x - 5, y - 18, 10, 1, p.l); R(x - 5, y - 11, 10, 1, p.d);
-    R(x - 6, y - 21, 3, 3, p.c); R(x + 3, y - 21, 3, 3, p.c); R(x - 5, y - 20, 1, 2, back ? p.d : PINK); R(x + 4, y - 20, 1, 2, back ? p.d : PINK);
-    if (back) {
-      R(x - 2, y - 17, 1, 3, p.d); R(x + 1, y - 17, 1, 3, p.d);
-      R(x + 2, y - 5, 2, 2, p.d); R(x + 4, y - 8 + sw, 2, 4, p.c); R(x + 4, y - 9 + sw, 2, 1, p.d);
-      if (c.pose === 'lab' || c.pose === 'board') { const up = rm ? 0 : Math.floor(t * (c.pose === 'lab' ? 3 : 5)) % 2; R(x + 5, y - 17 - up, 2, 5, p.c); }
-      if (c.pose === 'coffee') R(x - 7, y - 15, 2, 4, p.c);
-    } else {
-      R(x - 4, y - 15, 2, blink ? 1 : 2, INK); R(x + 2, y - 15, 2, blink ? 1 : 2, INK);
-      if (!blink) { R(x - 4, y - 15, 1, 1, '#ffffff'); R(x + 2, y - 15, 1, 1, '#ffffff'); }
-      R(x - 1, y - 13, 2, 1, PINK); R(x - 8, y - 13, 2, 1, 'rgba(255,255,255,.55)'); R(x + 6, y - 13, 2, 1, 'rgba(255,255,255,.55)');
-      if (c.seed % 3 === 0) R(x - 1, y - 18, 2, 2, p.d);
-      if (c.carry) { R(x + 2, y - 10, 7, 7, PAPER); R(x + 3, y - 8, 5, 1, '#9a93a8'); R(x + 3, y - 6, 4, 1, '#9a93a8'); R(x + 1, y - 9, 2, 2, p.c); }
-      if (c.pose === 'sign') {
-        const sb = rm ? 0 : Math.floor(t * 1.6 + c.seed) % 2;
-        R(x + 6, y - 27 - sb, 1, 16, '#8a6a42'); R(x + 5, y - 12, 3, 2, p.c);
-        R(x + 1, y - 36 - sb, 11, 10, INK); R(x + 2, y - 35 - sb, 9, 8, PAPER); glyphs('?', x + 5, y - 34 - sb, '#e8743b');
+    if (!back) {
+      line([-4, -6, -11, -7, -9.5 + sway, -16], p.d, 2.6);
+      leg(-3.4, l1, p.d); leg(-0.4, l2, p.d);
+      body(0, -7.6, 6.2, 5.4); oval(1.8, -6.6, 3.1, 3.6, p.b);
+      leg(1.8, l2, p.c); leg(4.4, l1, p.c);
+      oval(1.9, -3.4, 1.1, 0.6, p.b); oval(4.5, -3.4, 1.1, 0.6, p.b);
+      body(1.6, -16.2, 6.6, 5.9);
+      tri(-3.4, -19.6, -3.6, -25.8, 1, -21.4, p.c); tri(3.6, -21.4, 7.6, -25.2, 7.8, -18.8, p.c);
+      tri(-2.6, -20.2, -2.8, -24, 0, -21.2, PINK); tri(4.4, -21.2, 6.9, -23.8, 7, -19.8, PINK);
+      if (c.seed % 3 === 0) { line([0, -21.8, 0.4, -19.6], p.d, 0.8); line([2, -22, 2, -19.8], p.d, 0.8); }
+      if (c.seed % 3 === 1) oval(-0.4, -17.4, 2.6, 2.4, p.d);
+      oval(3.8, -13.6, 2.6, 1.8, p.b);
+      if (blink) { line([-0.6, -16.4, 1.2, -16.4], INK, 0.7); line([3.8, -16.4, 5.6, -16.4], INK, 0.7); }
+      else { oval(0.3, -16.4, 1.15, 1.55, INK); oval(4.7, -16.4, 1.15, 1.55, INK); oval(0.7, -17, 0.45, 0.45, '#ffffff'); oval(5.1, -17, 0.45, 0.45, '#ffffff'); }
+      tri(3.1, -14.6, 4.5, -14.6, 3.8, -13.7, PINK);
+      oval(-1.6, -13.8, 1.4, 0.8, 'rgba(244,163,180,.45)'); oval(7.3, -13.8, 1.2, 0.8, 'rgba(244,163,180,.45)');
+      if (c.id && c.id === order[0]) { line([-2.6, -10.6, 1.6, -10, 6, -10.8], '#f0b341', 1.3); oval(1.8, -9.2, 1, 1, '#f0c44f'); }
+      if (c === porter) { body(1.2, -21.4, 6.2, 1.9); rrect(-2.6, -25, 7.8, 4.2, 1.6, '#3a4f7a'); rect(-2.6, -22.4, 7.8, 1, '#f0c44f'); }
+      if (c.carry) { cx.save(); cx.translate(6.4, -9); cx.rotate(-0.12); rect(-1, -4, 6.4, 7.6, PAPER); rect(0, -2.6, 4.4, 0.6, '#9a93a8'); rect(0, -1, 3.6, 0.6, '#9a93a8'); rect(0, 0.6, 4, 0.6, '#9a93a8'); cx.restore(); oval(6.4, -6.6, 1.4, 1.2, p.c); }
+      if (pose === 'plant') {
+        rrect(6.6, -11, 5, 4, 1, '#4f8fd0'); line([11.4, -10.4, 14, -12.6], '#4f8fd0', 1);
+        if (!rm) for (let j = 0; j < 3; j++) { const s = (t * 1.6 + j / 3) % 1; oval(14.4 + s * 2, -12.4 + s * 9, 0.5, 0.7, 'rgba(120,190,240,.85)'); }
       }
+      if (pose === 'sign') {
+        const sb = rm ? 0 : Math.sin(t * 3 + c.seed) * 0.8;
+        line([7.4, -8, 7.6, -30 + sb], '#9c7651', 1.2);
+        oval(7.4, -9, 1.4, 1.2, p.c);
+        rrect(1.2, -41 + sb, 13, 11.5, 2, INK); rrect(2.2, -40 + sb, 11, 9.5, 1.5, PAPER);
+        cx.save(); if (flip) { cx.translate(7.7, 0); cx.scale(-1, 1); cx.translate(-7.7, 0); }
+        cx.font = `800 8px ${SANS}`; cx.fillStyle = '#e8743b'; cx.textBaseline = 'middle'; cx.textAlign = 'center'; cx.fillText('?', 7.7, -34.8 + sb); cx.textAlign = 'start';
+        cx.restore();
+      }
+    } else {
+      leg(-2.6, l1, p.d); leg(2.4, l2, p.d);
+      body(0, -7.6, 6.2, 5.4);
+      body(0.8, -16, 6.4, 5.8);
+      tri(-4.6, -19, -4.4, -25.4, -0.4, -20.8, p.c); tri(2.6, -21, 6.6, -25, 6.8, -18.6, p.c);
+      tri(-3.8, -19.8, -3.7, -23.6, -1.2, -20.8, p.d); tri(3.2, -20.8, 6, -23.4, 6, -19.6, p.d);
+      line([-1.2, -21, -1.4, -18], p.d, 0.9); line([1.6, -21.2, 1.6, -18.2], p.d, 0.9);
+      line([-2, -4, -9, -3, -8.4 + sway, -12.6], p.d, 2.6);
+      const up = rm ? 0.5 : pose === 'lab' ? Math.max(0, Math.sin(t * 5 + c.seed)) : pose === 'board' ? Math.max(0, Math.sin(t * 7)) : 0;
+      if (pose === 'lab' || pose === 'board') { line([4, -11, 6.4, -17 - up * 3], p.c, 2.2); oval(6.5, -17.6 - up * 3, 1.3, 1.3, p.l); }
+      if (pose === 'coffee') { line([4.6, -10.4, 6.6, -12.6], p.c, 2); rrect(6, -15.6, 3.2, 3.6, 0.6, '#f5f2ec'); if (!rm) { const s = (t * 0.9) % 1; oval(7.6 + Math.sin(t * 3) * 0.6, -17 - s * 5, 0.8, 1, `rgba(255,255,255,${(0.6 * (1 - s)).toFixed(2)})`); } }
+      if (c.carry) { cx.save(); cx.translate(5.4, -12); cx.rotate(0.1); rect(-1, -4, 6.4, 7.6, PAPER); rect(0, -2.6, 4.4, 0.6, '#9a93a8'); rect(0, -1, 3.6, 0.6, '#9a93a8'); cx.restore(); }
     }
-    if (c.mark && c.mt > 0 && c.pose === 'lab') {
-      const ok = c.mark === 'ok', my = y - 31 - (rm ? 0 : Math.round(Math.sin(t * 3)));
-      R(x - 3, my, 8, 7, INK); R(x - 2, my + 1, 6, 5, ok ? '#2f9e6e' : '#d9534f');
-      if (ok) tick(x - 2, my + 2, '#ffffff'); else cross(x - 1, my + 1, '#ffffff');
+    cx.restore();
+    // résultat des tests : pastille qui saute au-dessus de la tête
+    if (c.mark && c.mt > 0 && pose === 'lab') {
+      const ok = c.mark === 'ok', pop = rm ? 1 : ease(Math.min(1, (5 - c.mt) / 0.25)) * (1 + 0.15 * Math.sin(Math.min(1, (5 - c.mt) / 0.25) * Math.PI));
+      const mx = fx0 + 1, my = fy0 - 33 - lift - (rm ? 0 : Math.sin(t * 3) * 0.8);
+      cx.save(); cx.translate(mx, my); cx.scale(pop, pop);
+      oval(0, 0, 4.6, 4.6, ok ? '#2f9e6e' : '#d9534f'); oval(0, 0, 4.6, 4.6, 'rgba(255,255,255,.08)');
+      if (ok) line([-2, 0, -0.5, 1.6, 2.3, -1.6], '#ffffff', 1.1); else { line([-1.6, -1.6, 1.6, 1.6], '#ffffff', 1.1); line([1.6, -1.6, -1.6, 1.6], '#ffffff', 1.1); }
+      cx.restore();
     }
   }
 
-  function porterDraw(t: number, rm: boolean): void {
-    const m = mail;
-    porter.face = m && m.phase === 0 ? 'left' : 'down';
-    porter.carry = !!m && m.phase === 1;
-    porter.pose = 'stand';
-    catDraw(porter, t, rm);
-    if (m && m.phase === 2) R(PORTER.x + 5, PORTER.y - 19, 2, 5, porter.pal.c);
-    R(222, 198, 32, 4, '#d8bf94'); R(222, 198, 32, 1, '#e6d2ad'); R(222, 202, 32, 8, '#c4a57a'); R(222, 210, 32, 2, '#8a6f4a');
-    R(226, 204, 24, 1, '#b39468'); R(246, 195, 4, 3, '#f0d36f'); R(247, 194, 2, 1, '#c9a84f'); R(224, 196, 5, 2, '#e6e1ec');
-  }
-
+  // ---- image ----
   function draw(t: number): void {
     const rm = reduced();
-    b!.drawImage(bg, 0, 0);
-    windows(t, rm); clockFace(); boardDraw(t);
+    g.setTransform(1, 0, 0, 1, 0, 0);
+    g.clearRect(0, 0, cv.width, cv.height);
+    g.drawImage(bg, 0, 0);
+    g.setTransform(S, 0, 0, S, 0, 0);
+    cx = g;
     const all = order.map(id => cats.get(id)).filter((c): c is Cat => !!c);
     const at = (pose: Pose): number => all.filter(c => c.pose === pose).length;
-    coffeeDraw(t, at('coffee') > 0, rm); labDraw(t, at('lab'), rm);
-    // par profondeur : ce qui est plus bas passe devant
-    const items: { y: number; f: () => void }[] = [];
-    desks.forEach((d, i) => items.push({ y: d.y + 19, f: () => deskDraw(d, i, t, rm) }));
-    PLANTS.forEach((p, i) => items.push({ y: p.y + 16, f: () => plantDraw(p, i, t, rm) }));
-    items.push({ y: 172, f: sofaDraw });
-    items.push({ y: 199.5, f: () => porterDraw(t, rm) });
-    for (const c of all) items.push({ y: c.y + (c.pose === 'nap' ? 0.5 : 0), f: () => catDraw(c, t, rm) });
-    items.sort((a, z) => a.y - z.y).forEach(it => it.f());
-    // porte : ouverte quand une lettre ou un nouveau venu passe
-    const open = (mail && mail.phase === 0) || all.some(c => c.y > 205 && c.x > 190 && c.x < 224);
-    if (open) { R(196, 211, 3, 12, '#6e5434'); R(197, 212, 1, 10, '#8a6a42'); } else { R(196, 219, 22, 5, '#6e5434'); R(197, 219, 20, 1, '#8a6a42'); R(213, 221, 2, 1, '#f0d36f'); }
+    const night = sky()[2];
+    windowsDraw(t, rm); clockDraw(); boardDraw(); ciDraw(t, at('lab') > 0, rm); doorDraw();
+    // par profondeur : u + v croissant
+    const items: { k: number; f: () => void }[] = [];
+    items.push({ k: 2.0, f: () => coffeeDraw(t, at('coffee') > 0, rm) });
+    items.push({ k: 11.5, f: () => labDraw(t, at('lab'), rm) });
+    desks.forEach((d, i) => {
+      items.push({ k: d.u + d.v + 1.45, f: () => deskDraw(d, i, t, rm) });
+      const c = all.find(k => k.desk === i);
+      if (!(c && c.pose === 'sit' && !c.path.length)) items.push({ k: d.u + d.v + 2.05, f: () => { chair(d.seat.u, d.v + 1.08, '#4f5668'); chairBack(d.seat.u, d.v + 1.08, '#4f5668'); } });
+    });
+    PLANTS.forEach(([u, v, s], i) => items.push({ k: u + v, f: () => plantDraw(u, v, s, i, t, rm) }));
+    items.push({ k: 16.1, f: () => sofaDraw(0) }, { k: 20.1, f: () => sofaDraw(1) }, { k: 21.95, f: () => lampDraw(night) });
+    items.push({ k: PORTER.u + PORTER.v, f: () => { porter.face = mail && mail.phase === 0 ? 'pv' : 'pu'; porter.carry = !!mail && mail.phase === 1; catDraw(porter, t, rm); } });
+    items.push({ k: 8.4, f: counterDraw });
+    for (const c of all) items.push({ k: c.u + c.v + (c.pose === 'nap' ? 0.01 : 0.02), f: () => catDraw(c, t, rm) });
+    items.sort((a, z) => a.k - z.k).forEach(it => it.f());
+    // courrier : enveloppe de la porte au portier, puis avion en papier vers le destinataire
     if (mail && mail.phase === 0) {
-      const k = 1 - Math.max(0, mail.t) / 1.3, ex = 207 + (234 - 207) * k, ey = 226 + (196 - 226) * k - Math.sin(k * Math.PI) * 6;
-      R(ex - 4, ey - 3, 9, 6, PAPER); R(ex - 4, ey - 3, 9, 1, '#e8743b'); R(ex - 1, ey - 1, 3, 1, '#d9b06a');
-    } else if (mail && mail.phase === 1) { R(229, 195, 9, 4, PAPER); R(230, 196, 7, 1, '#9a93a8'); }
-    for (const pl of planes) {
-      const tc = find(pl.to) ?? leadCat(); if (!tc) continue;
-      const k = pl.t, tx = tc.x, ty = tc.y - 22;
-      const px = pl.from.x + (tx - pl.from.x) * k, py = pl.from.y + (ty - pl.from.y) * k - Math.sin(k * Math.PI) * 26;
-      for (let j = 1; j < 4; j++) { const kk = Math.max(0, k - j * 0.05); R(pl.from.x + (tx - pl.from.x) * kk, pl.from.y + (ty - pl.from.y) * kk - Math.sin(kk * Math.PI) * 26, 1, 1, 'rgba(255,255,255,.35)'); }
-      const dir = tx >= pl.from.x ? 1 : -1;
-      R(px - 3, py - 1, 7, 2, '#ffffff'); R(dir > 0 ? px - 3 : px + 1, py - 3, 3, 2, '#e6e1ec'); R(px - 1, py + 1, 3, 1, '#c9c3d6');
+      const k = ease(1 - Math.max(0, mail.t) / 0.8), [ax, ay] = P(0.3, 8.7, 16), [bx, by] = head(porter);
+      const ex = ax + (bx + 6 - ax) * k, ey = ay + (by + 10 - ay) * k - Math.sin(k * Math.PI) * 10;
+      rect(ex - 3.5, ey - 2.4, 7, 4.8, PAPER); tri(ex - 3.5, ey - 2.4, ex + 3.5, ey - 2.4, ex, ey + 0.6, '#e8d9bf'); oval(ex, ey + 0.2, 0.8, 0.8, '#e5534b');
     }
-    // agrandi d'un facteur entier, puis le texte à la résolution de l'écran
-    g!.imageSmoothingEnabled = false;
-    g!.setTransform(1, 0, 0, 1, 0, 0);
-    g!.drawImage(buf, 0, 0, W * kpx, H * kpx);
+    for (const h of hops) {
+      const tc = find(h.to) ?? leadCat(); if (!tc) continue;
+      const [tx, ty] = head(tc), k = ease(h.t), arc = h.plane ? 30 : 12;
+      const px = h.x + (tx - h.x) * k, py = h.y + (ty - h.y) * k - Math.sin(k * Math.PI) * arc;
+      if (h.plane) {
+        if (!rm) for (let j = 1; j < 6; j++) { const kk = ease(Math.max(0, h.t - j * 0.04)); oval(h.x + (tx - h.x) * kk, h.y + (ty - h.y) * kk - Math.sin(kk * Math.PI) * arc, 0.6, 0.6, `rgba(255,255,255,${(0.6 - j * 0.1).toFixed(2)})`); }
+        const k2 = ease(Math.min(1, h.t + 0.02)), ang = Math.atan2((h.y + (ty - h.y) * k2 - Math.sin(k2 * Math.PI) * arc) - py, (h.x + (tx - h.x) * k2) - px);
+        cx.save(); cx.translate(px, py); cx.rotate(ang);
+        tri(5, 0, -4, -3.4, -2, 0, '#ffffff'); tri(5, 0, -4, 2.6, -2, 0, '#dcd8e6'); line([5, 0, -2, 0], '#b8b2c8', 0.4);
+        cx.restore();
+      } else { cx.save(); cx.translate(px, py); cx.rotate(k * Math.PI * 2 * 0.25); rect(-2.8, -3.4, 5.6, 6.8, PAPER); rect(-1.8, -2, 3.6, 0.6, '#e8743b'); rect(-1.8, -0.6, 3, 0.5, '#9a93a8'); cx.restore(); }
+    }
+    for (const p of fx) { cx.globalAlpha = Math.max(0, p.life / p.max); rect(p.x - p.r, p.y - p.r * 0.6, p.r * 2, p.r * 1.2, p.c); }
+    cx.globalAlpha = 1;
     texts(all);
   }
 
+  /** Bulles puis noms, à la résolution de l'écran ; chaque boîte évite celles déjà posées. */
   function texts(all: Cat[]): void {
-    const k = kpx, u = Math.max(1, Math.round(k / 2));
-    const fs = Math.max(9, Math.round(5 * k)), fb = Math.max(9, Math.round(5.4 * k));
-    const lab = (c: Cat, name: string): void => {
-      const hot = c.id && (c.id === hover || (focus >= 0 && order[focus] === c.id));
-      g!.font = `600 ${fs}px ui-sans-serif, system-ui, -apple-system, "Segoe UI", sans-serif`;
-      const w = Math.ceil(g!.measureText(name).width) + 4 * u * 2, h = fs + 3 * u;
-      const lx = Math.round(Math.max(2, Math.min(W * k - w - 2, c.x * k - w / 2))), ly = Math.round((c.y + 3) * k);
-      g!.fillStyle = hot ? c.pal.l : 'rgba(20,16,28,.72)'; g!.fillRect(lx, ly, w, h);
-      if (hot) { g!.fillStyle = INK; g!.fillRect(lx, ly + h, w, u); }
-      g!.fillStyle = hot ? INK : '#ffffff'; g!.textBaseline = 'middle'; g!.fillText(name, lx + 4 * u, ly + h / 2 + u * 0.5);
-    };
-    for (const c of all) lab(c, c.name);
-    lab(porter, porter.name);
-    // bulles, écartées si elles se chevauchent
-    const placed: { x: number; y: number; w: number; h: number }[] = [];
-    const list = [...all, porter].filter(c => c.bubble && c.bt > 0).sort((a, z) => z.y - a.y);
-    g!.font = `600 ${fb}px ui-monospace, "SF Mono", Menlo, monospace`;
+    g.setTransform(1, 0, 0, 1, 0, 0);
+    const u = dpr, css = S / dpr;
+    const fs = Math.round(Math.max(10, Math.min(12.5, 4.6 * css)) * dpr), fb = Math.round(Math.max(10, Math.min(12.5, 4.8 * css)) * dpr);
+    const placed: Box[] = [];
+    const hits = (r: Box): boolean => r.x < 2 || r.x + r.w > cv.width - 2 || r.y < 2 || r.y + r.h > cv.height - 2 || placed.some(q => r.x < q.x + q.w && r.x + r.w > q.x && r.y < q.y + q.h && r.y + r.h > q.y);
+    const clampX = (x: number, w: number): number => Math.round(Math.max(3, Math.min(cv.width - w - 3, x)));
+    // bulles, au-dessus des têtes
+    const list = [...all, porter].filter(c => c.bubble && c.bt > 0).sort((a, z) => (z.u + z.v) - (a.u + a.v));
+    g.font = `600 ${fb}px ${MONO}`;
+    const drawn: (() => void)[] = [];
     for (const c of list) {
-      let text = c.bubble; const max = W * k * 0.46;
-      if (g!.measureText(text).width > max) { while (text.length > 2 && g!.measureText(text + '…').width > max) text = text.slice(0, -1); text += '…'; }
-      const w = Math.ceil(g!.measureText(text).width) + 6 * u * 2, h = fb + 6 * u;
-      const top = c.pose === 'nap' ? c.y - 14 : c.pose === 'sign' ? c.y - 38 : c.pose === 'sit' ? c.y - 22 : c.y - 24;
-      const bx = Math.round(Math.max(2, Math.min(W * k - w - 2, c.x * k - w / 2)));
-      let by = Math.round(top * k - h - 3 * u);
-      for (let guard = 0; guard < 6; guard++) {
+      let text = c.bubble; const max = cv.width * 0.46;
+      if (g.measureText(text).width > max) { while (text.length > 2 && g.measureText(text + '…').width > max) text = text.slice(0, -1); text += '…'; }
+      const w = Math.ceil(g.measureText(text).width) + 14 * u, h = fb + 10 * u;
+      const [hx, hy] = head(c), ax = hx * S, top = (hy - (c.pose === 'sign' ? 20 : 3) - c.hl * 2.5) * S;
+      const bx = clampX(ax - w / 2, w);
+      let by = Math.round(top - h - 7 * u);
+      for (let guard = 0; guard < 8; guard++) {
         const hit = placed.find(r => bx < r.x + r.w && bx + w > r.x && by < r.y + r.h && by + h > r.y);
-        if (!hit) break; by = hit.y - h - u * 2;
+        if (!hit) break; by = hit.y - h - 4 * u;
       }
-      by = Math.max(2, by);
-      placed.push({ x: bx, y: by, w, h });
-      const a = Math.min(1, c.bt / 0.4);
-      g!.globalAlpha = a;
-      g!.fillStyle = INK; g!.fillRect(bx + u, by - u, w - 2 * u, h + 2 * u); g!.fillRect(bx - u, by + u, w + 2 * u, h - 2 * u); g!.fillRect(bx, by, w, h);
-      g!.fillStyle = PAPER; g!.fillRect(bx + u, by, w - 2 * u, h); g!.fillRect(bx, by + u, w, h - 2 * u);
-      const tx = Math.round(Math.max(bx + 3 * u, Math.min(bx + w - 6 * u, c.x * k - u * 2)));
-      g!.fillStyle = INK; g!.fillRect(tx - u, by + h, 5 * u, 2 * u); g!.fillRect(tx, by + h + 2 * u, 3 * u, u);
-      g!.fillStyle = PAPER; g!.fillRect(tx, by + h - u, 3 * u, 2 * u); g!.fillRect(tx + u, by + h + u, u, u);
-      g!.fillStyle = INK; g!.textBaseline = 'middle'; g!.fillText(text, bx + 6 * u, by + h / 2 + u * 0.5);
-      g!.globalAlpha = 1;
+      by = Math.max(3, by);
+      placed.push({ x: bx, y: by, w, h: h + 6 * u });
+      const pop = reduced() ? 1 : ease(Math.min(1, (c.b0 - c.bt) / 0.2)), a = Math.min(1, c.bt / 0.4) * pop;
+      drawn.push(() => {
+        g.save(); g.globalAlpha = a;
+        g.translate(bx + w / 2, by + h); g.scale(0.9 + 0.1 * pop, 0.9 + 0.1 * pop); g.translate(-(bx + w / 2), -(by + h));
+        g.shadowColor = 'rgba(30,20,40,.22)'; g.shadowBlur = 8 * u; g.shadowOffsetY = 2 * u;
+        g.beginPath(); g.roundRect(bx, by, w, h, 6 * u); g.fillStyle = PAPER; g.fill();
+        g.shadowColor = 'transparent';
+        const tx = Math.round(Math.max(bx + 8 * u, Math.min(bx + w - 8 * u, ax)));
+        g.beginPath(); g.moveTo(tx - 4 * u, by + h - 0.5); g.lineTo(tx + 4 * u, by + h - 0.5); g.lineTo(Math.max(bx + 4 * u, Math.min(bx + w - 4 * u, ax)), by + h + 5 * u); g.closePath(); g.fill();
+        g.fillStyle = INK; g.textBaseline = 'middle'; g.fillText(text, bx + 7 * u, by + h / 2 + 0.5 * u);
+        g.restore();
+      });
     }
+    // noms sous les pattes ; au-dessus de la tête s'il n'y a pas la place ; sinon caché (sauf survol ou focus)
+    g.font = `600 ${fs}px ${SANS}`;
+    const who = [...all].sort((a, z) => (hot(z) ? 1 : 0) - (hot(a) ? 1 : 0) || (z.u + z.v) - (a.u + a.v));
+    who.push(porter);
+    for (const c of who) {
+      const h = fs + 6 * u, dot = c === porter ? 0 : h * 0.42, w = Math.ceil(g.measureText(c.name).width) + 12 * u + dot;
+      const [fx0, fy0] = P(c.u, c.v), [, hy] = head(c), ax = fx0 * S;
+      const foot = (fy0 + (c.pose === 'nap' ? 3 : 4)) * S - c.hl * 2.5 * S * 0;
+      const tries = [foot, foot + h + 3 * u, (hy - 4) * S - h, foot - (c.pose === 'sit' ? SEAT * S : 0) + 0];
+      let at: Box | null = null;
+      for (const y of tries) { const r = { x: clampX(ax - w / 2, w), y: Math.round(y), w, h }; if (!hits(r)) { at = r; break; } }
+      if (!at && hot(c)) at = { x: clampX(ax - w / 2, w), y: Math.round(foot), w, h };
+      if (!at) continue;
+      placed.push(at);
+      const on = hot(c), r = at;
+      g.beginPath(); g.roundRect(r.x, r.y, r.w, r.h, r.h / 2);
+      g.fillStyle = on ? c.pal.l : 'rgba(30,26,40,.78)'; g.fill();
+      if (on) { g.strokeStyle = INK; g.lineWidth = 1.5 * u; g.stroke(); }
+      if (dot) { g.beginPath(); g.arc(r.x + 6 * u + dot / 2, r.y + r.h / 2, dot / 2.6, 0, Math.PI * 2); g.fillStyle = DOT[c.state]; g.fill(); }
+      g.fillStyle = on ? INK : '#ffffff'; g.textBaseline = 'middle'; g.fillText(c.name, r.x + 6 * u + dot, r.y + r.h / 2 + 0.5 * u);
+    }
+    for (const f of drawn) f();
   }
 
-  // ---- taille : facteur entier dès que la place le permet ----
+  // ---- taille : toute la largeur disponible, à la résolution de l'écran ----
   function fit(): void {
     const cs = getComputedStyle(box);
     const avail = Math.max(1, box.clientWidth - parseFloat(cs.paddingLeft || '0') - parseFloat(cs.paddingRight || '0'));
-    const dpr = window.devicePixelRatio || 1, dev = avail * dpr;
-    const k = Math.max(1, Math.floor(dev / W));
-    if (k !== kpx || cv.width !== W * k) { kpx = k; cv.width = W * k; cv.height = H * k; }
-    const css = dev >= W ? (W * k) / dpr : avail;
+    // en grand, la pièce tient dans la hauteur de la fenêtre (le journal suit dessous)
+    const css = Math.min(avail, 1200, Math.max(320, window.innerHeight * 0.64) * W / H);
+    dpr = Math.max(1, Math.min(3, window.devicePixelRatio || 1));
+    const dw = Math.max(W, Math.round(css * dpr)), dh = Math.round(dw * H / W);
+    if (!painted || cv.width !== dw || cv.height !== dh) { cv.width = dw; cv.height = dh; bg.width = dw; bg.height = dh; S = dw / W; paintBg(); painted = true; }
     cv.style.width = `${css}px`; cv.style.height = `${(css * H) / W}px`;
     draw(clock);
   }
@@ -670,11 +949,12 @@ export function mount(host: HTMLElement, get: () => OfficeState, onPick?: (id: s
   function hitAt(ev: MouseEvent): string {
     const r = cv.getBoundingClientRect(); if (!r.width) return '';
     const lx = ((ev.clientX - r.left) / r.width) * W, ly = ((ev.clientY - r.top) / r.height) * H;
-    let best = '', by = -1;
+    let best = '', bk = -1;
     for (const id of order) {
       const c = cats.get(id); if (!c) continue;
-      const top = c.pose === 'nap' ? c.y - 13 : c.pose === 'sign' ? c.y - 36 : c.y - 22;
-      if (lx >= c.x - 8 && lx <= c.x + 10 && ly >= top && ly <= c.y + 8 && c.y > by) { best = id; by = c.y; }
+      const x = X(c.u, c.v), y = Y(c.u, c.v) - (c.pose === 'sit' ? SEAT : 0);
+      const top = c.pose === 'nap' ? y - 12 : c.pose === 'sign' ? y - 42 : y - 27;
+      if (lx >= x - 10 && lx <= x + 10 && ly >= top && ly <= y + 5 && c.u + c.v > bk) { best = id; bk = c.u + c.v; }
     }
     return best;
   }
@@ -705,7 +985,7 @@ export function mount(host: HTMLElement, get: () => OfficeState, onPick?: (id: s
     const dt = last ? Math.min(rm ? 1.2 : 0.1, (now - last) / 1000) : 0;
     if (!rm && last && now - last < 30) { raf = requestAnimationFrame(frame); return; }
     last = now; clock += dt; readAcc += dt;
-    if (rm || readAcc >= 0.3) { readAcc = 0; read(); }
+    if (rm || readAcc >= 0.2) { readAcc = 0; read(); }
     update(dt);
     draw(clock);
     if (pending && pending !== label && now - labelAt >= 2000) { label = pending; labelAt = now; cv.setAttribute('aria-label', label); }

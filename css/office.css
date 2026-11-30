@@ -1,14 +1,12 @@
-/* Bureau des agents (src/features/projects/office.ts) : seul le cadre suit le thème ;
-   la scène pixel art garde ses couleurs fixes. */
+/* Bureau des agents (src/features/projects/office.ts) : pas de carte autour ; la pièce
+   isométrique, vectorielle et transparente autour, garde ses couleurs fixes. */
 .of-box {
+  /* sans cadre : la pièce flotte sur le fond de la colonne, avec sa propre ombre */
   position: relative; display: grid; justify-items: center; align-content: start;
-  padding: 8px; border: 1px solid var(--border); border-radius: 10px;
-  background: color-mix(in srgb, var(--bg-list) 70%, var(--bg));
   min-width: 0; max-width: 1400px; box-sizing: border-box;
 }
 .of-cv {
-  display: block; max-width: 100%; border-radius: 6px;
-  background: #2b2638; image-rendering: pixelated; image-rendering: crisp-edges;
+  display: block; max-width: 100%; border-radius: 8px; background: transparent;
   outline: none; transition: box-shadow var(--t-1, .12s) ease;
 }
 .of-cv.of-on { cursor: pointer; }
