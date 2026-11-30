@@ -1822,4 +1822,6 @@ export default {
   'on attend ta réponse': 'waiting for your answer',
   'plan : {0} étapes sur {1}': 'plan: {0} of {1} steps',
   'le portier transmet un message à {0}': 'the porter is passing a message to {0}',
+  'Plan': 'Plan',
+  'Courrier': 'Mail',
 } satisfies Record<string, string>;
