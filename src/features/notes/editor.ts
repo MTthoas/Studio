@@ -7,6 +7,9 @@ import type { RenderState } from '../../lib/markdown.ts';
 import { fold } from '../../lib/fuzzy.ts';
 import * as i18n from '../../ui/i18n.ts';
 import { mk, toMarkdown, fromMarkdown, cloneBlocks } from './blocks.ts';
+import * as T from './tree.ts';
+import { LISTY, TEXTY, canNest, within } from './tree.ts';
+import type { Ref } from './tree.ts';
 import { IC, KINDS, SLASH, kindOf, live, hasMarks, WRAP, wrapped, stripRange, linkFor, placeNear } from './menus.ts';
 import type { Fmt, SlashItem } from './menus.ts';
 
@@ -67,17 +70,12 @@ export interface NoteEditor {
 }
 
 type Ed = HTMLElement | HTMLTextAreaElement;
-interface Ref { b: Block; list: Block[]; parent: Block | null; hid: boolean }
-const LISTY = new Set<BlockType>(['todo', 'bullet', 'number']);
-const TEXTY = (t: BlockType): boolean => t !== 'divider' && t !== 'image';
-const canNest = (p: Block | null, b: Block): boolean => !p || p.type === 'toggle' || (LISTY.has(p.type) && LISTY.has(b.type));
 const PH: Record<string, string> = { p: 'Tape / pour les blocs', h1: 'Titre 1', h2: 'Titre 2', h3: 'Titre 3', todo: 'À faire', bullet: 'Liste', number: 'Liste', quote: 'Citation', callout: 'Encadré', toggle: 'Bloc repliable' };
 /** Éléments d'un rendu qui restent cliquables : ils n'ouvrent pas le bloc en édition. */
 const INTERACTIVE = 'a, button, input, select, textarea, summary, th, .timer, .calc, .wikilink, .tag, svg, .er-scroll, [data-no-edit]';
 
 /** ⌘⌥0…6 : transformer le bloc. */
 const DIGIT: BlockType[] = ['p', 'h1', 'h2', 'h3', 'todo', 'bullet', 'number'];
-const within = (p: Block, b: Block): boolean => !!p.children?.some(c => c === b || within(c, b));
 
 /** Offset de texte brut d'un point (nœud, décalage) dans un élément éditable. */
 function offsetIn(root: HTMLElement, node: Node, off: number): number {
@@ -141,36 +139,15 @@ export function mount(host: HTMLElement, o: EditorOpts): NoteEditor {
   let composing = false;
 
   // ---------- Modèle ----------
-  const refs = (): Ref[] => {
-    const out: Ref[] = [];
-    const walk = (list: Block[], parent: Block | null, hid: boolean): void => {
-      for (const b of list) { out.push({ b, list, parent, hid }); if (b.children?.length) walk(b.children, b, hid || (b.type === 'toggle' && collapsed.has(b.id))); }
-    };
-    walk(doc.blocks, null, false);
-    return out;
-  };
+  const refs = (): Ref[] => T.walk(doc.blocks, collapsed);
   const refOf = (id: string): Ref | undefined => refs().find(r => r.b.id === id);
   const byId = (id: string): Block | undefined => refOf(id)?.b;
   const ensureOne = (): void => { if (!doc.blocks.length) doc.blocks.push(mk('p')); };
-  const removeBlock = (b: Block): void => {
-    const r = refOf(b.id); if (!r) return;
-    const i = r.list.indexOf(b);
-    r.list.splice(i, 1, ...(b.children ?? []));
-    delete b.children;
-  };
-  /** Place des blocs après `b`, au même niveau (ou après son parent si le parent ne peut pas les contenir). */
-  const insertAfterBlock = (b: Block, nb: Block[]): void => {
-    let r = refOf(b.id); if (!r) return;
-    while (r.parent && !nb.every(x => canNest(r?.parent ?? null, x))) { const p = refOf(r.parent.id); if (!p) break; r = p; }
-    r.list.splice(r.list.indexOf(r.b) + 1, 0, ...nb);
-  };
+  const removeBlock = (b: Block): void => T.removeBlock(doc.blocks, b);
+  const insertAfterBlock = (b: Block, nb: Block[]): void => T.insertAfterBlock(doc.blocks, b, nb);
   const startOf = (): Map<string, number> => { const m = new Map<string, number>(); let p = 0; for (const r of refs()) { m.set(r.b.id, p); p += r.b.text.length + 1; } return m; };
-  const flat = (): string => refs().map(r => r.b.text).join('\n');
-  const locate = (rs: Ref[], pos: number): { r: Ref; off: number } => {
-    let p = 0;
-    for (const r of rs) { const n = r.b.text.length; if (pos <= p + n) return { r, off: Math.max(0, pos - p) }; p += n + 1; }
-    const r = rs[rs.length - 1]; return { r, off: r.b.text.length };
-  };
+  const flat = (): string => T.flat(doc.blocks);
+  const locate = T.locate;
 
   // ---------- Historique (annuler / rétablir) ----------
   type Snap = { j: string; f: Focus | null };
@@ -181,8 +158,9 @@ export function mount(host: HTMLElement, o: EditorOpts): NoteEditor {
     const j = json(); if (j === hist[hp].j) return;
     hist.length = hp + 1; hist.push({ j, f: state() }); if (hist.length > 150) hist.shift(); hp = hist.length - 1;
   };
-  const jump = (to: number): void => {
-    commit(); if (to < 0 || to >= hist.length) return;
+  /** Annuler (-1) / rétablir (+1). La cible se calcule après `commit()` : la frappe en cours devient d'abord une étape. */
+  const jump = (dir: -1 | 1): void => {
+    commit(); const to = hp + dir; if (to < 0 || to >= hist.length) return;
     hp = to; doc = { v: 1, blocks: JSON.parse(hist[hp].j) as Block[] }; ensureOne();
     paint(hist[hp].f); o.onChange(doc);
   };
@@ -280,31 +258,13 @@ export function mount(host: HTMLElement, o: EditorOpts): NoteEditor {
   /** Opération de structure : valide la frappe en cours, applique, redessine, valide. */
   const edit = (fn: () => Focus | null): void => {
     if (ro) return; // corbeille, note verrouillée : l'IA et la dictée n'écrivent pas non plus
-    commit(); const f = fn(); paint(f); commit(); o.onChange(doc); o.onCaret();
+    commit(); const f = fn(); T.normalize(doc.blocks); paint(f); commit(); o.onChange(doc); o.onCaret();
   };
-  function convert(b: Block, t: BlockType, x: Partial<Block> = {}): void {
-    b.type = t; delete b.checked; delete b.doing; delete b.lang; delete b.src;
-    Object.assign(b, x);
-    if (t === 'divider') b.text = '';
-    if (b.children?.length) {
-      const stay = b.children.filter(c => canNest(b, c)), out = b.children.filter(c => !canNest(b, c));
-      b.children = stay.length ? stay : undefined; if (!stay.length) delete b.children;
-      if (out.length) insertAfterBlock(b, out);
-    }
-  }
+  const convert = (b: Block, t: BlockType, x: Partial<Block> = {}): void => T.convert(doc.blocks, b, t, x);
   const visible = (): Ref[] => refs().filter(r => !r.hid);
-  const neighbour = (b: Block, dir: -1 | 1): Block | null => { const v = visible(), i = v.findIndex(r => r.b === b); return v[i + dir]?.b ?? null; };
-  function indent(b: Block): boolean {
-    const r = refOf(b.id); if (!r) return false;
-    const prev = r.list[r.list.indexOf(b) - 1]; if (!prev || !canNest(prev, b) || (prev.type !== 'toggle' && !LISTY.has(prev.type))) return false;
-    r.list.splice(r.list.indexOf(b), 1); (prev.children ??= []).push(b); collapsed.delete(prev.id); return true;
-  }
-  function outdent(b: Block): boolean {
-    const r = refOf(b.id); if (!r?.parent) return false;
-    const p = refOf(r.parent.id); if (!p) return false;
-    r.list.splice(r.list.indexOf(b), 1); if (!r.parent.children?.length) delete r.parent.children;
-    p.list.splice(p.list.indexOf(p.b) + 1, 0, b); return true;
-  }
+  const neighbour = (b: Block, dir: -1 | 1): Block | null => T.neighbour(doc.blocks, b, dir, collapsed);
+  function indent(b: Block): boolean { const p = T.indent(doc.blocks, b); if (p) collapsed.delete(p.id); return !!p; }
+  const outdent = (b: Block): boolean => T.outdent(doc.blocks, b);
   function move(b: Block, dir: -1 | 1): void {
     const r = refOf(b.id); if (!r) return;
     const i = r.list.indexOf(b), j = i + dir; if (j < 0 || j >= r.list.length) return;
@@ -325,48 +285,28 @@ export function mount(host: HTMLElement, o: EditorOpts): NoteEditor {
   }
   function deleteBlocks(ids: Set<string>): void {
     const rs = refs(), first = rs.findIndex(r => ids.has(r.b.id));
-    const before = rs.slice(0, first).reverse().find(r => !ids.has(r.b.id) && !r.hid);
+    // Bloc d'avant la sélection, hors des sous-arbres supprimés.
+    const gone = (r: Ref): boolean => ids.has(r.b.id) || rs.some(x => ids.has(x.b.id) && within(x.b, r.b));
+    const before = rs.slice(0, Math.max(0, first)).reverse().find(r => !gone(r) && !r.hid);
     edit(() => {
-      for (const r of rs) if (ids.has(r.b.id)) removeBlock(r.b);
+      T.removeTrees(doc.blocks, ids);
       selIds = new Set(); pinned = false; ensureOne();
       return before && TEXTY(before.b.type) ? { id: before.b.id, s: before.b.text.length, e: before.b.text.length } : doc.blocks[0] && TEXTY(doc.blocks[0].type) ? { id: doc.blocks[0].id, s: 0, e: 0 } : null;
     });
   }
-  /** Fusionne le bloc `b` dans le précédent (Retour arrière en début de bloc). */
-  function mergeUp(b: Block): void {
-    const p = neighbour(b, -1); if (!p) return;
-    edit(() => {
-      if (!TEXTY(p.type)) { removeBlock(p); return { id: b.id, s: 0, e: 0 }; }
-      if (p.type === 'code') { if (b.text === '') { removeBlock(b); return { id: p.id, s: p.text.length, e: p.text.length }; } return { id: p.id, s: p.text.length, e: p.text.length }; }
-      const at = p.text.length; p.text += b.text; removeBlock(b); return { id: p.id, s: at, e: at };
-    });
+  /** Retour arrière en début de bloc (sortie de liste, retour au paragraphe, fusion avec le bloc précédent). */
+  function backspace(b: Block): void {
+    if (!refOf(b.id)) return;
+    if (b.type === 'p' && !neighbour(b, -1)) return;
+    edit(() => T.backspace(doc.blocks, b, collapsed));
   }
   function mergeDown(b: Block): void {
-    const n = neighbour(b, 1); if (!n) return;
-    edit(() => {
-      const at = b.text.length;
-      if (!TEXTY(n.type)) { removeBlock(n); return { id: b.id, s: at, e: at }; }
-      if (n.type === 'code') return { id: b.id, s: at, e: at };
-      b.text += n.text; removeBlock(n); return { id: b.id, s: at, e: at };
-    });
+    if (!neighbour(b, 1)) return;
+    edit(() => T.mergeDown(doc.blocks, b, collapsed));
   }
-  function split(b: Block, off: number): void {
-    const r = refOf(b.id); if (!r) return;
-    const before = b.text.slice(0, off), after = b.text.slice(off);
-    if ((LISTY.has(b.type) || b.type === 'quote' || b.type === 'callout') && b.text === '') {
-      if (LISTY.has(b.type) && r.parent) { edit(() => { outdent(b); return { id: b.id, s: 0, e: 0 }; }); return; }
-      edit(() => { convert(b, 'p'); return { id: b.id, s: 0, e: 0 }; }); return;
-    }
-    if (b.type === 'toggle' && off === b.text.length) {
-      edit(() => { const c = mk('p'); (b.children ??= []).unshift(c); collapsed.delete(b.id); return { id: c.id, s: 0, e: 0 }; }); return;
-    }
-    edit(() => {
-      const nb = mk(LISTY.has(b.type) ? b.type : 'p', after);
-      b.text = before;
-      if (b.children?.length && b.type !== 'toggle') { nb.children = b.children; delete b.children; }
-      r.list.splice(r.list.indexOf(b) + 1, 0, nb);
-      return { id: nb.id, s: 0, e: 0 };
-    });
+  function split(b: Block, off: number, end = off): void {
+    if (!refOf(b.id)) return;
+    edit(() => { const f = T.split(doc.blocks, b, off, end); if (b.type === 'toggle' && f && f.id !== b.id) collapsed.delete(b.id); return f; });
   }
   /** Raccourcis Markdown tapés en début de bloc. */
   function shortcut(b: Block, bt: HTMLElement): boolean {
@@ -485,8 +425,8 @@ export function mount(host: HTMLElement, o: EditorOpts): NoteEditor {
   document.addEventListener('selectionchange', onSelChange);
   const selectedMd = (): string | null => {
     if (!selIds.size) return null;
-    const bs = refs().filter(r => selIds.has(r.b.id)).map(r => ({ ...r.b, children: undefined }));
-    return toMarkdown({ v: 1, blocks: bs });
+    // Les blocs du haut de la sélection, avec leurs enfants : une liste imbriquée copiée reste imbriquée.
+    return toMarkdown({ v: 1, blocks: tops([...selIds]) });
   };
 
   // ---------- Sélection en texte à plat (panneau IA, bulle IA, autocomplétion) ----------
@@ -518,31 +458,22 @@ export function mount(host: HTMLElement, o: EditorOpts): NoteEditor {
     const [s, e] = caretOf(bt as Ed); return { id, s, e };
   }
   function replace(s: number, e: number, text: string): void {
-    const rs = refs(); if (!rs.length) return;
-    const a = locate(rs, Math.min(s, e)), z = locate(rs, Math.max(s, e));
-    const ba = a.r.b, bz = z.r.b, pre = ba.text.slice(0, a.off), post = bz.text.slice(z.off);
-    const drop = rs.slice(rs.indexOf(a.r) + 1, rs.indexOf(z.r) + 1).map(r => r.b);
-    edit(() => {
-      if (!text.includes('\n') || ba.type === 'code') {
-        ba.text = pre + text + post; drop.forEach(removeBlock);
-        return TEXTY(ba.type) ? { id: ba.id, s: pre.length + text.length, e: pre.length + text.length } : null;
-      }
-      const nb = fromMarkdown(text).blocks; ba.text = pre; drop.forEach(removeBlock);
-      const lastB = nb[nb.length - 1];
-      if (post) { if (TEXTY(lastB.type) && lastB.type !== 'code') lastB.text += post; else nb.push(mk('p', post)); }
-      insertAfterBlock(ba, nb);
-      if (pre === '' && ba.type === 'p') removeBlock(ba);
-      const f = nb[nb.length - 1]; return TEXTY(f.type) ? { id: f.id, s: Math.max(0, f.text.length - post.length), e: Math.max(0, f.text.length - post.length) } : null;
-    });
+    if (!refs().length) return;
+    edit(() => T.replaceRange(doc.blocks, s, e, text));
   }
   const api: NoteEditor = {
     el: root,
     doc: () => doc,
     markdown: () => toMarkdown(doc),
-    setDoc(d) { commit(); const f = state(); doc = d; ensureOne(); selIds = new Set(); paint(f); commit(); },
+    // Les blocs inchangés gardent leur identifiant : le curseur et les toggles repliés survivent au changement.
+    setDoc(d) { commit(); const f = state(); if (d !== doc) T.keepIds(doc.blocks, d.blocks); doc = d; ensureOne(); selIds = new Set(); paint(f && byId(f.id) ? f : null); commit(); },
     setReadOnly(v) { ro = v; paint(null); },
     readOnly: () => ro,
-    focus() { const f = last && byId(last.id) ? last : null; if (f) { place(btOf(f.id) ?? root, f.s, f.e); return; } const b = doc.blocks.find(x => TEXTY(x.type)); if (b) focusAt(b.id, 'end'); },
+    focus() {
+      const f = last && byId(last.id) ? last : null;
+      if (f) { const bt = btOf(f.id); if (bt) place(bt, f.s, f.e); else blkOf(f.id)?.focus(); return; }
+      const b = doc.blocks.find(x => TEXTY(x.type)); if (b) focusAt(b.id, 'end'); else root.focus({ preventScroll: true });
+    },
     hasFocus: () => !!document.activeElement && root.contains(document.activeElement),
     state, restore(f) { if (f && byId(f.id)) { const bt = btOf(f.id); if (bt) place(bt, f.s, f.e); } },
     flat, selection,
@@ -567,7 +498,7 @@ export function mount(host: HTMLElement, o: EditorOpts): NoteEditor {
       const nb = fromMarkdown(md).blocks;
       edit(() => { const l = doc.blocks[doc.blocks.length - 1]; if (l && l.type === 'p' && l.text === '') doc.blocks.pop(); doc.blocks.push(...nb); const f = nb[nb.length - 1]; return TEXTY(f.type) ? { id: f.id, s: f.text.length, e: f.text.length } : null; });
     },
-    replaceAll(md) { edit(() => { doc = fromMarkdown(md); return null; }); },
+    replaceAll(md) { edit(() => { const d = fromMarkdown(md); T.keepIds(doc.blocks, d.blocks); doc = d; return null; }); },
     textBefore() { const f = state(), b = f && byId(f.id); return f && b && TEXTY(b.type) && b.type !== 'code' && f.s === f.e ? b.text.slice(0, f.s) : null; },
     textAfter() { const f = state(), b = f && byId(f.id); return f && b ? b.text.slice(f.e) : ''; },
     replaceNear(back, fwd, text) {
@@ -836,7 +767,9 @@ export function mount(host: HTMLElement, o: EditorOpts): NoteEditor {
     let t = b;
     if (b.type === 'p' && b.text === '') edit(() => { b.text = '/'; return { id: b.id, s: 1, e: 1 }; });
     else {
-      t = mk('p', '/');
+      // Dans une liste imbriquée, un paragraphe en sortirait (canNest) : le nouveau bloc prend le type de la liste.
+      const par = refOf(b.id)?.parent;
+      t = mk(above && LISTY.has(b.type) && par && LISTY.has(par.type) ? b.type : 'p', '/');
       edit(() => {
         if (above) { const r = refOf(b.id); if (r) r.list.splice(r.list.indexOf(b), 0, t); } else insertAfterBlock(b, [t]);
         return { id: t.id, s: 1, e: 1 };
@@ -904,9 +837,14 @@ export function mount(host: HTMLElement, o: EditorOpts): NoteEditor {
       if (k === 'Escape') { e.preventDefault(); e.stopPropagation(); cancelSlash(); return; }
     }
     if ((e.target as HTMLElement).classList.contains('blang')) return; // champ de langue : ⌘Z et Entrée natifs
-    if (mod && !e.altKey && (k === 'z' || k === 'Z')) { e.preventDefault(); if (ro) return; jump(e.shiftKey ? hp + 1 : hp - 1); return; }
-    if (mod && !e.altKey && (k === 'y' || k === 'Y')) { e.preventDefault(); if (!ro) jump(hp + 1); return; }
+    if (mod && !e.altKey && (k === 'z' || k === 'Z')) { e.preventDefault(); if (ro) return; jump(e.shiftKey ? 1 : -1); return; }
+    if (mod && !e.altKey && (k === 'y' || k === 'Y')) { e.preventDefault(); if (!ro) jump(1); return; }
     if (ro) return;
+    // Texte sélectionné à cheval sur plusieurs blocs (à la souris ou ⇧+flèches) : la frappe remplace le texte, pas les blocs entiers.
+    if (selIds.size && !pinned && !mod && !e.altKey && (k === 'Backspace' || k === 'Delete' || k === 'Enter' || k.length === 1)) {
+      const sel = selection();
+      if (sel && sel.s !== sel.e) { e.preventDefault(); selIds = new Set(); paintSel(); hideBar(); replace(sel.s, sel.e, k.length === 1 ? k : ''); return; }
+    }
     if (selIds.size) {
       if (k === 'Backspace' || k === 'Delete') { e.preventDefault(); deleteBlocks(selIds); return; }
       if (k === 'Escape') { e.preventDefault(); selIds = new Set(); pinned = false; paintSel(); hideBar(); closePop(); return; }
@@ -958,14 +896,15 @@ export function mount(host: HTMLElement, o: EditorOpts): NoteEditor {
     }
     if (k === 'Enter' && !mod && !e.altKey) {
       if (code) return;
-      e.preventDefault(); closeSlash(); if (!collapsedSel) { replace(flatPos(b, s), flatPos(b, z), ''); return; }
-      split(b, s); return;
+      e.preventDefault(); closeSlash();
+      // ⇧Entrée dans un paragraphe, une citation ou un encadré : saut de ligne dans le bloc.
+      if (e.shiftKey && !(bt instanceof HTMLTextAreaElement) && (b.type === 'p' || b.type === 'quote' || b.type === 'callout')) { softBreak(b, bt, s, z); return; }
+      split(b, Math.min(s, z), Math.max(s, z)); return;
     }
     if (k === 'Enter' && mod && code) { e.preventDefault(); const nb = mk('p'); edit(() => { insertAfterBlock(b, [nb]); return { id: nb.id, s: 0, e: 0 }; }); return; }
     if (k === 'Backspace' && collapsedSel && s === 0) {
-      e.preventDefault();
-      if (b.type !== 'p') { edit(() => { convert(b, 'p'); return { id: b.id, s: 0, e: 0 }; }); return; }
-      mergeUp(b); return;
+      if (code && b.text !== '') return; // début d'un bloc de code : rien à faire
+      e.preventDefault(); backspace(b); return;
     }
     if (k === 'Delete' && collapsedSel && s === b.text.length && !code) { e.preventDefault(); mergeDown(b); return; }
     if (k === 'Tab' && !mod && !e.altKey) {
@@ -986,6 +925,11 @@ export function mount(host: HTMLElement, o: EditorOpts): NoteEditor {
     if (k === 'Escape' && !slash) { e.preventDefault(); hideBar(); selectBlock(b.id); queueBar(); }
   });
   const flatPos = (b: Block, off: number): number => (startOf().get(b.id) ?? 0) + off;
+  function softBreak(b: Block, bt: HTMLElement, s: number, z: number): void {
+    const a = Math.min(s, z);
+    commit(); b.text = b.text.slice(0, a) + '\n' + b.text.slice(Math.max(s, z));
+    setBt(bt, b.text); setCaret(bt, a + 1); commit(); changed();
+  }
 
   root.addEventListener('mousedown', e => {
     const t = e.target as HTMLElement;
@@ -1073,13 +1017,24 @@ export function mount(host: HTMLElement, o: EditorOpts): NoteEditor {
     let text = e.clipboardData?.getData('text/plain') ?? ''; if (!text) return;
     e.preventDefault();
     const b = byId(idOf(bt)); text = text.replace(/\r\n?/g, '\n');
+    // Sélection à cheval sur plusieurs blocs : le collage la remplace.
+    const sel = selIds.size && !pinned ? selection() : null;
+    if (sel && sel.s !== sel.e) { selIds = new Set(); paintSel(); replace(sel.s, sel.e, b?.type === 'code' ? text : T.pasteText(text)); return; }
     if (!text.includes('\n') || !b || b.type === 'code') { document.execCommand('insertText', false, text); return; }
-    if (!/^\s*(```|~~~|\|)/m.test(text)) text = text.replace(/\n(?!\n)/g, '\n\n');
     const [s, z] = caretOf(bt), base = flatPos(b, 0);
-    replace(base + s, base + z, text.replace(/\n+$/, ''));
+    replace(base + Math.min(s, z), base + Math.max(s, z), T.pasteText(text));
   });
-  root.addEventListener('copy', e => { const md = selectedMd(); if (md == null) return; e.preventDefault(); e.clipboardData?.setData('text/plain', md); });
-  root.addEventListener('cut', e => { const md = selectedMd(); if (md == null || ro) return; e.preventDefault(); e.clipboardData?.setData('text/plain', md); deleteBlocks(selIds); });
+  // Copier / couper : blocs sélectionnés (poignée, ⌘A) en Markdown ; texte à cheval sur plusieurs blocs en texte brut.
+  const textAcross = (): Sel | null => { if (!selIds.size || pinned) return null; const s = selection(); return s && s.s !== s.e ? s : null; };
+  root.addEventListener('copy', e => {
+    const t = textAcross(); if (t) { e.preventDefault(); e.clipboardData?.setData('text/plain', t.text); return; }
+    const md = selectedMd(); if (md == null) return; e.preventDefault(); e.clipboardData?.setData('text/plain', md);
+  });
+  root.addEventListener('cut', e => {
+    if (ro) return;
+    const t = textAcross(); if (t) { e.preventDefault(); e.clipboardData?.setData('text/plain', t.text); selIds = new Set(); paintSel(); replace(t.s, t.e, ''); return; }
+    const md = selectedMd(); if (md == null) return; e.preventDefault(); e.clipboardData?.setData('text/plain', md); deleteBlocks(selIds);
+  });
 
   // Glisser-déposer par la poignée.
   root.addEventListener('dragstart', e => {

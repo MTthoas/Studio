@@ -82,7 +82,8 @@ function tok(s: string): string {
 export function live(t: string): string {
   let out = '', i = 0;
   for (const m of t.matchAll(TOKEN)) { out += esc(t.slice(i, m.index)) + tok(m[0]); i = (m.index ?? 0) + m[0].length; }
-  return out + esc(t.slice(i));
+  // Un saut de ligne final ne crée pas de ligne en pre-wrap : le <br> (sans texte) y loge le curseur après ⇧Entrée.
+  return out + esc(t.slice(i)) + (t.endsWith('\n') ? '<br>' : '');
 }
 /** Le texte contient-il une marque à styler ? (sinon le bloc reste un simple nœud texte : rien à refaire à la frappe) */
 export const hasMarks = (t: string): boolean => { TOKEN.lastIndex = 0; return TOKEN.test(t); };

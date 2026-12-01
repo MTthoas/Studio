@@ -13,6 +13,7 @@
     "watch": "node scripts/build.ts --watch",
     "typecheck": "tsc -p . && tsc -p src/sw",
     "check": "node scripts/check.ts",
+    "test": "node scripts/porter.test.ts && node scripts/notes-blocks.test.ts && node scripts/notes-tree.test.ts && node scripts/notes-menus.test.ts",
     "verify": "npm run typecheck && npm run build && npm run check",
     "serve": "node scripts/build.ts --watch --serve",
     "site": "node scripts/site.ts"

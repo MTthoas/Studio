@@ -7,6 +7,7 @@
 - `npm run typecheck` : `tsc -p .` et `tsc -p src/sw` ; `npm run build` : esbuild `src/` → `dist/` ; `npm run check` : vérifs du dépôt (`scripts/check.ts`, reste à la CI : le dire dans le compte rendu).
 - `npm run verify` : types, build, cache hors ligne, aucun secret (ce que lance la CI) ; un en-tête `BEGIN … PRIVATE KEY` d'un bloc le fait échouer.
 - Swift : `swiftc -parse-as-library -typecheck native/Shared/*.swift native/macOS/*.swift` vérifie les types de tout le pont (sans `-parse-as-library`, le `@main` de `main.swift` échoue). Build complet : `STUDIO_ARCHS=arm64 ./native/build-mac.sh`.
+- `npm test` : scripts/*.test.ts (porter, notes-blocks, notes-tree, notes-menus), node + `node:assert/strict`, s'arrête au premier assert. Notes : Markdown↔blocs, opérations d'arbre (tree.ts), live/stripRange/linkFor.
 - Tests unitaires purs (`src/lib/vt.ts` etc.) : `node fichier.ts` qui importe le module (Node lit le TypeScript).
 
 ## Dans la bulle d'un agent

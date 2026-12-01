@@ -43,7 +43,8 @@ function ser(blocks: Block[], depth: number): string {
       }
       case 'code': { const f = fenceFor(b.text); s = `${f}${b.lang ?? ''}\n${b.text}\n${f}`; break; }
       case 'divider': s = '---'; break;
-      case 'image': s = `![${b.text}](${b.src ?? ''})`; break;
+      // Texte et chemin réduits à ce que la relecture comprend : un « ] » ou un espace les couperait.
+      case 'image': s = `![${b.text.replace(/[\]\n]/g, ' ')}](${(b.src ?? '').replace(/\s/g, '%20').replace(/\)/g, '%29')})`; break;
       default: s = b.text;
     }
     if (LISTY.has(b.type) && b.children?.length) s += '\n' + ser(b.children, depth + 1);
@@ -120,7 +121,8 @@ function parse(lines: string[]): Block[] {
         if (level > top.level && top.list.length) {
           const parent = top.list[top.list.length - 1];
           parent.children ??= [];
-          stack.push({ level: top.level + 1, list: parent.children });
+          // Le vrai niveau : avec une indentation de 4 espaces, les frères suivants restent frères (et non enfants du précédent).
+          stack.push({ level, list: parent.children });
           top = stack[stack.length - 1];
         }
         top.list.push(b);
