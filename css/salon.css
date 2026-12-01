@@ -380,8 +380,11 @@ button.sl-pub-chip:hover { color: var(--text); background: var(--hover); }
 /* ---- Colonne de droite (salon.ts, maquette C du 28 nov. 2026) : onglets Team | Code | Aperçu, l'équipe en pastilles à
    côté ; Code et Aperçu dessinés par design.ts dans `.sl-design`. Largeur à la poignée (`--sl-rw`, 300 à 720 px) ;
    `.sl-wide` la pose par-dessus la discussion (toute la largeur après la liste des fils). ---- */
-.sl-team { flex: 1 1 auto; min-height: 0; overflow: hidden auto; padding: 12px 14px; }
-.sl-cteam { flex: 1 1 auto; min-height: 0; display: flex; flex-direction: column; }
+/* Onglet Team : un seul défilement, le bureau (office.ts) en tête, les membres, puis le journal. */
+.sl-cteam { flex: 1 1 auto; min-height: 0; display: flex; flex-direction: column; overflow: hidden auto; overscroll-behavior: contain; }
+.sl-crew { flex: none; }
+.sl-team { padding: 12px 14px; }
+.sl-office:not([hidden]) + .sl-crew .sl-team { padding-top: 4px; }
 .sl-cteam[hidden] { display: none; }
 .sl-ctabs { flex: none; container-type: inline-size; display: flex; align-items: center; gap: 8px; padding: 0 8px 0 14px; border-bottom: 1px solid var(--border); }
 .sl-ctabs:empty { display: none; }
@@ -685,21 +688,30 @@ button.sl-pub-chip:hover { color: var(--text); background: var(--hover); }
 /* ---- Code et Aperçu de la colonne de droite (design.ts, `dz-`) : captures des agents, aperçu du site local, code ---- */
 .sl-design { flex: 1; min-height: 0; display: flex; flex-direction: column; animation: sl-fade var(--mo-d4) var(--mo-out); }
 .sl-design[hidden] { display: none; }
-/* Onglet Bureau : la scène office.ts, hauteur suivant la largeur (pas de hauteur fixe sur l'hôte). */
-.sl-office { flex: 1; min-height: 0; overflow: auto; padding: 8px; animation: sl-fade var(--mo-d4) var(--mo-out); }
+/* Bureau en tête de l'onglet Team : hauteur suivant la largeur (jamais de hauteur fixe sur l'hôte). */
+.sl-office { flex: none; padding: 8px 8px 0; animation: sl-fade var(--mo-d4) var(--mo-out); }
 .sl-office[hidden] { display: none; }
-.sl-office { display: flex; flex-direction: column; gap: 10px; }
-.sl-box.sl-wide .sl-office { justify-content: safe center; }
+/* Journal : consignes (les prompts), délégations et actions, du plus récent au plus ancien, sous un filet. */
+.sl-ojr { flex: none; margin: 2px 14px 14px; padding-top: 12px; border-top: 1px solid var(--border); }
 .sl-ojr:empty { display: none; }
 .sl-ojr header { display: flex; justify-content: space-between; align-items: baseline; padding: 0 2px 6px; font-size: 12px; }
 .sl-ojr header span { color: var(--text-3); }
 .sl-ojr ol { list-style: none; margin: 0; padding: 0; display: grid; gap: 2px; }
-.sl-ojr li { display: grid; grid-template-columns: auto 1fr auto; gap: 8px; align-items: center; padding: 4px 2px; font-size: 12px; color: var(--text-2); border-radius: 6px; }
+.sl-ojr li { display: grid; grid-template-columns: auto minmax(0, 1fr) auto; gap: 8px; align-items: center; padding: 4px 2px; font-size: 12px; color: var(--text-2); border-radius: 6px; }
 .sl-ojr li .sl-av { width: 22px; height: 22px; }
 .sl-ojr li b { color: var(--c, var(--text)); font-weight: 600; }
-.sl-ojr li span { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.sl-ojr li time { color: var(--text-3); font-variant-numeric: tabular-nums; }
-.sl-box.sl-wide .sl-ojr { width: min(100%, 768px); align-self: center; }
+.sl-ojr li i { font-style: normal; color: var(--text-3); }
+.sl-ojr li > span { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.sl-ojr li time { align-self: start; padding-top: 3px; color: var(--text-3); font-variant-numeric: tabular-nums; }
+/* Une consigne : qui à qui, puis le texte en citation sur deux lignes ; un clic la déplie en entier. */
+.sl-ojr-say { align-items: start !important; background: color-mix(in srgb, var(--hover) 60%, transparent); }
+.sl-ojr-say details { min-width: 0; }
+.sl-ojr-say summary { list-style: none; cursor: pointer; display: flex; flex-direction: column; gap: 2px; padding-top: 2px; }
+.sl-ojr-say summary::-webkit-details-marker { display: none; }
+.sl-ojr-say q { display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; overflow: hidden; color: var(--text); quotes: none; line-height: 1.4; }
+.sl-ojr-say details[open] q { display: none; }
+.sl-ojr-say .sl-brief { margin: 4px 0 2px; max-width: none; max-height: 40vh; overflow: auto; font-size: 12px; }
+.sl-ojr-say summary:focus-visible { outline: 2px solid var(--accent-soft); outline-offset: 2px; border-radius: 4px; }
 body.grip-x .dz-device { transition: none; }
 .dz-bar { display: flex; align-items: center; justify-content: space-between; gap: 8px; flex: none; padding: 12px 14px 0; }
 .dz-stage { flex: 1; min-height: 0; display: grid; place-items: center; padding: 14px; overflow: auto; }

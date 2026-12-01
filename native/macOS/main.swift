@@ -34,6 +34,16 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         shell.onTheme = { [weak self] dark in self?.window.appearance = NSAppearance(named: dark ? .darkAqua : .aqua) }
         shell.onLang = { [weak self] in self?.buildMenu() }
         if selfTest { shell.onLoad = { [weak self] in self?.runSelfTest() } }
+        // Note rapide (⌃⌥N, partout) : le panneau passe le texte à la page, qui la range comme la capture rapide.
+        QuickNote.shared.submit = { [weak self] text, open, done in
+            guard let web = self?.web else { return done("error") }
+            web.callAsyncJavaScript("const q = window.carnet && window.carnet.quickNote; return q ? await q(text, open) : 'locked';",
+                                    arguments: ["text": text, "open": open], in: nil, in: .page) { r in
+                if case .success(let v) = r { done(v as? String ?? "error") } else { done("error") }
+            }
+        }
+        QuickNote.shared.showStudio = { [weak self] in self?.showStudio() }
+        if !selfTest { QuickNote.shared.registerHotKey() }
         web.load(URLRequest(url: Shell.start))
         window.makeKeyAndOrderFront(nil)
         NSApp.activate(ignoringOtherApps: true)
@@ -72,6 +82,12 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         }
     }
     @objc private func reload() { web.reload() }
+    private func showStudio() {
+        NSApp.unhide(nil)
+        if window.isMiniaturized { window.deminiaturize(nil) }
+        window.makeKeyAndOrderFront(nil)
+        NSApp.activate(ignoringOtherApps: true)
+    }
 
     private func buildMenu() {
         let main = NSMenu()
@@ -111,6 +127,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             item(L("Plein écran", "Full Screen"), #selector(NSWindow.toggleFullScreen(_:)), "f", [.command, .control]),
         ])
         submenu(L("Fenêtre", "Window"), [
+            item(L("Note rapide", "Quick Note"), #selector(QuickNote.toggle), "n", [.control, .option], target: QuickNote.shared),
+            .separator(),
             item(L("Réduire", "Minimize"), #selector(NSWindow.performMiniaturize(_:)), "m"),
             item(L("Fermer", "Close"), #selector(closeTermOrWindow), "w", target: self),
         ])

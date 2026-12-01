@@ -27,7 +27,7 @@ read -r -a ARCHS <<< "${STUDIO_ARCHS:-arm64 x86_64}"
 PIDS=()
 for ARCH in "${ARCHS[@]}"; do
   swiftc -O -target "$ARCH-apple-macos13.0" -parse-as-library -module-name Studio \
-    -framework AppKit -framework WebKit -framework UserNotifications -framework Speech -framework AVFoundation -framework LocalAuthentication -framework Security "${SOURCES[@]}" -o "$BUILD/Studio-$ARCH" &
+    -framework AppKit -framework WebKit -framework UserNotifications -framework Speech -framework AVFoundation -framework LocalAuthentication -framework Security -framework Carbon "${SOURCES[@]}" -o "$BUILD/Studio-$ARCH" &
   PIDS+=("$!")
 done
 FAILED=0
