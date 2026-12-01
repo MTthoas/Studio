@@ -179,18 +179,19 @@ export function backspace(blocks: Block[], b: Block, collapsed: ReadonlySet<stri
 /**
  * Remplace la plage [s, e] du texte à plat par `text` (Markdown). Sur une ligne : insertion dans le bloc. Sur plusieurs :
  * la première ligne (un paragraphe) rejoint le texte avant le curseur, la dernière garde le texte après, le reste devient
- * des blocs entre les deux. Renvoie où placer le curseur (fin du texte inséré).
+ * des blocs entre les deux. `plain` : texte inséré tel quel, sauts de ligne compris (bloc qui les garde). Renvoie où
+ * placer le curseur (fin du texte inséré).
  */
-export function replaceRange(blocks: Block[], s: number, e: number, text: string): Caret | null {
+export function replaceRange(blocks: Block[], s: number, e: number, text: string, plain = false): Caret | null {
   const rs = walk(blocks); if (!rs.length) return null;
   const a = locate(rs, Math.min(s, e)), z = locate(rs, Math.max(s, e));
   const ba = a.r.b, bz = z.r.b, pre = ba.text.slice(0, a.off), post = bz.text.slice(z.off);
   const drop = rs.slice(rs.indexOf(a.r) + 1, rs.indexOf(z.r) + 1).map(r => r.b);
-  if (!text.includes('\n') || ba.type === 'code' || !TEXTY(ba.type)) {
+  if (!text.includes('\n') || plain || ba.type === 'code' || !TEXTY(ba.type)) {
     const ins = TEXTY(ba.type) ? oneLine(text, ba.type) : '';
     ba.text = TEXTY(ba.type) ? pre + ins + post : ba.text;
     drop.forEach(d => removeBlock(blocks, d));
-    if (!TEXTY(ba.type) && (text || post)) { const nb = mk('p', text.replace(/\n+/g, ' ') + post); insertAfterBlock(blocks, ba, [nb]); return { id: nb.id, s: nb.text.length - post.length, e: nb.text.length - post.length }; }
+    if (!TEXTY(ba.type) && (text || post)) { const nb = mk('p', (plain ? text : text.replace(/\n+/g, ' ')) + post); insertAfterBlock(blocks, ba, [nb]); return { id: nb.id, s: nb.text.length - post.length, e: nb.text.length - post.length }; }
     return TEXTY(ba.type) ? { id: ba.id, s: pre.length + ins.length, e: pre.length + ins.length } : null;
   }
   const nb = fromMarkdown(text).blocks;
@@ -212,27 +213,37 @@ export function replaceRange(blocks: Block[], s: number, e: number, text: string
 }
 
 const LI = /^\s*(?:[-*+]|\d{1,9}[.)])\s/;
-const kind = (l: string): string => /^\s*>/.test(l) ? 'q' : l.trim().startsWith('|') ? 't' : LI.test(l) ? 'l' : '';
+/** Lignes qui ouvrent un bloc Markdown à coup sûr : titre, code clôturé, citation, tableau, séparateur, image, toggle. */
+const MD_BLOCK = /^\s*(?:#{1,3}\s|`{3,}|~{3,}|>|\|.*\|\s*$|(?:-{3,}|\*{3,}|_{3,})\s*$|!\[[^\]]*\]\([^)]*\)\s*$|<details)/;
+/** Texte collé à lire comme du Markdown (sinon texte brut, gardé d'un seul tenant). Une liste compte à partir de deux éléments. */
+export function isMarkdown(text: string): boolean {
+  const lines = text.split('\n');
+  return lines.some(l => MD_BLOCK.test(l)) || lines.filter(l => LI.test(l)).length >= 2;
+}
+
 /**
- * Texte brut collé → Markdown pour `replaceRange`. Chaque ligne d'un texte ordinaire devient un bloc (le saut simple est
- * doublé), sauf entre deux éléments de liste, deux lignes de citation ou de tableau, et dans un bloc de code clôturé.
+ * Collage dans la plage [s, e]. Du Markdown devient des blocs ; un texte brut reste d'un seul tenant : entier dans un
+ * paragraphe, une citation, un encadré ou du code ; dans un titre, un élément de liste ou un toggle, sa première ligne y
+ * va et le reste forme un seul paragraphe juste après.
  */
-export function pasteText(text: string): string {
-  const lines = text.replace(/\r\n?/g, '\n').replace(/\n+$/, '').split('\n');
-  let out = '', fence: string | null = null;
-  lines.forEach((l, i) => {
-    if (i > 0) {
-      const p = lines[i - 1];
-      out += fence !== null || !p.trim() || !l.trim() || (kind(p) !== '' && kind(p) === kind(l)) ? '\n' : '\n\n';
-    }
-    out += l;
-    const m = l.match(/^\s*(`{3,}|~{3,})/);
-    if (m) {
-      if (fence === null) fence = m[1];
-      else if (m[1][0] === fence[0] && m[1].length >= fence.length && /^\s*[`~]+\s*$/.test(l)) fence = null;
-    }
-  });
-  return out;
+export function paste(blocks: Block[], s: number, e: number, text: string): Caret | null {
+  text = text.replace(/\r\n?/g, '\n').replace(/\n+$/, '');
+  if (!text.includes('\n')) return replaceRange(blocks, s, e, text);
+  const rs = walk(blocks); if (!rs.length) return null;
+  const a = locate(rs, Math.min(s, e)), z = locate(rs, Math.max(s, e)), ba = a.r.b;
+  if (ba.type !== 'code' && isMarkdown(text)) return replaceRange(blocks, s, e, text);
+  // Bloc de départ entièrement remplacé (⌘A puis coller) : il redevient paragraphe et reçoit tout le texte.
+  if (TEXTY(ba.type) && !MULTI.has(ba.type) && ba.type !== 'toggle' && a.off === 0 && (z.r !== a.r || z.off === ba.text.length) && s !== e) convert(blocks, ba, 'p');
+  if (!TEXTY(ba.type) || MULTI.has(ba.type)) return replaceRange(blocks, s, e, text, true);
+  // Titre, liste, toggle : la première ligne dans le bloc, le reste en un paragraphe (sans le découper).
+  const pre = ba.text.slice(0, a.off), post = z.r.b.text.slice(z.off);
+  rs.slice(rs.indexOf(a.r) + 1, rs.indexOf(z.r) + 1).forEach(r => removeBlock(blocks, r.b));
+  const i = text.indexOf('\n'), rest = text.slice(i + 1).replace(/^\n+/, '');
+  ba.text = pre + text.slice(0, i);
+  if (!rest) { const at = ba.text.length; ba.text += post; return { id: ba.id, s: at, e: at }; }
+  const p = mk('p', rest + post);
+  if (ba.type === 'toggle') (ba.children ??= []).unshift(p); else insertAfterBlock(blocks, ba, [p]);
+  return { id: p.id, s: rest.length, e: rest.length };
 }
 
 /**

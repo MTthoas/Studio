@@ -1019,10 +1019,10 @@ export function mount(host: HTMLElement, o: EditorOpts): NoteEditor {
     const b = byId(idOf(bt)); text = text.replace(/\r\n?/g, '\n');
     // Sélection à cheval sur plusieurs blocs : le collage la remplace.
     const sel = selIds.size && !pinned ? selection() : null;
-    if (sel && sel.s !== sel.e) { selIds = new Set(); paintSel(); replace(sel.s, sel.e, b?.type === 'code' ? text : T.pasteText(text)); return; }
+    if (sel && sel.s !== sel.e) { selIds = new Set(); paintSel(); edit(() => T.paste(doc.blocks, sel.s, sel.e, text)); return; }
     if (!text.includes('\n') || !b || b.type === 'code') { document.execCommand('insertText', false, text); return; }
     const [s, z] = caretOf(bt), base = flatPos(b, 0);
-    replace(base + Math.min(s, z), base + Math.max(s, z), T.pasteText(text));
+    edit(() => T.paste(doc.blocks, base + Math.min(s, z), base + Math.max(s, z), text));
   });
   // Copier / couper : blocs sélectionnés (poignée, ⌘A) en Markdown ; texte à cheval sur plusieurs blocs en texte brut.
   const textAcross = (): Sel | null => { if (!selIds.size || pinned) return null; const s = selection(); return s && s.s !== s.e ? s : null; };

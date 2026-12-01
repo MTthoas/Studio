@@ -454,25 +454,121 @@ const ok = (bs: Block[]): void => { noEmpty(bs); nested(bs); };
 }
 
 // ---------- Texte collé ----------
-assert.equal(T.pasteText('a\nb'), 'a\n\nb');
-assert.equal(T.pasteText('a\n\nb'), 'a\n\nb');
-assert.equal(T.pasteText('- a\n- b'), '- a\n- b');
-assert.equal(T.pasteText('1. a\n2. b\n  - c'), '1. a\n2. b\n  - c');
-assert.equal(T.pasteText('> a\n> b'), '> a\n> b');
-assert.equal(T.pasteText('| a |\n| --- |\n| 1 |'), '| a |\n| --- |\n| 1 |');
-assert.equal(T.pasteText('- a\nb'), '- a\n\nb');
-assert.equal(T.pasteText('```\nx\ny\n```\nz'), '```\nx\ny\n```\n\nz');
-assert.equal(T.pasteText('a\r\nb\r\n\r\n'), 'a\n\nb');
-assert.equal(T.pasteText('~~~\n```\nx\n~~~\ny'), '~~~\n```\nx\n~~~\n\ny');
-assert.equal(T.pasteText('````\n```\nx\n```\n````\ny'), '````\n```\nx\n```\n````\n\ny');
-assert.equal(T.pasteText('```js\nx\n```js\ny'), '```js\nx\n```js\ny', 'une ligne ```js ne ferme pas');
-assert.equal(T.pasteText('x'), 'x');
-assert.equal(T.pasteText(''), '');
+// Markdown ou texte brut ?
+assert.ok(!T.isMarkdown('a\nb'));
+assert.ok(!T.isMarkdown('Un long texte.\n\nDeux paragraphes, une ligne avec **gras**.'));
+assert.ok(!T.isMarkdown('1. Introduction\nTexte'), 'un seul élément de liste : texte brut');
+assert.ok(!T.isMarkdown('a - b\nc > d'), 'tiret et chevron au milieu de la ligne');
+assert.ok(T.isMarkdown('- a\n- b'));
+assert.ok(T.isMarkdown('1. a\n2. b'));
+assert.ok(T.isMarkdown('# Titre\ntexte'));
+assert.ok(T.isMarkdown('texte\n```\nk\n```'));
+assert.ok(T.isMarkdown('> cité\nfin'));
+assert.ok(T.isMarkdown('| a | b |\n| --- | --- |'));
+assert.ok(T.isMarkdown('a\n---\nb'));
+assert.ok(T.isMarkdown('![img](x.png)\nlégende'));
+assert.ok(T.isMarkdown('<details><summary>T</summary>\nx\n</details>'));
 {
-  // Collé dans un paragraphe : un bloc par ligne de texte ordinaire, la liste reste une liste.
+  // Un gros texte brut collé dans un paragraphe : un seul bloc, sauts de ligne et lignes vides gardés.
+  const big = Array.from({ length: 38 }, (_, i) => i % 5 === 4 ? '' : `Ligne ${i} du texte, assez longue pour ressembler à un vrai paragraphe.`).join('\n');
+  const p = B('p', 'avant après'), blocks = [p];
+  const k = T.paste(blocks, 6, 6, big)!;
+  assert.equal(blocks.length, 1);
+  assert.equal(p.text, 'avant ' + big + 'après');
+  assert.deepEqual(k, { id: p.id, s: 6 + big.length, e: 6 + big.length });
+}
+{
+  // Retours chariot Windows et sauts de ligne finaux retirés.
+  const p = B('p'), blocks = [p];
+  T.paste(blocks, 0, 0, 'a\r\nb\r\n\r\nc\r\n\r\n');
+  assert.deepEqual(sh(blocks), ['p:a\nb\n\nc']);
+}
+{
+  // Dans une citation, un encadré : tout dans le bloc.
+  for (const t of ['quote', 'callout'] as const) {
+    const q = B(t, 'x'), blocks = [q];
+    T.paste(blocks, 1, 1, '\nun\n\ndeux');
+    assert.deepEqual(sh(blocks), [`${t}:x\nun\n\ndeux`]);
+  }
+}
+{
+  // Dans un titre : la première ligne dans le titre, tout le reste en un seul paragraphe, la fin du titre derrière.
+  const h = B('h2', 'AB'), y = B('p', 'y'), blocks = [h, y];
+  const k = T.paste(blocks, 1, 1, 'un\ndeux\n\ntrois')!;
+  assert.deepEqual(sh(blocks), ['h2:Aun', 'p:deux\n\ntroisB', 'p:y']);
+  assert.deepEqual(k, { id: blocks[1].id, s: 'deux\n\ntrois'.length, e: 'deux\n\ntrois'.length });
+}
+{
+  // Dans un élément de liste : pareil, le paragraphe vient après l'élément.
+  const a = B('bullet', 'a'), b = B('bullet', 'b'), blocks = [a, b];
+  T.paste(blocks, 1, 1, ' x\ny\nz');
+  assert.deepEqual(sh(blocks), ['bullet:a x', 'p:y\nz', 'bullet:b']);
+  ok(blocks);
+}
+{
+  // Une seule ligne utile suivie de lignes vides : rien d'autre ne se crée.
+  const h = B('h1', 'T'), blocks = [h];
+  T.paste(blocks, 1, 1, '!\n\n\n');
+  assert.deepEqual(sh(blocks), ['h1:T!']);
+}
+{
+  // Dans un toggle : le paragraphe va en tête de son contenu.
+  const tog = B('toggle', 'T', [B('p', 'in')]), blocks = [tog];
+  T.paste(blocks, 1, 1, '1\n2');
+  assert.deepEqual(sh(blocks), [['toggle:T1', ['p:2', 'p:in']]]);
+}
+{
+  // Sur un séparateur : un paragraphe d'un seul tenant après lui.
+  const d = B('divider'), blocks = [d];
+  T.paste(blocks, 0, 0, 'a\n\nb');
+  assert.deepEqual(sh(blocks), ['divider:', 'p:a\n\nb']);
+}
+{
+  // Dans du code : tel quel, même du Markdown.
+  const c = B('code', 'k'), blocks = [c];
+  T.paste(blocks, 1, 1, '\n- a\n- b\n# t');
+  assert.deepEqual(sh(blocks), ['code:k\n- a\n- b\n# t']);
+}
+{
+  // Sélection à cheval sur plusieurs blocs remplacée par un texte brut : un seul bloc.
+  const a = B('p', 'abc'), b = B('h1', 'def'), c = B('p', 'ghi'), blocks = [a, b, c];
+  const f = T.flat(blocks);
+  T.paste(blocks, 1, f.indexOf('g') + 1, 'X\nY\n\nZ');
+  assert.deepEqual(sh(blocks), ['p:aX\nY\n\nZhi']);
+}
+{
+  // Tout sélectionné puis collé : le texte remplace la note, en un bloc.
+  const blocks = [B('h1', 'T'), B('p', 'x'), B('bullet', 'y')];
+  T.paste(blocks, 0, T.flat(blocks).length, 'nouveau\ntexte');
+  assert.deepEqual(sh(blocks), ['p:nouveau\ntexte']);
+}
+{
+  // Titre sélectionné en entier : il devient le paragraphe collé ; sélectionné en partie, il reste titre.
+  const blocks = [B('h1', 'T')];
+  T.paste(blocks, 0, 1, 'a\nb');
+  assert.deepEqual(sh(blocks), ['p:a\nb']);
+  const b2 = [B('h1', 'Tx')];
+  T.paste(b2, 0, 1, 'a\nb');
+  assert.deepEqual(sh(b2), ['h1:a', 'p:bx']);
+}
+{
+  // Du Markdown devient des blocs, sans découper les paragraphes ligne par ligne.
   const blocks = [B('p')];
-  T.replaceRange(blocks, 0, 0, T.pasteText('Titre\nligne\n- a\n- b\n```\nk\nl\n```'));
-  assert.deepEqual(sh(blocks), ['p:Titre', 'p:ligne', 'bullet:a', 'bullet:b', 'code:k\nl']);
+  T.paste(blocks, 0, 0, 'Titre\nligne\n- a\n- b\n```\nk\nl\n```');
+  assert.deepEqual(sh(blocks), ['p:Titre\nligne', 'bullet:a', 'bullet:b', 'code:k\nl']);
+}
+{
+  const blocks = [B('p')];
+  T.paste(blocks, 0, 0, '# Plan\n\nIntro sur\ndeux lignes.\n\n- un\n- deux\n  - sous');
+  assert.deepEqual(sh(blocks), ['h1:Plan', 'p:Intro sur\ndeux lignes.', 'bullet:un', ['bullet:deux', ['bullet:sous']]]);
+  ok(blocks);
+}
+{
+  // Une ligne : insertion simple, comme avant.
+  const p = B('p', 'ab'), blocks = [p];
+  assert.deepEqual(T.paste(blocks, 1, 1, 'X'), { id: p.id, s: 2, e: 2 });
+  assert.equal(p.text, 'aXb');
+  assert.equal(T.paste([], 0, 0, 'a\nb'), null);
 }
 
 // ---------- Identifiants gardés quand le document change de l'extérieur ----------
