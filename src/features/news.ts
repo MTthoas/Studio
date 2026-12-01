@@ -56,6 +56,17 @@ interface Item {
 
 // Les plus récentes d'abord.
 const NEWS: Item[] = [
+  { id: 'note-rapide-globale-20261202', date: '2026-12-02', icon: 'bolt', hue: 'amber', mac: true,
+    title: 'Note rapide partout',
+    lead: '⌃⌥N ouvre un petit panneau de note par-dessus n’importe quelle app, sans quitter ce que tu fais.',
+    bits: [
+      ['keyboard', 'Raccourci global', '`⌃⌥N` depuis n’importe quelle app ou fenêtre, sur l’écran et le bureau en cours'],
+      ['hash', 'Rangement', 'comme la capture rapide : `#tag` range la note, `#todo` l’ajoute aux tâches, sinon boîte de réception'],
+      ['compose', 'Ouvrir', '`↩` range et referme, `⌘↩` range et ouvre la note dans Studio, `Échap` garde le brouillon'],
+      ['lock', 'Coffre', 'coffre verrouillé : rien n’est écrit, le brouillon attend le déverrouillage'],
+    ],
+    where: ['Fenêtre', 'Note rapide'],
+    visual: { kind: 'flow', steps: [['⌃⌥N', 'blue', 'keyboard'], ['Note', 'amber', 'compose'], ['Boîte de réception', 'green', 'inbox']] } },
   { id: 'salon-plein-ecran-20261128', date: '2026-11-28', icon: 'sparkle', hue: 'violet', mac: true,
     title: 'Salon plein écran',
     lead: 'Le Salon occupe tout l’écran : le projet se choisit en tête de la liste des fils, rangés par urgence.',

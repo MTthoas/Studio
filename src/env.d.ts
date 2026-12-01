@@ -17,6 +17,8 @@ interface Window {
     term?(payload: unknown): void;
     /** L'app Mac, ⌘W : ferme le terminal qui a le focus ; true s'il y en avait un (la fenêtre reste ouverte). */
     termClose?(): boolean;
+    /** L'app Mac, panneau « Note rapide » (⌃⌥N) : range le texte comme la capture rapide ; « locked » tant que la page n'est pas prête. */
+    quickNote?(text: string, open: boolean): Promise<'ok' | 'locked' | 'empty' | 'error'>;
   };
 }
 

@@ -208,8 +208,9 @@ let openTech: (session: string) => void = () => undefined, openNote: (id: string
  *  consommation), Code (activité et diff de la copie, codeview.ts) et Aperçu (captures et site local, design.ts). La discussion
  *  garde toute la largeur. L'onglet est gardé d'un fil à l'autre et d'une ouverture à l'autre (`COL_TAB`) ; `wide` agrandit la
  *  colonne par-dessus la discussion (clic sur un fichier, bouton de la barre ; Échap referme). */
-type ColTab = 'team' | 'code' | 'look' | 'office';
-const asTab = (v: string | null | undefined): ColTab => v === 'code' || v === 'look' || v === 'office' ? v : 'team';
+/** Onglets de la colonne de droite. L'ancien onglet Bureau (`'office'`, encore en localStorage) est fondu dans Team. */
+type ColTab = 'team' | 'code' | 'look';
+const asTab = (v: string | null | undefined): ColTab => v === 'code' || v === 'look' ? v : 'team';
 const COL_TAB = 'studio.salon.colTab';
 let colTab: ColTab = ((): ColTab => { try { return asTab(localStorage.getItem(COL_TAB)); } catch { return 'team'; } })();
 const keepTab = (): void => { try { localStorage.setItem(COL_TAB, colTab); } catch { /* stockage bloqué */ } };
@@ -1002,7 +1003,7 @@ function consHTML(t: Thread, d: Detail | undefined, crew: Crew): string {
   const use = useHTML(t, d, crew);
   return use || meters || off ? `<section class="sl-cons" aria-label="Consommation"><h4>Consommation</h4>${use}${meters}${off}</section>` : '';
 }
-// ---------- Onglet Bureau (office.ts) : l'équipe du fil en chats dans un open-space 2D ----------
+// ---------- Onglet Team : le bureau (office.ts, l'équipe du fil en chats), les membres, puis le journal ----------
 // L'adaptateur lit les mêmes données que « En ce moment » : dernière action de chacun, sous-agents en cours, plan, portier.
 const HEX = new Map<string, string>();
 const hexOf = (h: string): string => {
@@ -1040,23 +1041,28 @@ function officeOf(t: Thread, d: Detail | undefined, crew: Crew, ask: boolean): o
   const toId = live ? (live.to === 'principal' ? 'main' : out.find(a => a.name.toLowerCase() === live.to.toLowerCase() || a.role.toLowerCase() === live.to.toLowerCase())?.id ?? 'main') : undefined;
   return { lead, subs: out, plan: { done: subs.filter(s => !s.live).length, total: subs.length }, waitingYou: ask && !work, porter: live ? { text: live.summary, to: toId } : null };
 }
-/** Monte la scène quand l'onglet Bureau est visible, la démonte sinon (rAF et observateurs arrêtés). */
+/** Monte la scène quand l'onglet Team est visible, la démonte sinon (rAF et observateurs arrêtés). */
 let officeNow: office.OfficeState | null = null, officeOff: (() => void) | null = null;
-function officeIn(host: HTMLElement, st: office.OfficeState | null, journal: (() => string) | null): void {
+function officeIn(host: HTMLElement, st: office.OfficeState | null): void {
   officeNow = st; host.hidden = !st;
   if (!st) { officeOff?.(); officeOff = null; return; }
-  let jr = host.querySelector<HTMLElement>('[data-sl-ojr]');
-  if (!officeOff || !host.querySelector('.of-box')) {
-    officeOff?.(); host.textContent = '';
-    officeOff = office.mount(host, () => officeNow ?? st, id => { if (!root?.isConnected) return; prof = prof === id ? '' : id; profAt = { box: host.getBoundingClientRect(), side: host.closest('[data-sl-now]')?.getBoundingClientRect() ?? null }; if (!prof) closeProf(); paint(); });
-    jr = document.createElement('section'); jr.className = 'sl-ojr'; jr.dataset.slOjr = ''; jr.setAttribute('aria-label', 'Journal de l’équipe'); host.append(jr);
-  }
-  if (jr && journal) paintIfChanged(jr, journal());
+  if (officeOff && host.querySelector('.of-box')) return;
+  officeOff?.(); host.textContent = '';
+  officeOff = office.mount(host, () => officeNow ?? st, id => { if (!root?.isConnected) return; prof = prof === id ? '' : id; profAt = { box: host.getBoundingClientRect(), side: host.closest('[data-sl-now]')?.getBoundingClientRect() ?? null }; if (!prof) closeProf(); paint(); });
 }
-/** Sous la scène : ce que chacun a fait en dernier et ce que le portier a transmis, du plus récent au plus ancien. */
+/** Sous l'équipe, du plus récent au plus ancien : tes consignes, les délégations du principal (les prompts de l'équipe),
+ *  la dernière action de chacun et ce que le portier a transmis. Les consignes se déplient en entier. */
+const JOURNAL_N = 10;
+/** Consignes dépliées dans le journal (clé = auteur + empreinte du texte) : l'état survit aux repeints. */
+const jOpen = new Set<string>();
 function journalHTML(t: Thread, d: Detail | undefined, crew: Crew): string {
-  const rows: { at: number; w: Who; text: string }[] = [];
-  for (const a of (d?.actions ?? []).slice(-60)) if (a.kind.startsWith('tool:')) { const x = doing(a.kind, a.text); if (x) rows.push({ at: ms(a.at), w: crew.main, text: x }); }
+  const rows: { at: number; w: Who; text: string; to?: Who; full?: string }[] = [];
+  for (const a of (d?.actions ?? []).slice(-80)) if (a.kind.startsWith('tool:') && !((a.kind === 'tool:Agent' || a.kind === 'tool:Task') && (a.body || a.to))) { const x = doing(a.kind, a.text); if (x) rows.push({ at: ms(a.at), w: crew.main, text: x }); }
+  for (const e of exchanges(d?.actions ?? [], [], [])) {
+    if (!e.text.trim()) continue;
+    if (e.kind === 'user') rows.push({ at: e.at, w: crew.me, to: crew.main, text: e.text, full: e.text });
+    else if (e.kind === 'delegate') { const to = crewMember(crew, e.to) ?? undefined, full = e.body || e.text; rows.push({ at: e.at, w: crew.main, to, text: to ? e.text : `${e.to} · ${e.text}`, full }); }
+  }
   for (const s of d?.subagents ?? []) {
     const w = crew.subs.get(s.id); if (!w) continue;
     if (s.last?.kind.startsWith('tool:')) { const x = doing(s.last.kind, s.last.text); if (x) rows.push({ at: ms(s.last.at), w, text: x }); }
@@ -1064,9 +1070,18 @@ function journalHTML(t: Thread, d: Detail | undefined, crew: Crew): string {
   }
   const door: Who = { name: 'Portier', role: 'accueil', hue: 'amber', id: '', base: 'Portier' };
   for (const r of porter.routedFor(t.s.id)) if (r.summary) rows.push({ at: ms(r.at), w: door, text: r.to ? `→ ${r.to === 'principal' ? crew.main.name : r.to} : ${r.summary}` : `garde pour la fin du tour : ${r.summary}` });
-  const top = rows.sort((a, b) => b.at - a.at).filter((r, i, all) => i === 0 || r.text !== all[i - 1].text || r.w !== all[i - 1].w).slice(0, 8);
+  const top = rows.sort((a, b) => b.at - a.at).filter((r, i, all) => i === 0 || r.text !== all[i - 1].text || r.w !== all[i - 1].w).slice(0, JOURNAL_N);
   if (!top.length) return '';
-  return `<header><b>Journal</b><span>${top.length} dernières actions</span></header><ol>${top.map(r => `<li>${r.w.id ? avatar(r.w) : face(r.w, 'idle', 'mini')}<span><b style="--c:var(--c-${r.w.hue})">${esc(r.w.name)}</b> ${esc(oneLine(r.text, 80))}</span><time>${r.at ? hm(r.at) : ''}</time></li>`).join('')}</ol>`;
+  const who = (w: Who): string => `<b style="--c:var(--c-${w.hue})">${esc(w.me ? 'Toi' : w.name)}</b>`;
+  const row = (r: typeof top[number]): string => {
+    const av = r.w.id && !r.w.me ? avatar(r.w) : face(r.w, 'idle', 'mini'), time = `<time>${r.at ? hm(r.at) : ''}</time>`;
+    const head = `${who(r.w)}${r.to ? ` <i>→</i> ${who(r.to)}` : ''}`;
+    if (!r.full) return `<li data-k="a${r.at}">${av}<span>${head} ${esc(oneLine(r.text, 80))}</span>${time}</li>`;
+    let h = 0; for (const c of r.full) h = (h * 31 + c.charCodeAt(0)) | 0;
+    const k = `${r.w.id || 'me'}-${(h >>> 0).toString(36)}`;
+    return `<li class="sl-ojr-say" data-k="p${k}">${av}<details data-sl-jk="${esc(k)}"${jOpen.has(k) ? ' open' : ''}><summary><span>${head}</span><q>${esc(oneLine(r.text, 140))}</q></summary><div class="sl-brief">${esc(r.full)}</div></details>${time}</li>`;
+  };
+  return `<header><b>Journal</b><span>consignes et actions</span></header><ol>${top.map(row).join('')}</ol>`;
 }
 function nowHTML(t: Thread, d: Detail | undefined, crew: Crew, ask: boolean): string {
   const work = t.group === 'work', lastTool = [...(d?.actions ?? [])].reverse().find(a => a.kind.startsWith('tool:') && doing(a.kind, a.text));
@@ -1145,7 +1160,7 @@ function tabsHTML(t: Thread, d: Detail | undefined, crew: Crew, shots: number): 
   const tab = (v: ColTab, label: string, extra = ''): string => `<button type="button" role="tab" data-sl="ctab" data-v="${v}" aria-selected="${colTab === v}">${label}${extra}</button>`;
   const work = t.group === 'work', faces = [crew.main, ...crew.subs.values()].slice(0, 4).map(w => face(w, work ? 'work' : 'idle')).join('');
   const big = colTab !== 'team' ? `<button type="button" class="icon-btn sl-wide" data-sl="wide" aria-pressed="${wide}" title="${wide ? 'Réduire (Échap)' : 'Agrandir par-dessus la discussion'}" aria-label="${wide ? 'Réduire' : 'Agrandir'}">${icon(wide ? 'x' : 'focus')}</button>` : '';
-  return `<div class="sl-ctabs-row" role="tablist" aria-label="Colonne de droite">${tab('team', 'Team')}${tab('code', 'Code', n > 0 ? `<span>${n}</span>` : '')}${tab('look', 'Aperçu', shots ? `<span>${shots}</span>` : '')}${tab('office', 'Bureau')}</div><span class="sl-cfaces" aria-hidden="true">${colTab === 'team' || colTab === 'office' ? '' : faces}</span>${big}`;
+  return `<div class="sl-ctabs-row" role="tablist" aria-label="Colonne de droite">${tab('team', 'Team')}${tab('code', 'Code', n > 0 ? `<span>${n}</span>` : '')}${tab('look', 'Aperçu', shots ? `<span>${shots}</span>` : '')}</div><span class="sl-cfaces" aria-hidden="true">${colTab === 'team' ? '' : faces}</span>${big}`;
 }
 // Seul le chrono tourne, une fois par seconde : et seulement colonne visible, fenêtre au premier plan, agent au travail.
 let techTimer: ReturnType<typeof setInterval> | undefined;
@@ -1316,11 +1331,14 @@ function paint(): void {
   const col = need<HTMLElement>('[data-sl-team]', root), skel = !(cur && crew), wasSkel = col.dataset.skel === '1', ct = skel ? 'team' : colTab;
   paintIfChanged(need('[data-sl-ctabs]', root), cur && crew ? tabsHTML(cur, d, crew, shots.length) : '');
   const colH = cur && crew ? colHTML(nowHTML(cur, d, crew, ask)) : opening?.pid === p.id ? colHTML(skelHTML('team')) : '';
-  col.hidden = ct !== 'team';
+  need<HTMLElement>('[data-sl-tteam]', root).hidden = ct !== 'team';
   if (morphIfChanged(col, colH) && wasSkel && !skel && !calm()) { col.classList.remove('sl-reveal'); void col.offsetWidth; col.classList.add('sl-reveal'); }
   col.dataset.skel = skel ? '1' : '';
   const dz = need<HTMLElement>('[data-sl-design]', root), isDz = ct === 'code' || ct === 'look'; dz.hidden = !isDz;
-  officeIn(need<HTMLElement>('[data-sl-office]', root), ct === 'office' && teamShown(root) && cur && crew ? officeOf(cur, d, crew, ask) : null, cur && crew ? () => journalHTML(cur, d, crew) : null);
+  // Team : le bureau en tête (monté seulement colonne visible), les membres, puis le journal.
+  const inTeam = ct === 'team' && teamShown(root) && !!cur && !!crew;
+  officeIn(need<HTMLElement>('[data-sl-office]', root), inTeam && cur && crew ? officeOf(cur, d, crew, ask) : null);
+  morphIfChanged(need('[data-sl-ojr]', root), inTeam && cur && crew ? journalHTML(cur, d, crew) : '');
   if (isDz && teamShown(root)) design.paint(dz, p, shots, () => { if (root?.isConnected) paint(); }, `${cur?.id ?? ''}:${cur?.group === 'work' ? 1 : 0}`, cur && d && crew ? codeIn(cur, d, crew) : undefined, ct === 'code' ? 'code' : 'look');
   root.classList.toggle('sl-wide', wide && ct !== 'team');
   if (cur && crew) tickClocks();
@@ -1752,7 +1770,7 @@ export function mount(box: HTMLElement, proj: Project, o: { openTech: (session: 
     <section class="sl-center"><header class="sl-top">${o.bar ?? ''}<button type="button" class="sl-proj sl-proj-mini" data-pj="proj-menu" data-sl-projbtn aria-haspopup="menu" title="Changer de projet" aria-label="Changer de projet">${projIcons.tile(proj)}</button><div class="sl-head" data-sl-head></div><div class="sl-modes" data-sl-modes role="group" aria-label="Affichage"></div></header><i class="sl-live" data-sl-live aria-hidden="true"></i><div class="sl-feed" data-sl-feed role="log" aria-live="polite" aria-label="Discussion"></div><button type="button" class="sl-down" data-sl="down" data-sl-down hidden>Nouveaux messages ${icon('chevron')}</button>
       <form class="sl-comp" autocomplete="off"><div class="sl-drop" aria-hidden="true">${icon('upload')}<span>Dépose tes images ici</span></div><textarea rows="1" aria-label="Ton message" placeholder="Dis à l’équipe ce que tu veux faire…"></textarea>${attach.stripHTML()}
         <div class="sl-comp-row"><label class="sl-mode" data-sl-mode hidden><select name="mode" aria-label="Mode"><option value="edit">Modifier</option><option value="read">Analyser</option></select></label><select name="machine" class="sl-machine" aria-label="Où travailler" title="Où l’équipe travaille : sur ce Mac, ou sur un serveur du projet, dans une copie isolée du dépôt distant" hidden></select><select name="model" aria-label="Modèle" title="Modèle de l’agent principal. Auto : le plus économe qui suffit au message">${models(tuneFor('').model)}</select><select name="effort" aria-label="Niveau d’effort" title="Plus l’effort est élevé, plus l’agent réfléchit, et plus il consomme">${EFFORTS.map(([v, l]) => `<option value="${v}">${esc(l)}</option>`).join('')}</select><button type="button" class="sl-auto" data-sl="routes" data-sl-auto hidden></button><span class="sl-hint" data-sl-hint></span><span class="sl-keys" aria-hidden="true"><span><kbd>↵</kbd> <span>envoyer</span></span><span><kbd>@</kbd> <span>agent</span></span><span><kbd>[[</kbd> <span>note</span></span><span><kbd>/</kbd> <span>commande</span></span></span>${attach.buttonHTML()}<button type="submit" class="btn btn-primary sl-send" data-sl-send><svg class="ic" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 19V5M6 11l6-6 6 6"/></svg><span>Envoyer</span></button></div></form><p class="sl-codex" data-sl-codex hidden>${icon('terminal')}<span>Conversation Codex : reprends-la dans le Terminal ou dans l’app Codex.</span></p></section>
-    <aside class="sl-now" data-sl-now aria-label="En ce moment"><div class="sl-colgrip" data-sl-colgrip role="separator" aria-orientation="vertical" aria-label="Largeur de la colonne" title="Glisser pour régler la largeur · double-clic : par défaut" tabindex="0"></div><nav class="sl-ctabs" data-sl-ctabs></nav><div class="sl-cteam" data-sl-team></div><div class="sl-design" data-sl-design hidden></div><div class="sl-office" data-sl-office hidden></div></aside><div class="sl-prof" data-sl-prof role="dialog" aria-label="Fiche de l’agent" hidden></div>
+    <aside class="sl-now" data-sl-now aria-label="En ce moment"><div class="sl-colgrip" data-sl-colgrip role="separator" aria-orientation="vertical" aria-label="Largeur de la colonne" title="Glisser pour régler la largeur · double-clic : par défaut" tabindex="0"></div><nav class="sl-ctabs" data-sl-ctabs></nav><div class="sl-cteam" data-sl-tteam><div class="sl-office" data-sl-office hidden></div><div class="sl-crew" data-sl-team></div><section class="sl-ojr" data-sl-ojr aria-label="Journal de l’équipe"></section></div><div class="sl-design" data-sl-design hidden></div></aside><div class="sl-prof" data-sl-prof role="dialog" aria-label="Fiche de l’agent" hidden></div>
     <section class="sl-grid" data-sl-grid><header class="sl-top">${o.bar ?? ''}<div class="sl-head"><b>Salon</b></div><div class="sl-modes" data-sl-modes role="group" aria-label="Affichage"></div></header><div class="sl-gridbox" data-sl-gridbox></div></section>`;
   box.classList.add('sl-box', 'sl-solo');
   sizes(box);
@@ -1762,6 +1780,7 @@ export function mount(box: HTMLElement, proj: Project, o: { openTech: (session: 
   if (!box.dataset.slBound) {
     box.dataset.slBound = '1'; bind(box);
     box.addEventListener('toggle', e => { const el = e.target; if (el instanceof HTMLDetailsElement && el.matches('[data-sl-use]')) useOpen = el.open; }, true);
+    box.addEventListener('toggle', e => { const el = e.target, k = el instanceof HTMLDetailsElement ? el.dataset.slJk : undefined; if (k) { if ((el as HTMLDetailsElement).open) jOpen.add(k); else jOpen.delete(k); } }, true);
   }
   pub.onChange(() => { if (root?.isConnected) paint(); }, () => p ? loadTrees(p.id) : Promise.resolve());
   attach.bind(box); // coller, déposer ou choisir des images : par fil (`data-at-key`, posé par paint)
