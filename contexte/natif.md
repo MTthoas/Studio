@@ -31,6 +31,8 @@ Journaux de Claude Code (`ClaudeSessions.dirs`) : agents.md. Tests : tests.md.
 - **Commande `studio`** : `bin/studio` (sh POSIX) appelle `native/build-mac.sh`, qui appelle `native/copy-web.sh` (build web puis copie dans l'app).
 
 ## Build, versions, CI, signature, installeur
+
+- **Essai de l'app en bulle** : `STUDIO_ADHOC=1 native/build-mac.sh` compile dans la copie ; `native/try-mac.sh [s]` la lance avec un faux `$HOME` (`CFFIXED_USER_HOME`), sans toucher aux vraies données (bulle : `~/Library` fermé). Pas de pilotage de l'interface ni de binaire `claude`.
 - L'app Mac embarque ses fichiers web : un changement dans `src/` n'y apparaît qu'après reconstruction (`studio update`) ou installation d'une Release.
 - `native/build-mac.sh` inscrit `StudioCommit` et `StudioBuilt` dans l'`Info.plist` ; l'updater et `studio version` s'en servent.
 - `studio update` avance d'abord `main` jusqu'à GitHub (avance simple), puis construit ; `studio update --local` construit tel quel ; `studio version` compare app installée, dossier et GitHub.

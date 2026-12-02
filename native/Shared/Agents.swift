@@ -49,6 +49,8 @@ final class Agents {
         var projectItems = false, sentTasks = 0, sentNotes = 0
         /// Pages publiées sur claude.ai par l'outil Artifact de Claude Code (adresses relevées dans le flux), dans l'ordre.
         var artifacts: [String] = []
+        /// Ce tour avait l'outil Artifact (chargé à la demande, voir `AgentTuning.artifactAuto`).
+        var artifactTool = false
         /// Numéro du processus Claude Code sur le serveur (pour pouvoir l'arrêter là-bas).
         var remotePid = 0
         /// Étapes reçues du flux (pour suivre un agent qui tourne sur un serveur).
@@ -559,7 +561,11 @@ final class Agents {
         let team = body["internal"] as? Bool == true ? nil : AgentTeam(body["subagents"])
         // Artifacts (pages publiées sur claude.ai) : sur ce Mac seulement, jamais pour l'orchestrateur ni avec un modèle Ollama
         // (il faut une session claude.ai). L'outil est coupé par défaut en mode -p : CLAUDE_CODE_ARTIFACT=1 le rouvre.
-        let artifactsOK = AgentPermissions.artifacts && !onServer && body["internal"] as? Bool != true && !(model ?? "").hasPrefix(Self.localPrefix)
+        // Sa définition pèse ~16 000 tokens, relus à chaque appel d'outil (près de la moitié du socle d'un agent) : avec
+        // `artifactAuto`, il n'est chargé que si le message le demande, puis reste à la discussion (`hadArtifact`), car
+        // changer la liste d'outils fait réécrire tout le cache de la conversation.
+        let artifactsAllowed = AgentPermissions.artifacts && !onServer && body["internal"] as? Bool != true && !(model ?? "").hasPrefix(Self.localPrefix)
+        let artifactsOK = artifactsAllowed && (!AgentTuning.artifactAuto || AgentTuning.wantsArtifact(prompt) || AgentTuning.hadArtifact(resume))
         let tools = AgentPermissions.tools(mode: mode, commands: tests, shell: shell) + (team == nil ? [] : ["Agent"]) + (artifactsOK ? ["Artifact"] : [])
         // Testeur dédié : seul le sous-agent « testeur » a Bash, et seulement si l'agent en a un (commandes permises ou bulle).
         let tester = team?.hasTester == true && (tests || shell)
@@ -599,7 +605,7 @@ final class Agents {
         // Ordre pour le cache de consigne : d'abord ce qui ne change pas d'un tour à l'autre (réglages, équipe, outils, navigateur, ton),
         // à la fin ce qui varie (chemins de copie et des autres dépôts, groupe, captures, tableau d'équipe).
         let added = [AgentTuning.prompt(mode: mode, tests: tests, items: items, shell: shell, tester: tester), team?.prompt(edit: mode == "edit", tester: tester) ?? "",
-                     artifactsOK ? AgentPermissions.artifactLine : "", browse?.prompt ?? "", mobileNote, voice,
+                     artifactsOK ? AgentPermissions.artifactLine : artifactsAllowed ? AgentPermissions.artifactLater : "", browse?.prompt ?? "", mobileNote, voice,
                      repoNote, groupNote, captureNote, board?.prompt ?? ""].filter { !$0.isEmpty }.joined(separator: "\n\n")
         if !added.isEmpty { args += ["--append-system-prompt", added] }
         let closed = onServer ? [] : AgentPermissions.privateReads(project: pid, dirs: [dir, cwd] + addDirs)
@@ -607,7 +613,9 @@ final class Agents {
         args += ["--allowedTools"] + AgentPermissions.allowed(tools: tools, commands: tests, shell: shell) + (browse == nil ? [] : ["mcp__\(AgentPermissions.browserServer)"])
 
         let run = Run(id: UUID().uuidString, project: pid, mode: mode, prompt: String(prompt.prefix(500)))
-        run.model = modelOK ? useModel : ""; run.effort = effortOK ? useEffort : ""; run.commands = tests; run.projectItems = items
+        run.model = modelOK ? useModel : ""; run.effort = effortOK ? useEffort : ""; run.artifactTool = artifactsOK
+        if artifactsOK { AgentTuning.keepArtifact(resume) }
+        run.commands = tests; run.projectItems = items
         if !resume.isEmpty || !newWorktree.isEmpty { run.session = resume; run.cwd = cwd; run.worktree = cwd.range(of: "/.claude/worktrees/").map { String(cwd[$0.upperBound...]) } ?? newWorktree }
         run.actions.append(["at": ISO8601DateFormatter().string(from: Date()), "kind": "prompt", "text": String(prompt.prefix(4000))])
         // Terminal sur ce Mac : chaque commande passe d'abord par le garde (AgentGuard), qui fait confirmer par
@@ -784,6 +792,7 @@ final class Agents {
         case "system" where e["subtype"] as? String == "init":
             lock.lock()
             run.session = e["session_id"] as? String ?? run.session
+            if run.artifactTool { AgentTuning.keepArtifact(run.session) }
             run.cwd = e["cwd"] as? String ?? run.cwd
             if let r = run.cwd.range(of: "/.claude/worktrees/") { run.worktree = String(run.cwd[r.upperBound...]) }
             run.status = "running"
@@ -889,8 +898,9 @@ struct AgentTeam {
             // Consigne d'un sous-agent : son rôle, la ligne du tableau, la ligne testeur ou non-testeur ; jamais les blocs de l'agent principal.
             var d: [String: Any] = ["description": m.description, "prompt": (m.prompt.isEmpty ? m.description : m.prompt) + Self.boardLine + (isTester ? Self.testerLine : Self.otherLine)]
             if !m.model.isEmpty { d["model"] = m.model }
+            // Jamais l'outil Artifact (~16 000 tokens par appel) : seul l'agent principal publie des pages.
             if m.readOnly { d["tools"] = tools.filter { Self.readTools.contains($0) } }
-            else if !isTester { d["disallowedTools"] = ["Bash"] }
+            else { d["disallowedTools"] = (isTester ? [] : ["Bash"]) + ["Artifact"] }
             o[m.name] = d
         }
         guard let data = try? JSONSerialization.data(withJSONObject: o, options: [.sortedKeys]) else { return nil }
@@ -1404,6 +1414,11 @@ enum AgentTuning {
         "readTokens": readDefault,
         // Pas d'appels au modèle pour l'accessoire (textes d'attente, suggestions).
         "lean": true,
+        // Mémoire automatique de Claude Code (~600 tokens de consigne par appel, plus son index MEMORY.md) : doublon de
+        // contexte.md, la mémoire de Studio, partagée par tous les agents et relue par l'utilisateur. Coupée par défaut.
+        "memory": false,
+        // Outil Artifact chargé seulement quand le message le demande (voir `wantsArtifact`), au lieu de tous les tours.
+        "artifactAuto": true,
     ]
 
     private static var saved: [String: Any] { UserDefaults.standard.dictionary(forKey: store) ?? [:] }
@@ -1416,6 +1431,30 @@ enum AgentTuning {
     static var readTokens: Int { saved["readTokens"] as? Int ?? readDefault }
     static var compactWindow: Int { saved["compactWindow"] as? Int ?? compactDefault }
     static var lean: Bool { saved["lean"] as? Bool ?? true }
+    static var memory: Bool { saved["memory"] as? Bool ?? false }
+    static var artifactAuto: Bool { saved["artifactAuto"] as? Bool ?? true }
+
+    /// Le message demande-t-il une page publiée (outil Artifact) ? Large exprès : un faux positif coûte un outil chargé,
+    /// un oubli prive l'agent de l'outil (il dit alors comment le demander, `AgentPermissions.artifactLater`).
+    private static let artifactWish = try! NSRegularExpression(pattern:
+        "artifact|artefact|claude\\.ai/|tableau de bord|dashboard|graphique|diagramme|\\bcharts?\\b|visualis|infographi|\\bslides?\\b|"
+        + "page (interactive|web|html|à partager|partageable|publiée|en ligne)|publi\\w* (une|la|cette|ta|ma|en) page|(mets?|mettre) .{0,20}en page",
+        options: [.caseInsensitive])
+    static func wantsArtifact(_ text: String) -> Bool {
+        artifactWish.firstMatch(in: text, range: NSRange(text.startIndex..., in: text)) != nil
+    }
+    /// Sessions qui ont eu l'outil Artifact : il leur reste d'un tour à l'autre (les 300 dernières).
+    private static let artifactStore = "studio.agents.artifactSessions"
+    static func hadArtifact(_ session: String) -> Bool {
+        !session.isEmpty && (UserDefaults.standard.stringArray(forKey: artifactStore) ?? []).contains(session)
+    }
+    static func keepArtifact(_ session: String) {
+        guard !session.isEmpty else { return }
+        var list = UserDefaults.standard.stringArray(forKey: artifactStore) ?? []
+        if list.contains(session) { return }
+        list.append(session)
+        UserDefaults.standard.set(Array(list.suffix(300)), forKey: artifactStore)
+    }
 
     /// Texte ajouté à la consigne système de Claude Code, selon le mode de l'agent.
     static func prompt(mode: String, tests: Bool, items: Bool = false, shell: Bool = false, tester: Bool = false) -> String {
@@ -1432,6 +1471,7 @@ enum AgentTuning {
         var e = ["DISABLE_TELEMETRY": "1", "DISABLE_ERROR_REPORTING": "1", "DISABLE_BUG_COMMAND": "1"]
         if compactWindow > 0 { e["CLAUDE_CODE_AUTO_COMPACT_WINDOW"] = String(compactWindow) }
         if lean { e["DISABLE_NON_ESSENTIAL_MODEL_CALLS"] = "1" }
+        if !memory { e["CLAUDE_CODE_DISABLE_AUTO_MEMORY"] = "1" }
         if readTokens > 0 {
             e["CLAUDE_CODE_FILE_READ_MAX_OUTPUT_TOKENS"] = String(readTokens)
             e["BASH_MAX_OUTPUT_LENGTH"] = String(min(150_000, readTokens * 3))
@@ -1446,10 +1486,14 @@ enum AgentTuning {
         values["compactWindow"] = compactWindow
         values["lean"] = lean
         values["readTokens"] = readTokens
+        values["memory"] = memory
+        values["artifactAuto"] = artifactAuto
         var changed = textKeys.filter { (values[$0] as? String) != (defaults[$0] as? String) }
         if compactWindow != compactDefault { changed.append("compactWindow") }
         if !lean { changed.append("lean") }
         if readTokens != readDefault { changed.append("readTokens") }
+        if memory { changed.append("memory") }
+        if !artifactAuto { changed.append("artifactAuto") }
         return ["ok": true, "values": values, "defaults": defaults, "changed": changed]
     }
 
@@ -1466,7 +1510,7 @@ enum AgentTuning {
             } else if k == "readTokens" {
                 // 0 : limites de Claude Code ; sinon assez pour une page utile de fichier.
                 if let n = (v as? NSNumber)?.intValue { s[k] = n <= 0 ? 0 : min(25_000, max(2_000, n)) }
-            } else if k == "lean" {
+            } else if k == "lean" || k == "memory" || k == "artifactAuto" {
                 if let b = v as? Bool { s[k] = b }
             }
         }
@@ -1506,6 +1550,8 @@ enum AgentPermissions {
     /// Outil Artifact de Claude Code : l'agent publie une page interactive sur claude.ai (privée, visible de ton compte
     /// hors de Studio, y compris sur mobile). Demande une session `/login` claude.ai ; sur ce Mac seulement.
     static var artifacts: Bool { saved["artifacts"] as? Bool ?? false }
+    /// Outil Artifact non chargé ce tour (`AgentTuning.artifactAuto`) : l'agent sait comment l'obtenir, sans ses ~16 000 tokens.
+    static let artifactLater = "L'outil Artifact (pages publiées sur claude.ai) n'est chargé que si le message le demande (« artifact », « page interactive », « tableau de bord », « graphique ») : si une page serait plus lisible, propose-la et dis à l'utilisateur de la demander ainsi."
     static let artifactLine = "Tu peux publier une page interactive sur claude.ai avec l'outil Artifact (graphique, tableau de bord, revue de code annotée, comparaison d'options) quand l'utilisateur le demande ou que c'est plus lisible que du texte. Elle reste privée à son compte. Donne l'adresse de la page dans ton compte rendu."
     /// Terminal complet en mode Modifier, sans cocher « Commandes », dans la bulle macOS d'AgentSandbox
     /// (écriture limitée à la copie, données de Studio et autres projets illisibles). Sans bulle possible : coupé.
