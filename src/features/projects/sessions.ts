@@ -346,7 +346,7 @@ async function limitsAction(op: string): Promise<void> {
 }
 
 // ---------- Consigne ----------
-const HINT_BUSY = '<span class="spin"></span>Claude travaille. « Mettre en attente » : il lit ta suite à la fin de son tour. « Intervenir » : son tour est coupé, il te lit tout de suite puis reprend.';
+const HINT_BUSY = '<span class="spin"></span>Claude travaille. « Mettre en attente » : il lit ta suite à la fin de son tour. « Forcer » : le portier lui glisse ton message pendant son tour, sans le couper.';
 const SEND_IDLE = `${icon('play')}Envoyer<kbd>⌘↩</kbd>`, SEND_BUSY = `${icon('history')}Mettre en attente<kbd>⌘↩</kbd>`;
 /** Zone de réponse d'une conversation : pendant que son agent travaille, on peut l'arrêter, ou lui écrire
  *  des messages secondaires qu'il lira ensemble à la fin de son tour. */
@@ -565,7 +565,7 @@ export function composerHTML(p: Project, { session = '', compact = false, machin
   // Chaque formulaire a son brouillon : un par conversation, un pour la nouvelle consigne, un pour celle de l'aperçu, un pour le serveur.
   const key = `${p.id}|${session ? `s:${session}` : machine === 'server' ? 'server' : compact ? 'quick' : 'new'}`, d = saved.draft(key);
   if (session) return `<form class="ag-compose ag-continue${setOpen() ? ' set-open' : ''}" data-draft="${esc(key)}" data-session="${esc(session)}"${machine ? ` data-machine="${esc(machine)}"` : ''}><textarea name="prompt" rows="2" placeholder="Réponds à Claude : précise, corrige, tranche, demande la suite…" aria-label="Répondre dans la session">${esc(d?.text ?? '')}</textarea>${attach.stripHTML()}
-    <div class="ag-opts"><div class="ag-tools">${setBtn()}<span class="ag-hint" data-hint></span></div><span class="ag-go">${attach.buttonHTML()}${voice.micHTML('Répondre à voix haute')}<button type="button" class="btn btn-danger ag-stop" data-ag="stop" hidden>${icon('stop')}Arrêter</button><button type="button" class="btn ag-cut" data-ag-cut hidden title="Coupe le tour en cours : Claude lit ton message tout de suite, puis reprend là où il en était (⌘⇧↩)">${icon('bolt')}Intervenir</button><button class="btn btn-primary ag-send">${SEND_IDLE}</button></span></div>
+    <div class="ag-opts"><div class="ag-tools">${setBtn()}<span class="ag-hint" data-hint></span></div><span class="ag-go">${attach.buttonHTML()}${voice.micHTML('Répondre à voix haute')}<button type="button" class="btn btn-danger ag-stop" data-ag="stop" hidden>${icon('stop')}Arrêter</button><button type="button" class="btn ag-cut" data-ag-cut hidden title="Message forcé : le portier le glisse à Claude pendant son tour, sans le couper (⌘⇧↩)">${icon('bolt')}Forcer</button><button class="btn btn-primary ag-send">${SEND_IDLE}</button></span></div>
     <div class="ag-set" data-ag-set${setOpen() ? '' : ' hidden'}><div class="ag-set-row">${tuneHTML(saved.ofSession(session) ?? { model: '', effort: '' })}${subHTML(p.id)}</div>${lims}</div></form>`;
   const pre = pending?.project === p.id ? pending : null; if (pre && !compact) pending = null;
   // Une note ou une tâche confiée à Claude s'ajoute au brouillon en cours, sans l'effacer.
@@ -627,7 +627,7 @@ export function bindComposer(root: HTMLElement, p: Project, onStarted: (r: Agent
     if (t.closest('[data-ag-set-toggle]')) { toggleSet(f); return; }
     const lim = t.closest<HTMLElement>('[data-ag-lim]');
     if (lim) { void limitsAction(lim.dataset.agLim ?? ''); return; }
-    // « Intervenir » : même envoi que le bouton principal, mais le tour en cours est coupé (voir `interrupt`, Agents.swift).
+    // « Forcer » : même envoi que le bouton principal, mais remis pendant le tour en cours (voir `inject`, Agents.swift).
     if (t.closest('[data-ag-cut]')) { f.dataset.cut = '1'; f.requestSubmit(); return; }
     // Sous-agents : l'équipe est celle du projet, donc tous les boutons de ce projet suivent.
     if (t.closest('[data-ag-sub]')) {
@@ -644,7 +644,7 @@ export function bindComposer(root: HTMLElement, p: Project, onStarted: (r: Agent
     if (!(e.key === 'Enter' && (e.metaKey || e.ctrlKey))) return;
     const f = (e.target as HTMLElement).closest<HTMLFormElement>('form.ag-compose'); if (!f) return;
     e.preventDefault();
-    // ⌘⇧↩ pendant que Claude travaille : intervenir au lieu de mettre en attente.
+    // ⌘⇧↩ pendant que Claude travaille : message forcé au lieu de mettre en attente.
     const cutBtn = f.querySelector<HTMLElement>('[data-ag-cut]');
     if (e.shiftKey && cutBtn && !cutBtn.hidden) f.dataset.cut = '1';
     f.requestSubmit();
@@ -707,7 +707,7 @@ export function bindComposer(root: HTMLElement, p: Project, onStarted: (r: Agent
     // Tous les dépôts du projet : le Mac ouvre à l'agent ceux dont il trouve un clone (copie sœur dans chacun).
     // « Auto » n'est jamais envoyé : remplacé par le modèle (et l'effort) qui suffit à cette consigne.
     const body: Record<string, unknown> = { project: p.id, ...resolveChoice(f, picked), repos: p.stack };
-    if (f.dataset.session) { body.session = f.dataset.session; if (f.dataset.machine) body.machine = f.dataset.machine; if (cut) body.interrupt = true; }
+    if (f.dataset.session) { body.session = f.dataset.session; if (f.dataset.machine) body.machine = f.dataset.machine; if (cut) body.inject = true; }
     else { body.mode = f.querySelector<HTMLInputElement>('[name=mode]:checked')?.value ?? 'edit'; body.tests = !!val('tests')?.checked && !f.classList.contains('on-server'); const mc = val('machine'); if (mc && !mc.hidden) { const [m, s] = mc.value.split(':'); body.machine = m; if (s) body.server = s; } }
     Object.assign(body0, body);
     // Sans image, le bouton reste libre (le message suivant peut partir tout de suite) ; avec, il attend : elles ne partent qu'une fois.
@@ -716,6 +716,8 @@ export function bindComposer(root: HTMLElement, p: Project, onStarted: (r: Agent
     const images = attach.payload(f);
     let last: Awaited<ReturnType<typeof bridge.call>> | null = null, started = 0, fail = '', unsealed = false, oldApp = false;
     const made: string[] = [];
+    // Message forcé : le portier classe le message et l'emballe de consignes pour l'agent (porter.ts) ; le Mac le remet pendant le tour.
+    const forced = cut && sid && built.length === 1 && built[0] ? await porter.force({ session: sid, text: built[0].text, team: saved.team(p.id).on ? saved.team(p.id).members.map(m => m.name) : [], sealed: !!built[0].sealed }) : null;
     // Plusieurs agents qui modifient : une branche mère commune, une sous-branche par agent (rapatriées ensuite dans la mère).
     const group = many && body.mode === 'edit' && body.machine !== 'server' ? newGroup(counted.text || text) : '';
     for (const b of built) {
@@ -725,7 +727,7 @@ export function bindComposer(root: HTMLElement, p: Project, onStarted: (r: Agent
       const team = subagents.body(p.id, units[started]?.text ?? b.text, String(body.mode ?? 'edit'), body.tests === true);
       for (const n of subagents.lastCreated()) if (!made.includes(n)) made.push(n);
       // `sealedV` : un Mac ancien ignore `sealed` et ne répond pas `sealed: true` ; l'agent n'aurait alors pas les notes.
-      const one = await bridge.call('agent', 'start', { ...body, prompt: b.text, ...(team ? { subagents: team } : {}), ...(b.sealed ? { sealed: b.sealed, sealedV: 1 } : {}), ...(group ? { group, slot: started + 1, of: built.length } : {}), ...(images.length ? { images } : {}) }, images.length ? 120000 : 60000);
+      const one = await bridge.call('agent', 'start', { ...body, prompt: forced?.prompt ?? b.text, ...(forced?.target ? { target: forced.target } : {}), ...(team ? { subagents: team } : {}), ...(b.sealed ? { sealed: b.sealed, sealedV: 1 } : {}), ...(group ? { group, slot: started + 1, of: built.length } : {}), ...(images.length ? { images } : {}) }, images.length ? 120000 : 60000);
       if (!one.ok) { fail = one.message ?? 'Lancement impossible.'; break; }
       if (b.sealed && one.sealed !== true) unsealed = true;
       if (!attach.confirmed(one, images.length)) oldApp = true;
@@ -757,6 +759,13 @@ export function bindComposer(root: HTMLElement, p: Project, onStarted: (r: Agent
       if (nid) { echo.move(NEWID, nid); shown.set(nid, { raw: { id: nid, title: text, live: true, actions: [] } }); }
       else echo.drop(mine);
     }
+    // Message forcé remis pendant le tour : pas de nouveau tour, le fil se redessine (l'écho tient jusqu'au journal).
+    if (r.injected === true) {
+      toast(`Portier : glissé à Claude pendant son tour, sans le couper${forced ? ` (${porter.LABEL[forced.routed.kind]})` : ''}`);
+      if (sid) redraw(sid);
+      if (cur) { calm = ''; void paint(cur.box, cur.p); }
+      return;
+    }
     // L'agent travaille encore : le message attend la fin de son tour (il apparaît dans le fil, « en attente »).
     if (typeof r.queued === 'number') {
       toast(r.queued > 1 ? `${r.queued} messages en attente : Claude les lira ensemble à la fin de son tour` : 'Message en attente : Claude le lira à la fin de son tour');
@@ -768,7 +777,7 @@ export function bindComposer(root: HTMLElement, p: Project, onStarted: (r: Agent
     // Plusieurs agents : on reste sur la liste, où chacun a sa carte.
     if (many) { toast(`${built.length} agents au travail, chacun dans sa copie`); onStarted({ ...(r as unknown as AgentRun), session: '' }); return; }
     // Une réponse se voit déjà dans le fil (écho) : pas de toast en plus.
-    if (cut || !f.dataset.session) toast(cut ? 'Tour interrompu : Claude lit ton message' : 'Claude Code est au travail');
+    if (cut || !f.dataset.session) toast(cut ? 'Claude lit ton message' : 'Claude Code est au travail');
     onStarted(r as unknown as AgentRun);
   });
 }
@@ -988,7 +997,7 @@ export function feedBlocks(actions: Action[], root: string | null, working: bool
     if (a.kind.startsWith('tool:')) { group.push(a); continue; }
     flush(false);
     if (a.kind === 'compact') out.push({ key: key(a, 'compact'), html: '<p class="ss-cut">Contexte plein : conversation résumée</p>' });
-    else if (a.kind === 'prompt') out.push({ key: key(a, 'user'), html: `<div class="ss-msg user"><header><strong>${asker}</strong><time>${esc(clock(a.at))}</time></header><p>${esc(a.text)}</p>${attach.galleryHTML(a.images)}</div>` });
+    else if (a.kind === 'prompt') out.push({ key: key(a, 'user'), html: `<div class="ss-msg user"><header><strong>${asker}</strong><time>${esc(clock(a.at))}</time></header><p>${esc(porter.unwrap(a.text).text)}</p>${attach.galleryHTML(a.images)}</div>` });
     else out.push({ key: key(a, 'ai'), html: `<div class="ss-msg ai"><header><strong>${answerer}</strong><time>${esc(clock(a.at))}</time><button class="icon-btn ss-copy" data-ag="copy" title="Copier la réponse" aria-label="Copier la réponse">${icon('copy')}</button></header><div class="md">${answerHTML(a.text)}</div></div>` });
   }
   flush(true);
