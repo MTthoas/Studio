@@ -380,9 +380,11 @@ button.sl-pub-chip:hover { color: var(--text); background: var(--hover); }
 /* ---- Colonne de droite (salon.ts, maquette C du 28 nov. 2026) : onglets Team | Code | Aperçu, l'équipe en pastilles à
    côté ; Code et Aperçu dessinés par design.ts dans `.sl-design`. Largeur à la poignée (`--sl-rw`, 300 à 720 px) ;
    `.sl-wide` la pose par-dessus la discussion (toute la largeur après la liste des fils). ---- */
-.sl-team { flex: 1 1 auto; min-height: 0; overflow: hidden auto; padding: 12px 14px; }
-.sl-cteam { flex: 1 1 auto; min-height: 0; display: flex; flex-direction: column; }
-.sl-cteam[hidden] { display: none; }
+/* Onglet Team : la scène du bureau, les membres puis le journal défilent ensemble dans .sl-ccol. */
+.sl-ccol { flex: 1 1 auto; min-height: 0; overflow: hidden auto; display: flex; flex-direction: column; }
+.sl-ccol[hidden] { display: none; }
+.sl-team { flex: none; padding: 12px 14px; }
+.sl-cteam { flex: none; display: flex; flex-direction: column; }
 .sl-ctabs { flex: none; container-type: inline-size; display: flex; align-items: center; gap: 8px; padding: 0 8px 0 14px; border-bottom: 1px solid var(--border); }
 .sl-ctabs:empty { display: none; }
 /* La rangée défile si la colonne est étroite ; les pastilles ne passent jamais par-dessus un onglet. */
@@ -400,6 +402,10 @@ button.sl-pub-chip:hover { color: var(--text); background: var(--hover); }
 .sl-cfaces > .sl-av:first-child { margin-left: 0; }
 .sl-ctabs .sl-wide { flex: none; }
 .sl-cfaces:empty + .sl-wide { margin-left: auto; }
+/* Bouton manette de l'onglet Team : ouvre le bureau en plein écran (office-play.ts). */
+.sl-ctabs .sl-play { flex: none; margin-left: auto; height: 26px; padding: 0 8px; font-size: var(--t-1); }
+.sl-ctabs .sl-play .ic { width: 13px; height: 13px; }
+@container (max-width: 380px) { .sl-ctabs .sl-play span { display: none; } }
 .sl-colgrip { position: absolute; z-index: 3; top: 0; bottom: 0; left: 0; width: 7px; cursor: col-resize; outline: none; }
 .sl-colgrip::after { content: ""; position: absolute; top: 0; bottom: 0; left: 0; width: 3px; border-radius: 2px; background: var(--border-2); opacity: 0; transition: opacity .12s; }
 .sl-colgrip:hover::after, .sl-colgrip:focus-visible::after, body.grip-x .sl-colgrip::after { opacity: 1; }
@@ -686,10 +692,9 @@ button.sl-pub-chip:hover { color: var(--text); background: var(--hover); }
 .sl-design { flex: 1; min-height: 0; display: flex; flex-direction: column; animation: sl-fade var(--mo-d4) var(--mo-out); }
 .sl-design[hidden] { display: none; }
 /* Onglet Bureau : la scène office.ts, hauteur suivant la largeur (pas de hauteur fixe sur l'hôte). */
-.sl-office { flex: 1; min-height: 0; overflow: auto; padding: 8px; animation: sl-fade var(--mo-d4) var(--mo-out); }
+.sl-office { flex: none; padding: 8px 8px 0; animation: sl-fade var(--mo-d4) var(--mo-out); }
 .sl-office[hidden] { display: none; }
-.sl-office { display: flex; flex-direction: column; gap: 10px; }
-.sl-box.sl-wide .sl-office { justify-content: safe center; }
+.sl-ojr { padding: 10px 14px 14px; border-top: 1px solid var(--border); }
 .sl-ojr:empty { display: none; }
 .sl-ojr header { display: flex; justify-content: space-between; align-items: baseline; padding: 0 2px 6px; font-size: 12px; }
 .sl-ojr header span { color: var(--text-3); }
@@ -699,7 +704,6 @@ button.sl-pub-chip:hover { color: var(--text); background: var(--hover); }
 .sl-ojr li b { color: var(--c, var(--text)); font-weight: 600; }
 .sl-ojr li span { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .sl-ojr li time { color: var(--text-3); font-variant-numeric: tabular-nums; }
-.sl-box.sl-wide .sl-ojr { width: min(100%, 768px); align-self: center; }
 body.grip-x .dz-device { transition: none; }
 .dz-bar { display: flex; align-items: center; justify-content: space-between; gap: 8px; flex: none; padding: 12px 14px 0; }
 .dz-stage { flex: 1; min-height: 0; display: grid; place-items: center; padding: 14px; overflow: auto; }

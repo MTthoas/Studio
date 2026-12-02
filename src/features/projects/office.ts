@@ -13,6 +13,13 @@ import { t as tr } from '../../ui/i18n.ts';
 
 export interface OfficeAgent { id: string; name: string; role: string; color: string; state: 'type' | 'read' | 'test' | 'handoff' | 'wait' | 'idle' | 'done'; file?: string; to?: string; text?: string }
 export interface OfficeState { lead: OfficeAgent; subs: OfficeAgent[]; plan: { done: number; total: number }; waitingYou: boolean; porter: { text: string; to?: string } | null }
+/** Objets de la pièce qu'on peut cliquer en plein écran (office-play.ts). */
+export type OfficeSpot = 'board' | 'lab' | 'coffee' | 'door' | 'sofa';
+export interface OfficeApi { zoom: (by: number) => void; reset: () => void; follow: (id: string, close?: boolean) => void }
+/** Options du plein écran, toutes facultatives : sans elles la scène reste celle de l'onglet de colonne.
+ *  `fill` : le canvas remplit l'hôte, avec une caméra (molette, glisser) ; `pad` : marges laissées aux panneaux
+ *  (haut, droite, bas, gauche, en px) ; `spots` : objets cliquables et leur étiquette ; `selected` : chat choisi. */
+export interface OfficeOpts { fill?: boolean; pad?: () => [number, number, number, number]; spots?: Partial<Record<OfficeSpot, string>>; onSpot?: (s: OfficeSpot) => void; selected?: () => string; api?: (a: OfficeApi) => void }
 
 const W = 390, H = 268;
 const U = 13, V = 10;          // pièce, en dalles : u le long du mur de droite, v le long du mur de gauche
@@ -103,8 +110,19 @@ function route(a: Pt, b: Pt): Pt[] {
   return pts.filter((p, i) => !near(p, i ? pts[i - 1] : a));
 }
 
-export function mount(host: HTMLElement, get: () => OfficeState, onPick?: (id: string) => void): () => void {
-  const box = document.createElement('div'); box.className = 'of-box';
+// Objets cliquables : centre et demi-côtés à l'écran, en unités logiques.
+const SPOTS: Record<OfficeSpot, [number, number, number, number]> = {
+  board: [X(0, 5) + 22.4, Y(0, 5, 57) + 6, 24, 20],
+  lab: [X(10.8, 0.5), Y(10.8, 0.5, 16), 32, 20],
+  coffee: [X(1.6, 0.5), Y(1.6, 0.5, 16), 24, 18],
+  door: [X(0, 9.2) + 10.2, Y(0, 9.2, 45.4) + 17.7, 11, 24],
+  sofa: [X(12.4, 6.25), Y(12.4, 6.25, 8), 20, 18],
+};
+const ZMAX = 3;
+
+export function mount(host: HTMLElement, get: () => OfficeState, onPick?: (id: string) => void, opts: OfficeOpts = {}): () => void {
+  const fill = !!opts.fill, spots = opts.spots ?? {};
+  const box = document.createElement('div'); box.className = fill ? 'of-box of-fill' : 'of-box';
   const cv = document.createElement('canvas'); cv.className = 'of-cv';
   cv.width = W; cv.height = H; cv.tabIndex = 0; cv.setAttribute('role', 'img');
   cv.setAttribute('data-no-i18n', ''); // libellé déjà traduit ici, phrase par phrase
@@ -185,6 +203,24 @@ export function mount(host: HTMLElement, get: () => OfficeState, onPick?: (id: s
   let first = true, clock = 0, soloT = 6, soloLab = false, hover = '', focus = -1;
   let label = '', labelAt = -1e9, pending = '';
   let painted = false, S = 1, dpr = 1, raf = 0, timer = 0, last = 0, readAcc = 1, visible = true, alive = true;
+  // Caméra (plein écran) : K, TX, TY placent la scène dans le canvas ; hors plein écran K = S, sans décalage.
+  let K = 1, TX = 0, TY = 0, S0 = 1, zoom = 1, zoomTo = 1, camX = W / 2, camY = H / 2, follow = '', spot: OfficeSpot | '' = '';
+  let drag: { x: number; y: number; cx: number; cy: number; moved: boolean } | null = null, dragged = false;
+  /** Zone laissée libre par les panneaux, en pixels du canvas : [gauche, haut, largeur, hauteur]. */
+  function free(): [number, number, number, number] {
+    const [t, r, b, l] = opts.pad?.() ?? [0, 0, 0, 0];
+    const w = cv.width - (l + r) * dpr, h = cv.height - (t + b) * dpr;
+    return w > 120 * dpr && h > 90 * dpr ? [l * dpr, t * dpr, w, h] : [0, 0, cv.width, cv.height];
+  }
+  /** Recalcule la caméra : la pièce entière tient dans la zone libre au zoom 1 ; au-delà, le centre reste dans la pièce. */
+  function cam(): void {
+    const [fx, fy, fw, fh] = free();
+    S0 = Math.min(fw / W, fh / H); K = S0 * zoom;
+    const hw = fw / (2 * K), hh = fh / (2 * K);
+    camX = hw >= W / 2 ? W / 2 : Math.max(hw, Math.min(W - hw, camX));
+    camY = hh >= H / 2 ? H / 2 : Math.max(hh, Math.min(H - hh, camY));
+    TX = fx + fw / 2 - camX * K; TY = fy + fh / 2 - camY * K;
+  }
   const mq = typeof matchMedia === 'function' ? matchMedia('(prefers-reduced-motion: reduce)') : null;
   const reduced = (): boolean => !!mq?.matches || document.documentElement.dataset.motion === 'off';
 
@@ -206,7 +242,7 @@ export function mount(host: HTMLElement, get: () => OfficeState, onPick?: (id: s
     return undefined;
   }
   const say = (c: Cat, text: string, sec = 4): void => { c.bubble = text; c.bt = sec; c.b0 = sec; };
-  const hot = (c: Cat): boolean => !!c.id && (c.id === hover || (focus >= 0 && order[focus] === c.id));
+  const hot = (c: Cat): boolean => !!c.id && (c.id === hover || (focus >= 0 && order[focus] === c.id) || c.id === opts.selected?.());
 
   /** Où doit être ce chat, et dans quelle pose. Les compteurs répartissent les places partagées. */
   function goalFor(c: Cat, n: Map<string, number>): Goal {
@@ -825,8 +861,10 @@ export function mount(host: HTMLElement, get: () => OfficeState, onPick?: (id: s
     const rm = reduced();
     g.setTransform(1, 0, 0, 1, 0, 0);
     g.clearRect(0, 0, cv.width, cv.height);
+    if (fill) cam();
+    g.setTransform(K / S, 0, 0, K / S, TX, TY);
     g.drawImage(bg, 0, 0);
-    g.setTransform(S, 0, 0, S, 0, 0);
+    g.setTransform(K, 0, 0, K, TX, TY);
     cx = g;
     const all = order.map(id => cats.get(id)).filter((c): c is Cat => !!c);
     const at = (pose: Pose): number => all.filter(c => c.pose === pose).length;
@@ -846,7 +884,21 @@ export function mount(host: HTMLElement, get: () => OfficeState, onPick?: (id: s
     items.push({ k: PORTER.u + PORTER.v, f: () => { porter.face = mail && mail.phase === 0 ? 'pv' : 'pu'; porter.carry = !!mail && mail.phase === 1; catDraw(porter, t, rm); } });
     items.push({ k: 8.4, f: counterDraw });
     for (const c of all) items.push({ k: c.u + c.v + (c.pose === 'nap' ? 0.01 : 0.02), f: () => catDraw(c, t, rm) });
+    // chat choisi (plein écran) : un anneau au sol, sous lui
+    const pick = opts.selected?.() ?? '', pc = pick ? cats.get(pick) : undefined;
+    if (pc) items.push({ k: pc.u + pc.v - 0.3, f: () => {
+      const [px, py] = P(pc.u, pc.v), k = rm ? 0 : Math.sin(t * 4) * 0.8;
+      cx.beginPath(); cx.ellipse(px, py + 1, 11 + k, 5.5 + k / 2, 0, 0, Math.PI * 2);
+      cx.fillStyle = 'rgba(255,255,255,.22)'; cx.fill(); cx.strokeStyle = pc.pal.l; cx.lineWidth = 1.4; cx.stroke();
+    } });
     items.sort((a, z) => a.k - z.k).forEach(it => it.f());
+    // repères au-dessus des objets cliquables et du chat choisi
+    for (const k of Object.keys(spots) as OfficeSpot[]) {
+      const [sx, sy, , sh] = SPOTS[k], on = spot === k, y = sy - sh - 3 + (rm ? 0 : Math.sin(t * 3 + sx) * 1.2);
+      tri(sx - 3, y - 4, sx + 3, y - 4, sx, y, on ? '#ffffff' : 'rgba(255,255,255,.72)');
+      line([sx - 3, y - 4, sx + 3, y - 4, sx, y, sx - 3, y - 4], on ? '#e8743b' : 'rgba(42,36,51,.5)', on ? 1 : 0.6);
+    }
+    if (pc) { const [hx, hy] = head(pc), y = hy - 9 + (rm ? 0 : Math.sin(t * 5) * 1.5); tri(hx - 3.5, y - 5, hx + 3.5, y - 5, hx, y, pc.pal.l); line([hx - 3.5, y - 5, hx + 3.5, y - 5, hx, y, hx - 3.5, y - 5], INK, 0.7); }
     // courrier : enveloppe de la porte au portier, puis avion en papier vers le destinataire
     if (mail && mail.phase === 0) {
       const k = ease(1 - Math.max(0, mail.t) / 0.8), [ax, ay] = P(0.3, 8.7, 16), [bx, by] = head(porter);
@@ -873,8 +925,8 @@ export function mount(host: HTMLElement, get: () => OfficeState, onPick?: (id: s
   /** Bulles puis noms, à la résolution de l'écran ; chaque boîte évite celles déjà posées. */
   function texts(all: Cat[]): void {
     g.setTransform(1, 0, 0, 1, 0, 0);
-    const u = dpr, css = S / dpr;
-    const fs = Math.round(Math.max(10, Math.min(12.5, 4.6 * css)) * dpr), fb = Math.round(Math.max(10, Math.min(12.5, 4.8 * css)) * dpr);
+    const u = dpr, css = K / dpr, cap = fill ? 14 : 12.5;
+    const fs = Math.round(Math.max(10, Math.min(cap, 4.6 * css)) * dpr), fb = Math.round(Math.max(10, Math.min(cap, 4.8 * css)) * dpr);
     const placed: Box[] = [];
     const hits = (r: Box): boolean => r.x < 2 || r.x + r.w > cv.width - 2 || r.y < 2 || r.y + r.h > cv.height - 2 || placed.some(q => r.x < q.x + q.w && r.x + r.w > q.x && r.y < q.y + q.h && r.y + r.h > q.y);
     const clampX = (x: number, w: number): number => Math.round(Math.max(3, Math.min(cv.width - w - 3, x)));
@@ -883,10 +935,10 @@ export function mount(host: HTMLElement, get: () => OfficeState, onPick?: (id: s
     g.font = `600 ${fb}px ${MONO}`;
     const drawn: (() => void)[] = [];
     for (const c of list) {
-      let text = c.bubble; const max = cv.width * 0.46;
+      let text = c.bubble; const max = Math.min(cv.width * 0.46, fill ? 460 * u : Infinity);
       if (g.measureText(text).width > max) { while (text.length > 2 && g.measureText(text + '…').width > max) text = text.slice(0, -1); text += '…'; }
       const w = Math.ceil(g.measureText(text).width) + 14 * u, h = fb + 10 * u;
-      const [hx, hy] = head(c), ax = hx * S, top = (hy - (c.pose === 'sign' ? 20 : 3) - c.hl * 2.5) * S;
+      const [hx, hy] = head(c), ax = hx * K + TX, top = (hy - (c.pose === 'sign' ? 20 : 3) - c.hl * 2.5) * K + TY;
       const bx = clampX(ax - w / 2, w);
       let by = Math.round(top - h - 7 * u);
       for (let guard = 0; guard < 8; guard++) {
@@ -914,9 +966,9 @@ export function mount(host: HTMLElement, get: () => OfficeState, onPick?: (id: s
     who.push(porter);
     for (const c of who) {
       const h = fs + 6 * u, dot = c === porter ? 0 : h * 0.42, w = Math.ceil(g.measureText(c.name).width) + 12 * u + dot;
-      const [fx0, fy0] = P(c.u, c.v), [, hy] = head(c), ax = fx0 * S;
-      const foot = (fy0 + (c.pose === 'nap' ? 3 : 4)) * S - c.hl * 2.5 * S * 0;
-      const tries = [foot, foot + h + 3 * u, (hy - 4) * S - h, foot - (c.pose === 'sit' ? SEAT * S : 0) + 0];
+      const [fx0, fy0] = P(c.u, c.v), [, hy] = head(c), ax = fx0 * K + TX;
+      const foot = (fy0 + (c.pose === 'nap' ? 3 : 4)) * K + TY;
+      const tries = [foot, foot + h + 3 * u, (hy - 4) * K + TY - h, foot - (c.pose === 'sit' ? SEAT * K : 0)];
       let at: Box | null = null;
       for (const y of tries) { const r = { x: clampX(ax - w / 2, w), y: Math.round(y), w, h }; if (!hits(r)) { at = r; break; } }
       if (!at && hot(c)) at = { x: clampX(ax - w / 2, w), y: Math.round(foot), w, h };
@@ -929,18 +981,38 @@ export function mount(host: HTMLElement, get: () => OfficeState, onPick?: (id: s
       if (dot) { g.beginPath(); g.arc(r.x + 6 * u + dot / 2, r.y + r.h / 2, dot / 2.6, 0, Math.PI * 2); g.fillStyle = DOT[c.state]; g.fill(); }
       g.fillStyle = on ? INK : '#ffffff'; g.textBaseline = 'middle'; g.fillText(c.name, r.x + 6 * u + dot, r.y + r.h / 2 + 0.5 * u);
     }
+    // étiquette de l'objet survolé
+    if (spot && spots[spot]) {
+      const [sx, sy, , sh] = SPOTS[spot], name = tr(spots[spot] ?? ''), h = fs + 8 * u, w = Math.ceil(g.measureText(name).width) + 16 * u;
+      const x = clampX(sx * K + TX - w / 2, w), y = Math.max(3, Math.round((sy - sh - 9) * K + TY - h));
+      g.beginPath(); g.roundRect(x, y, w, h, h / 2); g.fillStyle = PAPER; g.fill(); g.strokeStyle = INK; g.lineWidth = 1.5 * u; g.stroke();
+      g.fillStyle = INK; g.textBaseline = 'middle'; g.fillText(name, x + 8 * u, y + h / 2 + 0.5 * u);
+    }
     for (const f of drawn) f();
   }
 
   // ---- taille : toute la largeur disponible, à la résolution de l'écran ----
   function fit(): void {
+    if (fill) {
+      // plein écran : le canvas prend tout l'hôte ; le décor est gardé à une résolution qui tient le zoom
+      const cw = Math.max(1, host.clientWidth), ch = Math.max(1, host.clientHeight);
+      dpr = Math.max(1, Math.min(3, window.devicePixelRatio || 1));
+      const dw = Math.round(cw * dpr), dh = Math.round(ch * dpr);
+      if (cv.width !== dw || cv.height !== dh) { cv.width = dw; cv.height = dh; }
+      cv.style.width = `${cw}px`; cv.style.height = `${ch}px`;
+      cam();
+      const bs = Math.max(1, Math.min(S0 * 2, 3600 / W));
+      if (!painted || Math.abs(bs - S) > 0.01) { S = bs; bg.width = Math.round(W * S); bg.height = Math.round(H * S); paintBg(); painted = true; }
+      draw(clock);
+      return;
+    }
     const cs = getComputedStyle(box);
     const avail = Math.max(1, box.clientWidth - parseFloat(cs.paddingLeft || '0') - parseFloat(cs.paddingRight || '0'));
     // en grand, la pièce tient dans la hauteur de la fenêtre (le journal suit dessous)
     const css = Math.min(avail, 1200, Math.max(320, window.innerHeight * 0.64) * W / H);
     dpr = Math.max(1, Math.min(3, window.devicePixelRatio || 1));
     const dw = Math.max(W, Math.round(css * dpr)), dh = Math.round(dw * H / W);
-    if (!painted || cv.width !== dw || cv.height !== dh) { cv.width = dw; cv.height = dh; bg.width = dw; bg.height = dh; S = dw / W; paintBg(); painted = true; }
+    if (!painted || cv.width !== dw || cv.height !== dh) { cv.width = dw; cv.height = dh; bg.width = dw; bg.height = dh; S = dw / W; K = S; paintBg(); painted = true; }
     cv.style.width = `${css}px`; cv.style.height = `${(css * H) / W}px`;
     draw(clock);
   }
@@ -948,7 +1020,7 @@ export function mount(host: HTMLElement, get: () => OfficeState, onPick?: (id: s
   // ---- pointeur et clavier ----
   function hitAt(ev: MouseEvent): string {
     const r = cv.getBoundingClientRect(); if (!r.width) return '';
-    const lx = ((ev.clientX - r.left) / r.width) * W, ly = ((ev.clientY - r.top) / r.height) * H;
+    const lx = ((ev.clientX - r.left) * (cv.width / r.width) - TX) / K, ly = ((ev.clientY - r.top) * (cv.height / r.height) - TY) / K;
     let best = '', bk = -1;
     for (const id of order) {
       const c = cats.get(id); if (!c) continue;
@@ -956,11 +1028,51 @@ export function mount(host: HTMLElement, get: () => OfficeState, onPick?: (id: s
       const top = c.pose === 'nap' ? y - 12 : c.pose === 'sign' ? y - 42 : y - 27;
       if (lx >= x - 10 && lx <= x + 10 && ly >= top && ly <= y + 5 && c.u + c.v > bk) { best = id; bk = c.u + c.v; }
     }
-    return best;
+    if (best) return best;
+    for (const k of Object.keys(spots) as OfficeSpot[]) { const [sx, sy, hw, hh] = SPOTS[k]; if (Math.abs(lx - sx) <= hw && Math.abs(ly - sy) <= hh) return `spot:${k}`; }
+    return '';
   }
-  const onMove = (ev: MouseEvent): void => { const h = hitAt(ev); if (h !== hover) { hover = h; cv.classList.toggle('of-on', !!h); if (reduced()) draw(clock); } };
-  const onLeave = (): void => { if (hover) { hover = ''; cv.classList.remove('of-on'); if (reduced()) draw(clock); } };
-  const onClick = (ev: MouseEvent): void => { const h = hitAt(ev); if (h && onPick) onPick(h); };
+  const asSpot = (h: string): OfficeSpot | '' => h.startsWith('spot:') ? h.slice(5) as OfficeSpot : '';
+  const onMove = (ev: MouseEvent): void => {
+    const raw = drag?.moved ? '' : hitAt(ev), sp = asSpot(raw), h = sp ? '' : raw;
+    if (h !== hover || sp !== spot) { hover = h; spot = sp; cv.classList.toggle('of-on', !!raw); if (reduced()) draw(clock); }
+  };
+  const onLeave = (): void => { if (hover || spot) { hover = ''; spot = ''; cv.classList.remove('of-on'); if (reduced()) draw(clock); } };
+  const onClick = (ev: MouseEvent): void => {
+    if (dragged) { dragged = false; return; } // fin d'un glisser de caméra, pas un clic
+    const raw = hitAt(ev), sp = asSpot(raw);
+    if (sp) opts.onSpot?.(sp); else if (onPick && (raw || fill)) onPick(raw); // en plein écran, un clic dans le vide désélectionne
+  };
+  // ---- caméra (plein écran) : molette = zoom sous le pointeur, glisser = déplacement, double-clic = recadrer ----
+  const zoomAt = (z: number, sx: number, sy: number): void => {
+    const [fx, fy, fw, fh] = free(), lx = (sx - TX) / K, ly = (sy - TY) / K;
+    zoom = zoomTo = Math.max(1, Math.min(ZMAX, z)); const k = S0 * zoom;
+    camX = lx - (sx - fx - fw / 2) / k; camY = ly - (sy - fy - fh / 2) / k; cam(); if (reduced()) draw(clock);
+  };
+  const onWheel = (ev: WheelEvent): void => {
+    ev.preventDefault(); follow = '';
+    const r = cv.getBoundingClientRect();
+    zoomAt(zoom * Math.exp(-ev.deltaY * (ev.ctrlKey ? 0.012 : 0.0022)), (ev.clientX - r.left) * dpr, (ev.clientY - r.top) * dpr);
+  };
+  const onDown = (ev: PointerEvent): void => { if (ev.button === 0) { drag = { x: ev.clientX, y: ev.clientY, cx: camX, cy: camY, moved: false }; dragged = false; } };
+  const onDrag = (ev: PointerEvent): void => {
+    if (!drag) return;
+    const dx = ev.clientX - drag.x, dy = ev.clientY - drag.y;
+    if (!drag.moved && Math.hypot(dx, dy) < 5) return;
+    if (!drag.moved) { drag.moved = true; follow = ''; cv.classList.add('of-drag'); try { cv.setPointerCapture(ev.pointerId); } catch { /* pointeur déjà relâché */ } }
+    camX = drag.cx - dx * dpr / K; camY = drag.cy - dy * dpr / K; cam(); if (reduced()) draw(clock);
+  };
+  const onUp = (): void => { if (drag?.moved) dragged = true; drag = null; cv.classList.remove('of-drag'); };
+  const onDbl = (ev: MouseEvent): void => { const h = hitAt(ev); if (h && !asSpot(h)) { follow = h; zoomTo = Math.max(zoom, 2); } else if (!h) { follow = ''; zoomTo = 1; } };
+  if (fill) {
+    cv.addEventListener('wheel', onWheel, { passive: false }); cv.addEventListener('pointerdown', onDown); cv.addEventListener('pointermove', onDrag);
+    cv.addEventListener('pointerup', onUp); cv.addEventListener('pointercancel', onUp); cv.addEventListener('dblclick', onDbl);
+    opts.api?.({
+      zoom: by => { follow = ''; zoomTo = Math.max(1, Math.min(ZMAX, zoomTo * by)); if (reduced()) { zoom = zoomTo; draw(clock); } },
+      reset: () => { follow = ''; zoomTo = 1; if (reduced()) { zoom = 1; draw(clock); } },
+      follow: (id, close) => { follow = id; if (id && close) zoomTo = Math.max(zoomTo, 2); if (reduced()) { zoom = zoomTo; const c = cats.get(id); if (c && zoom > 1) { camX = X(c.u, c.v); camY = Y(c.u, c.v) - 12; } draw(clock); } },
+    });
+  }
   const announce = (): void => { const c = cats.get(order[focus]); if (c) sr.textContent = `${c.name}${c.role ? ' (' + c.role + ')' : ''} : ${sentence(c)}`; };
   const onKey = (ev: KeyboardEvent): void => {
     if (!order.length) return;
@@ -987,6 +1099,12 @@ export function mount(host: HTMLElement, get: () => OfficeState, onPick?: (id: s
     last = now; clock += dt; readAcc += dt;
     if (rm || readAcc >= 0.2) { readAcc = 0; read(); }
     update(dt);
+    if (fill && !rm) {
+      // la caméra glisse vers son zoom, et suit le chat choisi dès qu'on est assez près
+      if (Math.abs(zoomTo - zoom) > 0.001) zoom += (zoomTo - zoom) * Math.min(1, dt * 7);
+      const fc = follow && !drag ? cats.get(follow) : undefined;
+      if (fc && zoom > 1.05) { const k = Math.min(1, dt * 4); camX += (X(fc.u, fc.v) - camX) * k; camY += (Y(fc.u, fc.v) - 12 - camY) * k; }
+    }
     draw(clock);
     if (pending && pending !== label && now - labelAt >= 2000) { label = pending; labelAt = now; cv.setAttribute('aria-label', label); }
     schedule();
@@ -1012,6 +1130,8 @@ export function mount(host: HTMLElement, get: () => OfficeState, onPick?: (id: s
     ro?.disconnect(); io?.disconnect();
     document.removeEventListener('visibilitychange', wake);
     cv.removeEventListener('mousemove', onMove); cv.removeEventListener('mouseleave', onLeave); cv.removeEventListener('click', onClick);
+    cv.removeEventListener('wheel', onWheel); cv.removeEventListener('pointerdown', onDown); cv.removeEventListener('pointermove', onDrag);
+    cv.removeEventListener('pointerup', onUp); cv.removeEventListener('pointercancel', onUp); cv.removeEventListener('dblclick', onDbl);
     cv.removeEventListener('keydown', onKey); cv.removeEventListener('focus', onFocus); cv.removeEventListener('blur', onBlur);
     box.remove();
   };

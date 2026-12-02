@@ -37,6 +37,7 @@ import * as projIcons from '../../ui/projicons.ts';
 import * as compose from './compose.ts';
 import * as design from './design.ts';
 import * as office from './office.ts';
+import * as play from './office-play.ts';
 import * as porter from './porter.ts';
 import type { CodeIn } from './codeview.ts';
 import * as store from '../../core/store.ts';
@@ -208,8 +209,9 @@ let openTech: (session: string) => void = () => undefined, openNote: (id: string
  *  consommation), Code (activité et diff de la copie, codeview.ts) et Aperçu (captures et site local, design.ts). La discussion
  *  garde toute la largeur. L'onglet est gardé d'un fil à l'autre et d'une ouverture à l'autre (`COL_TAB`) ; `wide` agrandit la
  *  colonne par-dessus la discussion (clic sur un fichier, bouton de la barre ; Échap referme). */
-type ColTab = 'team' | 'code' | 'look' | 'office';
-const asTab = (v: string | null | undefined): ColTab => v === 'code' || v === 'look' || v === 'office' ? v : 'team';
+// Le bureau (scène des chats) n'est plus un onglet : il ouvre l'onglet Team (un ancien choix « office » y retombe).
+type ColTab = 'team' | 'code' | 'look';
+const asTab = (v: string | null | undefined): ColTab => v === 'code' || v === 'look' ? v : 'team';
 const COL_TAB = 'studio.salon.colTab';
 let colTab: ColTab = ((): ColTab => { try { return asTab(localStorage.getItem(COL_TAB)); } catch { return 'team'; } })();
 const keepTab = (): void => { try { localStorage.setItem(COL_TAB, colTab); } catch { /* stockage bloqué */ } };
@@ -323,7 +325,7 @@ async function refreshOnce(pid: string): Promise<void> {
   paint();
 }
 /** Arrête la relecture périodique (appelé quand on quitte l'onglet ; elle s'arrête aussi seule si le Salon n'est plus à l'écran). */
-export function stop(): void { stopTimers(); grid.stop(); gridKey = ''; officeOff?.(); officeOff = null; }
+export function stop(): void { stopTimers(); grid.stop(); gridKey = ''; play.close(true); playGet = null; officeOff?.(); officeOff = null; }
 function stopTimers(): void { clearTimeout(timer); timer = undefined; clearTimeout(fastTimer); fastTimer = undefined; if (techTimer !== undefined) { clearInterval(techTimer); techTimer = undefined; } if (saveTimer) toDisk(); }
 /** Relecture en boucle : plus serrée quand le fil ouvert travaille (ses messages arrivent en une seconde). */
 function start(): void {
@@ -1002,7 +1004,7 @@ function consHTML(t: Thread, d: Detail | undefined, crew: Crew): string {
   const use = useHTML(t, d, crew);
   return use || meters || off ? `<section class="sl-cons" aria-label="Consommation"><h4>Consommation</h4>${use}${meters}${off}</section>` : '';
 }
-// ---------- Onglet Bureau (office.ts) : l'équipe du fil en chats dans un open-space 2D ----------
+// ---------- Bureau (office.ts), en tête de l'onglet Team : l'équipe du fil en chats dans un open-space 2D ----------
 // L'adaptateur lit les mêmes données que « En ce moment » : dernière action de chacun, sous-agents en cours, plan, portier.
 const HEX = new Map<string, string>();
 const hexOf = (h: string): string => {
@@ -1040,20 +1042,58 @@ function officeOf(t: Thread, d: Detail | undefined, crew: Crew, ask: boolean): o
   const toId = live ? (live.to === 'principal' ? 'main' : out.find(a => a.name.toLowerCase() === live.to.toLowerCase() || a.role.toLowerCase() === live.to.toLowerCase())?.id ?? 'main') : undefined;
   return { lead, subs: out, plan: { done: subs.filter(s => !s.live).length, total: subs.length }, waitingYou: ask && !work, porter: live ? { text: live.summary, to: toId } : null };
 }
-/** Monte la scène quand l'onglet Bureau est visible, la démonte sinon (rAF et observateurs arrêtés). */
+/** Monte la scène quand l'onglet Team est visible, la démonte sinon (rAF et observateurs arrêtés). */
 let officeNow: office.OfficeState | null = null, officeOff: (() => void) | null = null;
-function officeIn(host: HTMLElement, st: office.OfficeState | null, journal: (() => string) | null): void {
+function officeIn(host: HTMLElement, st: office.OfficeState | null): void {
   officeNow = st; host.hidden = !st;
   if (!st) { officeOff?.(); officeOff = null; return; }
-  let jr = host.querySelector<HTMLElement>('[data-sl-ojr]');
   if (!officeOff || !host.querySelector('.of-box')) {
     officeOff?.(); host.textContent = '';
     officeOff = office.mount(host, () => officeNow ?? st, id => { if (!root?.isConnected) return; prof = prof === id ? '' : id; profAt = { box: host.getBoundingClientRect(), side: host.closest('[data-sl-now]')?.getBoundingClientRect() ?? null }; if (!prof) closeProf(); paint(); });
-    jr = document.createElement('section'); jr.className = 'sl-ojr'; jr.dataset.slOjr = ''; jr.setAttribute('aria-label', 'Journal de l’équipe'); host.append(jr);
   }
-  if (jr && journal) paintIfChanged(jr, journal());
 }
-/** Sous la scène : ce que chacun a fait en dernier et ce que le portier a transmis, du plus récent au plus ancien. */
+/** Nature d'une étape d'outil, pour la colorer et la compter (lecture, écriture, commande, tests, délégation, web). */
+const toneOf = (kind: string, text: string): play.PlayTone => {
+  const k = kind.slice(5);
+  return k === 'Bash' ? (TESTS.test(text) ? 'test' : 'run') : EDIT_TOOL.test(k) ? 'edit' : k === 'Agent' || k === 'Task' ? 'team' : k.startsWith('Web') ? 'web' : /^(Read|Grep|Glob|LS|BashOutput)$/.test(k) ? 'read' : 'run';
+};
+const stepOf = (a: { at: string; kind: string; text: string }): play.PlayStep => ({ at: ms(a.at), verb: TOOL_VERB[a.kind.slice(5)] ?? a.kind.slice(5).replace(/^mcp__/, '').replace(/__/g, ' · '), target: targetOf(a.kind, a.text), tone: toneOf(a.kind, a.text) });
+const clip = (x: string | undefined, n = 1400): string => { const v = (x ?? '').trim(); return v.length > n ? `${v.slice(0, n)}…` : v; };
+/** Bureau en plein écran (office-play.ts) : tout ce que le module montre du fil ouvert, ou d'un fil à créer (`t` absent). */
+let playGet: (() => play.PlayIn) | null = null;
+function playOf(t: Thread | undefined, d: Detail | undefined, crew: Crew, ask: boolean, all: Thread[]): play.PlayIn {
+  const st: office.OfficeState = t ? officeOf(t, d, crew, ask)
+    : { lead: { id: crew.main.id, name: crew.main.name, role: crew.main.role, color: hexOf(crew.main.hue), state: 'idle' }, subs: [], plan: { done: 0, total: 0 }, waitingYou: false, porter: null };
+  const work = t?.group === 'work';
+  type More = Omit<play.PlayMember, 'id' | 'name' | 'role' | 'hue' | 'face' | 'state' | 'text'>;
+  const mem = (w: Who, a: office.OfficeAgent, x: More): play.PlayMember => ({ id: w.id, name: w.name, role: w.role, hue: w.hue, face: face(w, a.state === 'done' ? 'done' : a.state === 'wait' && ask ? 'ask' : a.state === 'idle' || a.state === 'wait' ? 'idle' : 'work'), state: a.state, text: a.text ?? '', ...x });
+  const said = [...(d?.actions ?? [])].reverse().find(a => a.kind === 'text');
+  // Agent principal : ses étapes sont les actions d'outil de la conversation ; fichiers et lignes sont ceux du fil entier.
+  const tools = (d?.actions ?? []).filter(a => a.kind.startsWith('tool:')), mt = t ? mainTok(t, d) : NO_TOK, ml = d?.lines ?? t?.s.lines;
+  const counted = t ? Object.values(t.s.tools).reduce((n, v) => n + v, 0) : 0;
+  const lead: More = { model: crew.main.model ?? '', on: work, t0: t ? ms(t.s.started) : 0, t1: t && !work ? ms(t.s.updated) : 0, out: mt.output, read: read(mt), steps: Math.max(counted, tools.length),
+    files: (d?.files ?? t?.s.files ?? []).map(path => ({ path, add: 0, del: 0 })), add: ml?.add ?? 0, del: ml?.del ?? 0, mission: clip(t?.s.firstPrompt), report: '', trail: tools.slice(-120).map(stepOf) };
+  const subOf = (id: string): More => {
+    const x = d?.subagents?.find(v => v.id === id), k = x ? subTok(x) : NO_TOK;
+    return { model: x ? subModel(x) : '', on: !!x?.live, t0: x ? ms(x.started) : 0, t1: x && !x.live ? ms(x.updated) : 0, out: k.output, read: read(k), steps: x?.steps ?? 0,
+      files: x?.files ?? [], add: x?.lines?.add ?? 0, del: x?.lines?.del ?? 0, mission: clip(x?.prompt), report: x && !x.live ? clip(x.report, 2400) : '', trail: x?.last?.kind.startsWith('tool:') ? [stepOf(x.last)] : [] };
+  };
+  const door = t ? porter.routedFor(t.s.id).filter(r => r.summary).map((r): play.PlayStep => ({ at: ms(r.at), verb: r.to ? `→ ${r.to === 'principal' ? crew.main.name : r.to}` : 'Garde pour la fin du tour', target: oneLine(r.summary, 120), tone: 'door' })) : [];
+  return {
+    id: t ? `${t.pid}:${t.id}` : '', title: t ? nameOf(t.s) : 'Nouveau fil', state: st,
+    members: [mem(crew.main, st.lead, lead), ...st.subs.flatMap(a => { const w = crew.subs.get(a.id); return w ? [mem(w, a, subOf(a.id))] : []; })],
+    threads: all.filter(x => x.group === 'work' || !isArch(x)).slice(0, 16).map(x => ({ id: x.id, pid: x.pid, title: nameOf(x.s), project: scope ? '' : model.byId(x.pid)?.name ?? '', group: x.group, cur: !!t && x.pid === t.pid && x.id === t.id })),
+    door, plan: t && d ? planHTML(t, d, crew) : '',
+    quotas: (quota.sources().find(x => x.id === 'claudecode')?.meters ?? []).map(m => ({ label: m.label, pct: m.pct, value: m.value ?? '', reset: resetIn(m.resetsAt) })),
+    working: work, ask: ask && !work, last: said ? oneLine(choices.parse(said.text).text, 280) : '', quick: QUICK,
+  };
+}
+function openPlay(): void {
+  if (!playGet || play.isOpen()) return;
+  play.open(playGet(), { send: (x, free) => { if (!root || !p || busy || curId().startsWith('run:')) return false; void send(x, false, free); return true; }, select, closed: () => { if (root?.isConnected) paint(); } });
+  paint();
+}
+/** Sous les membres de l'onglet Team : ce que chacun a fait en dernier et ce que le portier a transmis, du plus récent au plus ancien. */
 function journalHTML(t: Thread, d: Detail | undefined, crew: Crew): string {
   const rows: { at: number; w: Who; text: string }[] = [];
   for (const a of (d?.actions ?? []).slice(-60)) if (a.kind.startsWith('tool:')) { const x = doing(a.kind, a.text); if (x) rows.push({ at: ms(a.at), w: crew.main, text: x }); }
@@ -1137,15 +1177,16 @@ function stripHTML(t: Thread, d: Detail, crew: Crew): string {
 const skelHTML = (k: 'team' | 'tech'): string => k === 'team'
   ? `<div class="sl-skel" aria-busy="true" aria-label="Chargement">${[72, 54].map((w, i) => `<div class="sl-skel-mem" style="--i:${i}"><i class="sl-skel-av"></i><div><i style="width:${w}%"></i><i style="width:${w - 18}%"></i></div></div>`).join('')}</div>`
   : `<div class="sl-skel" aria-busy="true" aria-label="Chargement">${[64, 88, 46].map((w, i) => `<i style="width:${w}%;--i:${i}"></i>`).join('')}</div>`;
-/** Onglet Team de la colonne de droite (Code et Aperçu sont peints par design.ts, dans [data-sl-design]). */
-const colHTML = (team: string): string => `<section class="sl-team" aria-label="Équipe">${team}</section>`;
+/** Onglet Team de la colonne de droite, sous la scène du bureau : membres puis journal (Code et Aperçu sont peints par design.ts, dans [data-sl-design]). */
+const colHTML = (team: string, journal = ''): string => `<section class="sl-team" aria-label="Équipe">${team}</section>${journal ? `<section class="sl-ojr" aria-label="Journal de l’équipe">${journal}</section>` : ''}`;
 /** Onglets de la colonne de droite, avec l'équipe en pastilles (on garde « qui travaille » sous les yeux depuis Code ou Aperçu). */
 function tabsHTML(t: Thread, d: Detail | undefined, crew: Crew, shots: number): string {
   const n = d?.worktree && p ? design.codeCount(p, d.worktree) : -1;
   const tab = (v: ColTab, label: string, extra = ''): string => `<button type="button" role="tab" data-sl="ctab" data-v="${v}" aria-selected="${colTab === v}">${label}${extra}</button>`;
   const work = t.group === 'work', faces = [crew.main, ...crew.subs.values()].slice(0, 4).map(w => face(w, work ? 'work' : 'idle')).join('');
+  const full = colTab === 'team' ? `<button type="button" class="btn sl-play" data-sl="play" title="Travailler depuis le bureau, en plein écran">${icon('gamepad')}<span>Plein écran</span></button>` : '';
   const big = colTab !== 'team' ? `<button type="button" class="icon-btn sl-wide" data-sl="wide" aria-pressed="${wide}" title="${wide ? 'Réduire (Échap)' : 'Agrandir par-dessus la discussion'}" aria-label="${wide ? 'Réduire' : 'Agrandir'}">${icon(wide ? 'x' : 'focus')}</button>` : '';
-  return `<div class="sl-ctabs-row" role="tablist" aria-label="Colonne de droite">${tab('team', 'Team')}${tab('code', 'Code', n > 0 ? `<span>${n}</span>` : '')}${tab('look', 'Aperçu', shots ? `<span>${shots}</span>` : '')}${tab('office', 'Bureau')}</div><span class="sl-cfaces" aria-hidden="true">${colTab === 'team' || colTab === 'office' ? '' : faces}</span>${big}`;
+  return `<div class="sl-ctabs-row" role="tablist" aria-label="Colonne de droite">${tab('team', 'Team')}${tab('code', 'Code', n > 0 ? `<span>${n}</span>` : '')}${tab('look', 'Aperçu', shots ? `<span>${shots}</span>` : '')}</div><span class="sl-cfaces" aria-hidden="true">${colTab === 'team' ? '' : faces}</span>${full}${big}`;
 }
 // Seul le chrono tourne, une fois par seconde : et seulement colonne visible, fenêtre au premier plan, agent au travail.
 let techTimer: ReturnType<typeof setInterval> | undefined;
@@ -1315,12 +1356,16 @@ function paint(): void {
   // Onglets Code et Aperçu : la vue design.ts, dessinée seulement colonne visible (le cadre du site n'est jamais rechargé).
   const col = need<HTMLElement>('[data-sl-team]', root), skel = !(cur && crew), wasSkel = col.dataset.skel === '1', ct = skel ? 'team' : colTab;
   paintIfChanged(need('[data-sl-ctabs]', root), cur && crew ? tabsHTML(cur, d, crew, shots.length) : '');
-  const colH = cur && crew ? colHTML(nowHTML(cur, d, crew, ask)) : opening?.pid === p.id ? colHTML(skelHTML('team')) : '';
-  col.hidden = ct !== 'team';
+  const colH = cur && crew ? colHTML(nowHTML(cur, d, crew, ask), journalHTML(cur, d, crew)) : opening?.pid === p.id ? colHTML(skelHTML('team')) : '';
+  need<HTMLElement>('[data-sl-ccol]', root).hidden = ct !== 'team';
   if (morphIfChanged(col, colH) && wasSkel && !skel && !calm()) { col.classList.remove('sl-reveal'); void col.offsetWidth; col.classList.add('sl-reveal'); }
   col.dataset.skel = skel ? '1' : '';
   const dz = need<HTMLElement>('[data-sl-design]', root), isDz = ct === 'code' || ct === 'look'; dz.hidden = !isDz;
-  officeIn(need<HTMLElement>('[data-sl-office]', root), ct === 'office' && teamShown(root) && cur && crew ? officeOf(cur, d, crew, ask) : null, cur && crew ? () => journalHTML(cur, d, crew) : null);
+  // La scène du bureau ouvre l'onglet Team. Plein écran ouvert : celle de la colonne est démontée (une seule boucle de dessin), le module reçoit l'état du fil.
+  const pc = crew ?? crewOf([], []);
+  playGet = () => playOf(cur, d, pc, ask, all);
+  if (play.isOpen()) play.update(playGet());
+  officeIn(need<HTMLElement>('[data-sl-office]', root), ct === 'team' && !play.isOpen() && teamShown(root) && cur && crew ? officeOf(cur, d, crew, ask) : null);
   if (isDz && teamShown(root)) design.paint(dz, p, shots, () => { if (root?.isConnected) paint(); }, `${cur?.id ?? ''}:${cur?.group === 'work' ? 1 : 0}`, cur && d && crew ? codeIn(cur, d, crew) : undefined, ct === 'code' ? 'code' : 'look');
   root.classList.toggle('sl-wide', wide && ct !== 'team');
   if (cur && crew) tickClocks();
@@ -1393,7 +1438,8 @@ function fly(form: HTMLElement, ta: HTMLTextAreaElement, text: string, btn: HTML
   const end = (): void => g.remove();
   g.animate([{ opacity: 1, translate: '0 0', scale: '1' }, { opacity: .9, translate: '0 -18px', scale: '.98', offset: .35 }, { opacity: 0, translate: '0 -64px', scale: '.94' }], { duration: 460, easing: ease }).finished.then(end, end);
 }
-async function send(quick = '', forced = false): Promise<void> {
+/** `quick` : texte venu d'un bouton ou du bureau en plein écran ; `forced` : coupe le tour en cours ; `free` : c'est une consigne tapée (notes citées, modèle résolu). */
+async function send(quick = '', forced = false, free = false): Promise<void> {
   if (!root || !p || busy) return;
   const form = need<HTMLFormElement>('.sl-comp', root), n = quick ? 0 : attach.count(form);
   if (n) { const why = attach.blocked(form); if (why) { toast(why); return; } }
@@ -1401,7 +1447,7 @@ async function send(quick = '', forced = false): Promise<void> {
   const id = curId(), btn = need<HTMLButtonElement>('[data-sl-send]', root), pid = p.id, key = `${pid}/${id}`;
   if (id.startsWith('run:')) { toast('L’équipe démarre : réessaie dans un instant.'); return; }
   // Notes citées `[[Titre]]` : leur contenu part scellé, la consigne n'en garde que les titres (comme l'onglet Claude Code).
-  const noteIds = quick ? [] : linkedNotes(text), built = noteIds.length ? await noteseal.seal(text, noteIds) : null;
+  const noteIds = quick && !free ? [] : linkedNotes(text), built = noteIds.length ? await noteseal.seal(text, noteIds) : null;
   if (built?.refused.length) toast(ai.notesAllowed() ? `Non jointe${built.refused.length > 1 ? 's' : ''} (verrouillée, privée ou trop longue) : ${built.refused.join(', ')}` : `Notes fermées à l’IA (Réglages → IA) : non jointes, ${built.refused.join(', ')}`);
   const sent = built?.sealed ? built.text : text, sealed = built?.sealed;
   // Seule la création d'un fil bloque l'envoi suivant ; dans un fil existant, on peut enchaîner les messages.
@@ -1412,7 +1458,7 @@ async function send(quick = '', forced = false): Promise<void> {
   fly(form, ta, quick ? '' : ta.value.trim(), btn);
   if (!quick) { ta.value = ''; drafts.delete(key); grow(ta); showAuto(); ready(); }
   // Réponse d'un clic : trop courte pour juger, « Auto » n'est pas résolu et la conversation garde son modèle.
-  const c = picked(), tune = { ...(quick && c.model === AUTO ? { model: '', effort: c.effort } : resolved(text, !!id)), voice: 'chat' as const };
+  const c = picked(), tune = { ...(quick && !free && c.model === AUTO ? { model: '', effort: c.effort } : resolved(text, !!id)), voice: 'chat' as const };
   // Le message s'affiche aussitôt dans le fil (« envoi… »), sans attendre que le Mac l'ait écrit dans la conversation.
   const mine: { text: string; at: number; sent?: boolean; pics?: number } = { text: sent, at: Date.now(), ...(n ? { pics: n } : {}) };
   if (id) { pend.set(id, [...(pend.get(id) ?? []), mine]); woke.set(id, mine.at); }
@@ -1529,6 +1575,7 @@ function bind(r: HTMLElement): void {
     // Onglets de la colonne de droite ; « agrandir » la pose par-dessus la discussion.
     if (act === 'ctab') { const v = t.dataset.v; colTab = asTab(v); keepTab(); if (colTab === 'team') wide = false; showCol(r); paint(); return; }
     if (act === 'wide') { wide = !wide; paint(); return; }
+    if (act === 'play') { openPlay(); return; }
     if (act === 'copy' || act === 'quote' || act === 'keep') {
       // Le texte du message tel qu'il est lu, sans l'en-tête ni les gestes ; les blocs repliés sont compris.
       const bd = t.closest('.sl-msg')?.querySelector('.sl-bd'); if (!bd) return;
@@ -1768,7 +1815,7 @@ export function mount(box: HTMLElement, proj: Project, o: { openTech: (session: 
     <section class="sl-center"><header class="sl-top">${o.bar ?? ''}<button type="button" class="sl-proj sl-proj-mini" data-pj="proj-menu" data-sl-projbtn aria-haspopup="menu" title="Changer de projet" aria-label="Changer de projet">${projIcons.tile(proj)}</button><div class="sl-head" data-sl-head></div><div class="sl-modes" data-sl-modes role="group" aria-label="Affichage"></div></header><i class="sl-live" data-sl-live aria-hidden="true"></i><div class="sl-feed" data-sl-feed role="log" aria-live="polite" aria-label="Discussion"></div><button type="button" class="sl-down" data-sl="down" data-sl-down hidden>Nouveaux messages ${icon('chevron')}</button>
       <form class="sl-comp" autocomplete="off"><div class="sl-drop" aria-hidden="true">${icon('upload')}<span>Dépose tes images ici</span></div><textarea rows="1" aria-label="Ton message" placeholder="Dis à l’équipe ce que tu veux faire…"></textarea>${attach.stripHTML()}
         <div class="sl-comp-row"><label class="sl-mode" data-sl-mode hidden><select name="mode" aria-label="Mode"><option value="edit">Modifier</option><option value="read">Analyser</option></select></label><select name="machine" class="sl-machine" aria-label="Où travailler" title="Où l’équipe travaille : sur ce Mac, ou sur un serveur du projet, dans une copie isolée du dépôt distant" hidden></select><select name="model" aria-label="Modèle" title="Modèle de l’agent principal. Auto : le plus économe qui suffit au message">${models(tuneFor('').model)}</select><select name="effort" aria-label="Niveau d’effort" title="Plus l’effort est élevé, plus l’agent réfléchit, et plus il consomme">${EFFORTS.map(([v, l]) => `<option value="${v}">${esc(l)}</option>`).join('')}</select><button type="button" class="sl-auto" data-sl="routes" data-sl-auto hidden></button><span class="sl-hint" data-sl-hint></span><span class="sl-keys" aria-hidden="true"><span><kbd>↵</kbd> <span>envoyer</span></span><span><kbd>@</kbd> <span>agent</span></span><span><kbd>[[</kbd> <span>note</span></span><span><kbd>/</kbd> <span>commande</span></span></span>${attach.buttonHTML()}<button type="button" class="btn sl-force" data-sl="force" data-sl-force hidden title="Couper le tour en cours : le portier remet ton message à l’agent tout de suite (⇧⌘↵)">${icon('bolt')}<span>Forcer</span></button><button type="submit" class="btn btn-primary sl-send" data-sl-send><svg class="ic" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 19V5M6 11l6-6 6 6"/></svg><span>Envoyer</span></button></div></form><p class="sl-codex" data-sl-codex hidden>${icon('terminal')}<span>Conversation Codex : reprends-la dans le Terminal ou dans l’app Codex.</span></p></section>
-    <aside class="sl-now" data-sl-now aria-label="En ce moment"><div class="sl-colgrip" data-sl-colgrip role="separator" aria-orientation="vertical" aria-label="Largeur de la colonne" title="Glisser pour régler la largeur · double-clic : par défaut" tabindex="0"></div><nav class="sl-ctabs" data-sl-ctabs></nav><div class="sl-cteam" data-sl-team></div><div class="sl-design" data-sl-design hidden></div><div class="sl-office" data-sl-office hidden></div></aside><div class="sl-prof" data-sl-prof role="dialog" aria-label="Fiche de l’agent" hidden></div>
+    <aside class="sl-now" data-sl-now aria-label="En ce moment"><div class="sl-colgrip" data-sl-colgrip role="separator" aria-orientation="vertical" aria-label="Largeur de la colonne" title="Glisser pour régler la largeur · double-clic : par défaut" tabindex="0"></div><nav class="sl-ctabs" data-sl-ctabs></nav><div class="sl-ccol" data-sl-ccol><div class="sl-office" data-sl-office hidden></div><div class="sl-cteam" data-sl-team></div></div><div class="sl-design" data-sl-design hidden></div></aside><div class="sl-prof" data-sl-prof role="dialog" aria-label="Fiche de l’agent" hidden></div>
     <section class="sl-grid" data-sl-grid><header class="sl-top">${o.bar ?? ''}<div class="sl-head"><b>Salon</b></div><div class="sl-modes" data-sl-modes role="group" aria-label="Affichage"></div></header><div class="sl-gridbox" data-sl-gridbox></div></section>`;
   box.classList.add('sl-box', 'sl-solo');
   sizes(box);
