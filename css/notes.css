@@ -72,6 +72,7 @@
 /* sélection de blocs, glisser-déposer */
 .blk.sel > .brow { background: color-mix(in srgb, var(--accent) 16%, transparent); }
 .bed.multi { -webkit-user-select: none; user-select: none; }
+.bed:focus-visible { outline: none; }
 .blk.dragging { opacity: .4; }
 .bdrop { position: absolute; left: 0; right: 0; height: 2px; border-radius: 1px; background: var(--accent); pointer-events: none; z-index: 2; }
 .bdrop[hidden] { display: none; }

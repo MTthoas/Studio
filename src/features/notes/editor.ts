@@ -114,6 +114,24 @@ function rawOffset(raw: string, vis: number): number {
   }
   return i;
 }
+/** Inverse de rawOffset : décalage dans le texte rendu d'un offset du texte brut. */
+const visOffset = (raw: string, off: number): number => { let v = 0; while (rawOffset(raw, v + 1) <= off && rawOffset(raw, v + 1) > rawOffset(raw, v)) v++; return v; };
+/** Point (nœud texte, décalage) au décalage `vis` du texte d'un élément. */
+function pointAt(el: HTMLElement, vis: number): [Node, number] {
+  const tw = document.createTreeWalker(el, NodeFilter.SHOW_TEXT); let pos = 0, n: Node | null, lastN: Node | null = null;
+  while ((n = tw.nextNode())) { const len = (n.textContent ?? '').length; if (vis <= pos + len) return [n, vis - pos]; pos += len; lastN = n; }
+  return lastN ? [lastN, (lastN.textContent ?? '').length] : [el, el.childNodes.length];
+}
+/** Écrit dans le presse-papiers pendant un geste (clavier, clic). WebKit ne lance pas l'événement `copy` de ⌘C sans
+ *  sélection DOM (blocs sélectionnés par Échap, ⌘A, poignée) : on le provoque par execCommand, sinon l'API asynchrone. */
+function writeClipboard(text: string): void {
+  let done = false;
+  const on = (e: ClipboardEvent): void => { e.preventDefault(); e.stopImmediatePropagation(); e.clipboardData?.setData('text/plain', text); done = true; };
+  document.addEventListener('copy', on, true);
+  try { document.execCommand('copy'); } catch { /* refusé hors geste */ }
+  document.removeEventListener('copy', on, true);
+  if (!done) navigator.clipboard?.writeText(text).catch(() => {});
+}
 const fit = (ta: HTMLTextAreaElement): void => { ta.style.height = 'auto'; ta.style.height = ta.scrollHeight + 'px'; };
 
 export function mount(host: HTMLElement, o: EditorOpts): NoteEditor {
@@ -133,6 +151,7 @@ export function mount(host: HTMLElement, o: EditorOpts): NoteEditor {
   const pop = document.createElement('div'); pop.className = 'bmenu'; pop.hidden = true; pop.setAttribute('role', 'menu');
   document.body.append(fbar, pop);
   let barMode: 'text' | 'blocks' | 'link' | null = null, barRange: { id: string; a: number; z: number } | null = null, barHTML = '', barFrame = 0;
+  let crossFrom: string | null = null, crossing: string | null = null;
   let mouseIsDown = false, popFor: string[] = [], popFrom: 'handle' | 'bar' = 'handle', popRect: DOMRect | null = null, selHead: string | null = null;
   /** Dernier HTML coloré écrit dans un bloc brut (évite de le réécrire à chaque frappe quand rien n'a changé). */
   const liveOf = new WeakMap<Element, string>();
@@ -402,7 +421,8 @@ export function mount(host: HTMLElement, o: EditorOpts): NoteEditor {
 
   // ---------- Sélection de blocs ----------
   function paintSel(): void {
-    root.classList.toggle('multi', selIds.size > 0);
+    // Blocs sélectionnés (poignée, Échap, ⌘A) : pas de surlignage de texte. Un glisser à cheval garde sa sélection de texte, sinon rien à copier.
+    root.classList.toggle('multi', selIds.size > 0 && pinned);
     for (const el of root.querySelectorAll<HTMLElement>('.blk')) el.classList.toggle('sel', selIds.has(el.dataset.id ?? ''));
   }
   const rangeIds = (a: string, z: string): Set<string> => {
@@ -600,7 +620,7 @@ export function mount(host: HTMLElement, o: EditorOpts): NoteEditor {
     const bs = tops(ids); (dir < 0 ? bs : bs.reverse()).forEach(b => move(b, dir));
     if (selIds.size) root.focus({ preventScroll: true });
   }
-  const copyBlocks = (ids: string[]): void => { const md = toMarkdown({ v: 1, blocks: tops(ids) }); navigator.clipboard?.writeText(md).catch(() => {}); };
+  const copyBlocks = (ids: string[]): void => { writeClipboard(toMarkdown({ v: 1, blocks: tops(ids) })); };
   /** Sélection de blocs au clavier : ↑/↓ change de bloc, ⇧ étend depuis l'ancre. */
   function stepSel(dir: -1 | 1, extend: boolean): void {
     const v = visible().map(r => r.b.id), order = v.filter(id => selIds.has(id));
@@ -757,7 +777,7 @@ export function mount(host: HTMLElement, o: EditorOpts): NoteEditor {
   document.addEventListener('scroll', onScroll, true);
   function cleanup(): void {
     document.removeEventListener('selectionchange', onSelChange); document.removeEventListener('mousedown', onDocDown, true);
-    removeEventListener('mouseup', onUp); document.removeEventListener('scroll', onScroll, true);
+    removeEventListener('mouseup', onUp); removeEventListener('mouseup', endCross, true); document.removeEventListener('scroll', onScroll, true);
     menu.remove(); fbar.remove(); pop.remove();
   }
 
@@ -788,7 +808,7 @@ export function mount(host: HTMLElement, o: EditorOpts): NoteEditor {
   root.addEventListener('focusout', e => {
     const bt = (e.target as HTMLElement).closest<Ed>('.bt'); if (!bt || painting || !bt.isConnected) return;
     if (!document.hasFocus()) return;
-    setTimeout(() => { const ae = document.activeElement; if (bt.isConnected && ae !== bt && !(slash && menu.contains(ae)) && !fbar.contains(ae) && !pop.contains(ae)) { leave(bt); closeSlash(); } }, 0);
+    setTimeout(() => { const ae = document.activeElement; if (bt.isConnected && ae !== bt && (bt instanceof HTMLTextAreaElement || bt.classList.contains('raw')) && crossing !== idOf(bt) && !(slash && menu.contains(ae)) && !fbar.contains(ae) && !pop.contains(ae)) { leave(bt); closeSlash(); } }, 0);
   });
   root.addEventListener('input', e => {
     const t = e.target as HTMLElement;
@@ -848,7 +868,13 @@ export function mount(host: HTMLElement, o: EditorOpts): NoteEditor {
     if (selIds.size) {
       if (k === 'Backspace' || k === 'Delete') { e.preventDefault(); deleteBlocks(selIds); return; }
       if (k === 'Escape') { e.preventDefault(); selIds = new Set(); pinned = false; paintSel(); hideBar(); closePop(); return; }
-      if (mod && (k === 'c' || k === 'x' || k === 'a')) { if (k === 'a') { e.preventDefault(); selIds = new Set(visible().map(r => r.b.id)); pinned = true; paintSel(); queueBar(); } return; }
+      if (mod && k === 'a') { e.preventDefault(); selIds = new Set(visible().map(r => r.b.id)); pinned = true; paintSel(); queueBar(); return; }
+      // Blocs sélectionnés sans texte sélectionné : rien ne déclencherait l'événement copy natif dans WebKit.
+      if (mod && !e.altKey && (k === 'c' || k === 'x') && pinned) {
+        e.preventDefault(); const md = selectedMd(); if (md == null) return;
+        writeClipboard(md); if (k === 'x') deleteBlocks(selIds); return;
+      }
+      if (mod && (k === 'c' || k === 'x')) return;
       if (mod && !e.altKey && !e.shiftKey && k.toLowerCase() === 'd') { e.preventDefault(); e.stopPropagation(); duplicate([...selIds]); return; }
       if (e.altKey && e.shiftKey && (k === 'ArrowUp' || k === 'ArrowDown')) { e.preventDefault(); moveBlocks([...selIds], k === 'ArrowUp' ? -1 : 1); return; }
       if (mod && e.altKey && /^Digit[0-6]$/.test(e.code)) { e.preventDefault(); turnInto([...selIds], DIGIT[+e.code.slice(5)]); return; }
@@ -943,7 +969,30 @@ export function mount(host: HTMLElement, o: EditorOpts): NoteEditor {
     }
     if (selIds.size && !t.closest('.bh')) { selIds = new Set(); pinned = false; paintSel(); }
     if (slash && !menu.contains(t)) closeSlash();
+    const raw = t.closest<HTMLElement>('.bt.raw');
+    crossFrom = raw && e.button === 0 ? idOf(raw) : null; crossing = null;
   });
+  // Glisser depuis le bloc en édition : le navigateur borne la sélection à cet élément éditable. Dès que la souris
+  // entre dans un autre bloc, le bloc cesse d'être éditable (même texte, l'ancre du glisser natif reste valide) et la
+  // sélection s'étend sur les blocs ; au relâchement il reprend son rendu et la sélection est reportée dessus.
+  root.addEventListener('mousemove', e => {
+    if (!crossFrom || crossing) return;
+    if (!(e.buttons & 1)) { crossFrom = null; return; }
+    const over = (e.target as HTMLElement).closest?.<HTMLElement>('.blk'); if (!over || over.dataset.id === crossFrom) return;
+    const bt = btOf(crossFrom);
+    if (!bt || bt instanceof HTMLTextAreaElement || !bt.classList.contains('raw')) { crossFrom = null; return; }
+    crossing = crossFrom; bt.contentEditable = 'false'; closeSlash();
+  });
+  const endCross = (): void => {
+    const id = crossing; crossFrom = crossing = null; if (!id) return;
+    const s = getSelection(), bt = btOf(id);
+    const a = s?.anchorNode ? posOf(s.anchorNode, s.anchorOffset, 's') : null, z = s?.focusNode ? posOf(s.focusNode, s.focusOffset, 'e') : null;
+    if (bt) leave(bt);
+    if (!s || !a || !z) return;
+    const at = (p: { id: string; off: number }): [Node, number] | null => { const el = btOf(p.id), b = byId(p.id); return el instanceof HTMLTextAreaElement || !el || !b ? null : pointAt(el, visOffset(b.text, p.off)); };
+    const pa = at(a), pz = at(z); if (pa && pz) s.setBaseAndExtent(pa[0], pa[1], pz[0], pz[1]);
+  };
+  addEventListener('mouseup', endCross, true);
   root.addEventListener('mouseup', () => {
     mouseIsDown = false;
     // Texte sélectionné dans un bloc rendu : il passe en Markdown en gardant la sélection, pour la barre de mise en forme.
@@ -989,6 +1038,8 @@ export function mount(host: HTMLElement, o: EditorOpts): NoteEditor {
       openPop('block', t.closest('.bh')!.getBoundingClientRect(), ids, 'handle'); return;
     }
     if (ro) return;
+    // Fin d'un glisser à cheval sur plusieurs blocs : la sélection reste, rien ne passe en édition.
+    if (selIds.size && !pinned) return;
     if (t.closest('[data-edit]')) { const id = idOf(t); const bt = btOf(id); if (bt) place(bt, (byId(id)?.text ?? '').length); return; }
     const w = t.closest('.bwid');
     if (w) { if (!t.closest(INTERACTIVE)) { const id = idOf(t), bt = btOf(id); if (bt) place(bt, (byId(id)?.text ?? '').length); } return; }
