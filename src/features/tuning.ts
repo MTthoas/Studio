@@ -29,6 +29,8 @@ const AGENT_ITEMS: Omit<Field, 'value' | 'changed'>[] = [
   { key: 'compactWindow', kind: 'num', label: 'Résumer le contexte à partir de', hint: 'Au-delà, Claude Code résume la conversation au lieu de tout relire à chaque appel d’outil, même avec un modèle qui accepte un million de tokens. 0 : laisser Claude Code décider.', min: 0, max: 2000000, step: 50000, unit: 'tokens' },
   { key: 'readTokens', kind: 'num', label: 'Plafond d’une lecture', hint: 'Au-delà, une lecture de fichier rend son début et l’agent lit la suite par pages ; une sortie de commande est coupée à 3 caractères par token. Tout ce qui entre est relu à chaque appel d’outil. 0 : limites de Claude Code (25 000 tokens).', min: 0, max: 25000, step: 1000, unit: 'tokens' },
   { key: 'lean', kind: 'bool', label: 'Pas d’appels accessoires au modèle', hint: 'Coupe les appels de confort de Claude Code (textes d’attente, suggestions).' },
+  { key: 'artifactAuto', kind: 'bool', label: 'Outil Artifact à la demande', hint: 'Sa définition pèse ~16 000 tokens relus à chaque appel d’outil : il n’est chargé que si le message parle de page, d’artifact, de tableau de bord ou de graphique, puis reste à la discussion.' },
+  { key: 'memory', kind: 'bool', label: 'Mémoire automatique de Claude Code', hint: 'Doublon de contexte.md, la mémoire de Studio : coupée, elle économise ~600 tokens par appel et ses lectures.' },
 ];
 const AGENT_PROMPT = ['intro', 'edit', 'context', 'contextEdit', 'economy', 'security', 'behavior', 'extra'];
 const agentText = (k: string): string => { const v = agent?.values[k]; return typeof v === 'string' ? v : ''; };
