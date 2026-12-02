@@ -11,6 +11,12 @@
 }
 .of-cv.of-on { cursor: pointer; }
 .of-cv:focus-visible { box-shadow: 0 0 0 2px var(--accent-soft), 0 0 0 3px var(--accent); }
+/* Mode plein écran (office-play.ts) : la scène remplit son hôte, la caméra se déplace à la souris. */
+.of-box.of-fill { position: absolute; inset: 0; display: block; max-width: none; }
+.of-fill .of-cv { width: 100%; height: 100%; max-width: none; border-radius: 0; cursor: grab; touch-action: none; }
+.of-fill .of-cv.of-on { cursor: pointer; }
+.of-fill .of-cv.of-drag { cursor: grabbing; }
+.of-fill .of-cv:focus-visible { box-shadow: none; }
 .of-sr {
   position: absolute; width: 1px; height: 1px; margin: -1px; padding: 0; border: 0;
   overflow: hidden; clip: rect(0 0 0 0); clip-path: inset(50%); white-space: nowrap;
