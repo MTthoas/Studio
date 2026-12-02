@@ -19,6 +19,9 @@ import * as subagents from './projects/subagents.ts';
 import * as attach from './projects/attach.ts';
 import type { Sealed } from '../integrations/noteseal.ts';
 import * as echo from './projects/echo.ts';
+import * as porter from './projects/porter.ts';
+import * as saved from './projects/drafts.ts';
+import { CC_MODELS } from '../integrations/ai.ts';
 import { feedBlocks, syncFeed, toEnd, nameOf, live, working, STATUS, modelName, agentCount, COUNT_HINT, newGroup, copyStrip, copyAct, COPY_ACTS, groupOfCopy } from './projects/sessions.ts';
 import { exchanges, exchangeBlocks, teamHTML, settled } from './projects/team.ts';
 import type { BoardMsg } from './projects/team.ts';
@@ -216,7 +219,7 @@ function paneShell(x: Pane | null, i: number): string {
     <div class="aw-body"><div class="ss-feed aw-feed" role="log" tabindex="0" aria-label="Fil du sous-agent ${i + 1}"></div></div>`;
   return `<header class="aw-ph"><b class="aw-num">${i + 1}</b><div class="aw-ph-main"></div><div class="aw-ph-acts">${x ? act('stop', 'stop', 'Arrêter l’agent') + act('team', 'board', 'Tableau d’équipe', 'T') + act('open', 'chevronRight', 'Ouvrir dans le projet') : ''}${act('max', 'focus', 'Agrandir', 'F')}${x ? act('close', 'x', 'Vider la vue', 'X') : ''}</div></header>
     ${x ? `<div class="aw-copy-slot"></div><div class="aw-team-slot tm-team"></div><div class="aw-body"><div class="ss-feed aw-feed" role="log" tabindex="0" aria-label="Fil de l’agent ${i + 1}"></div><aside class="aw-board" hidden aria-label="Tableau d’équipe de l’agent ${i + 1}"><div class="aw-board-tabs" role="tablist" aria-label="Contenu du tableau" hidden><button type="button" role="tab" data-w="btab" data-tab="x">Échanges</button><button type="button" role="tab" data-w="btab" data-tab="f">Fichiers</button></div><div class="aw-board-x" role="log" aria-label="Échanges de l’équipe" hidden></div><div class="aw-board-list"></div><form class="aw-board-say"><input name="note" placeholder="Consigne pour l’équipe…" title="Lue par l’équipe à sa prochaine étape, sans l’interrompre" aria-label="Consigne pour l’équipe" maxlength="4000"><button class="btn" title="Ajouter au tableau (sans interrompre)">${icon('play')}</button></form></aside></div>
-    <form class="aw-reply" data-at-key="reply|${esc(x.project)}|${esc(x.session || x.run || String(i))}"><textarea name="prompt" rows="1" placeholder="Répondre…" aria-label="Réponse à l’agent ${i + 1}"></textarea>${attach.buttonHTML()}<button class="btn btn-primary" data-at-bare title="Envoyer (⌘↵) · ⇧⌘↵ interrompt le tour en cours">${icon('play')}</button>${attach.stripHTML()}</form>`
+    <form class="aw-reply" data-at-key="reply|${esc(x.project)}|${esc(x.session || x.run || String(i))}"><textarea name="prompt" rows="1" placeholder="Répondre…" aria-label="Réponse à l’agent ${i + 1}"></textarea>${x.session && !x.sub ? modelSel(x.session) : ''}${attach.buttonHTML()}<button class="btn btn-primary" data-at-bare title="Envoyer (⌘↵) · ⇧⌘↵ interrompt le tour en cours">${icon('play')}</button>${attach.stripHTML()}</form>`
     : `<div class="aw-body aw-blank">${newHTML(i)}</div>`}`;
 }
 /** État d'une vue : une pastille et son mot, jamais tronqué (à 6 et 8 vues, le mot passe en infobulle). */
@@ -547,19 +550,22 @@ export async function startAgent(p: Project, prompt: string, mode = 'edit', grou
   const r = await bridge.call('agent', 'start', body, images.length ? 120000 : 60000);
   return r.ok ? { ok: true, session: typeof r.session === 'string' ? r.session : '', run: typeof r.run === 'string' ? r.run : '', images: attach.confirmed(r, images.length), sealed: !sealed || r.sealed === true } : { ok: false, message: r.message ?? 'Lancement impossible.' };
 }
-export async function reply(x: Pane, prompt: string, interrupt = false, images: attach.Payload[] = [], tune?: Tune, sealed?: Sealed): Promise<boolean> {
+/** Message forcé : remis pendant le tour en cours sans le couper (`inject`, boîte aux lettres d'AgentGuard) ; `target` : sous-agent visé. */
+export interface Forced { target: string }
+/** `how` : `true` coupe le tour en cours (`interrupt`) ; un `Forced` le remet pendant le tour, sans le couper. */
+export async function reply(x: Pane, prompt: string, how: boolean | Forced = false, images: attach.Payload[] = [], tune?: Tune, sealed?: Sealed): Promise<boolean> {
   const p = proj(x.project); if (!p || !x.session || x.sub) return false; // un sous-agent ne reçoit pas de réponse : il répond à l'agent principal
-  const body: Record<string, unknown> = { project: p.id, session: x.session, prompt, repos: p.stack, ...(interrupt ? { interrupt: true } : {}), ...tuneOf(tune), ...(sealed ? { sealed, sealedV: 1 } : {}) };
+  const body: Record<string, unknown> = { project: p.id, session: x.session, prompt, repos: p.stack, ...(how === true ? { interrupt: true } : how ? { inject: true, target: how.target } : {}), ...tuneOf(tune), ...(sealed ? { sealed, sealedV: 1 } : {}) };
   const sub = subagents.body(p.id, prompt, 'edit'); if (sub) body.subagents = sub;
   subagents.lastCreated().forEach(n => made.add(n));
   if (images.length) body.images = images;
   // Le message s'affiche dans le fil dès maintenant (Espace agents et Salon), sans attendre le journal de Claude.
-  const eid = echo.add(x.session, prompt, images.length);
+  const eid = echo.add(x.session, porter.unwrap(prompt).text, images.length);
   const r = await bridge.call('agent', 'start', body, images.length ? 120000 : 60000);
   if (!r.ok) { echo.drop(eid); toast(r.message ?? 'Envoi impossible.'); return false; }
   echo.sent(eid);
   if (!attach.confirmed(r, images.length)) toast(attach.OLD_APP);
-  if (typeof r.queued === 'number') toast('Message en attente : l’agent le lira à la fin de son tour');
+  if (typeof r.queued === 'number') toast(how && how !== true ? 'Ce tour ne reçoit pas de message forcé (serveur, notes liées ou app à mettre à jour) : il le lira à la fin' : 'Message en attente : l’agent le lira à la fin de son tour');
   announceMade();
   void loadRuns(x.project).then(() => loadDetail(x)).then(paint);
   return true;
@@ -577,7 +583,13 @@ const fast = (): boolean => {
 function hurry(): void { echo.hurry(fast); }
 /** Petit rebond du bouton d'envoi au moment où le message part (retour immédiat au geste). */
 function fire(btn: HTMLElement): void { btn.classList.remove('ss-fire'); void btn.offsetWidth; btn.classList.add('ss-fire'); }
-async function send(f: HTMLFormElement, i: number, interrupt: boolean): Promise<void> {
+/** Modèle de la réponse : « du fil » (rien n'est envoyé, le Mac garde celui du dernier tour) ou un autre, retenu par conversation. */
+function modelSel(session: string): string {
+  const cur = saved.ofSession(session)?.model ?? '', list = CC_MODELS.filter(([v]) => v);
+  if (cur && !list.some(([v]) => v === cur) && saved.validModel(cur)) list.push([cur, cur]);
+  return `<select name="model" class="aw-model" aria-label="Modèle" title="Modèle de la suite de cette conversation (appliqué au prochain tour)"><option value="">Modèle du fil</option>${list.map(([v, l]) => `<option value="${esc(v)}"${v === cur ? ' selected' : ''}>${esc(l)}</option>`).join('')}</select>`;
+}
+async function send(f: HTMLFormElement, i: number, forced: boolean): Promise<void> {
   const x = panes()[i], ta = need<HTMLTextAreaElement>('textarea', f), pics = attach.count(f), text = ta.value.trim() || (pics ? attach.DEFAULT_PROMPT : '');
   if (!x || !text || !x.session || x.sub) return; // un sous-agent ne reçoit pas de réponse ; une vue qui attend son agent non plus
   if (pics) { const why = attach.blocked(f); if (why) { toast(why); return; } }
@@ -587,7 +599,12 @@ async function send(f: HTMLFormElement, i: number, interrupt: boolean): Promise<
   const typed = ta.value, pay = attach.payload(f), id = eid(x); ta.value = ''; grow(ta); fire(btn);
   if (pics) btn.disabled = true; // les images ne partent qu'une fois : elles restent jointes jusqu'à la réponse du Mac
   sticky.add(id); hurry();
-  if (await reply(x, text, interrupt, pay)) attach.clear(f);
+  const model = f.querySelector<HTMLSelectElement>('select[name=model]')?.value ?? '';
+  // ⇧↵ pendant que l'agent travaille : message forcé. Le portier le classe et l'emballe (porter.ts), le Mac le remet pendant
+  // le tour, sans le couper. Agent au repos : envoi normal.
+  const busy = forced && (runsBy.get(x.project) ?? []).some(r => live(r) && r.session === x.session);
+  const t = busy ? saved.team(x.project) : null, f2 = t ? await porter.force({ session: x.session, text, team: t.on ? t.members.map(m => m.name) : [] }) : null;
+  if (await reply(x, f2?.prompt ?? text, f2 ? { target: f2.target } : false, pay, model ? { model, effort: '' } : undefined)) attach.clear(f);
   else {
     sticky.delete(id);
     // Le texte revient dans le champ, seulement s'il est encore celui de cette conversation et vide.
@@ -709,6 +726,8 @@ export function mount(main: HTMLElement, o: { layout: number; auto: boolean }): 
   });
   page.addEventListener('change', e => {
     const s = e.target as HTMLElement;
+    const ms = s.closest('.aw-reply') && s.matches('select[name=model]') ? s as HTMLSelectElement : null;
+    if (ms) { const x = panes()[Number(s.closest<HTMLElement>('.aw-pane')?.dataset.i)]; if (x?.session) saved.setSession(x.session, { model: ms.value, effort: saved.ofSession(x.session)?.effort ?? '' }); return; }
     if (!s.matches('.aw-new select[name=project]')) return;
     st.draftProject = (s as HTMLSelectElement).value; save();
     // L'équipe est celle du projet : le bouton la dit pour le projet choisi.

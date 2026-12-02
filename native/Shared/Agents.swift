@@ -41,6 +41,8 @@ final class Agents {
         var server: Servers.Server?
         /// Modèle et niveau d'effort de ce tour ("" : ceux de Claude Code par défaut).
         var model = "", effort = ""
+        /// Boîte aux lettres posée (AgentGuard) : un message forcé lui parvient pendant le tour, sans le couper.
+        var mailbox = false
         /// Commandes autorisées pour ce tour (case « Commandes ») : une réponse dans la discussion les garde.
         var commands = false
         /// Ce tour peut créer des notes et des tâches dans son projet ; combien il en a envoyé.
@@ -64,7 +66,9 @@ final class Agents {
     /// `remote` : message venu d'un appareil lié (link.ts) ; la reprise qui l'emporte part sans terminal.
     /// `sealed` : notes liées du message, gardées chiffrées en mémoire (jamais listées ni écrites) jusqu'au lancement.
     /// `images` : chemins des images jointes au message (écrites par AgentImages), remises à l'agent avec lui.
-    private struct Queued { let id: String, session: String, text: String, at: Date, machine: String, remote: Bool; var sealed: Sealed? = nil; var images: [String] = [] }
+    private struct Queued { let id: String, session: String, text: String, at: Date, machine: String, remote: Bool; var sealed: Sealed? = nil; var images: [String] = []
+        /// Modèle et effort choisis avec ce message : la reprise en fin de tour prend ceux du plus récent qui en a.
+        var model: String? = nil; var effort: String? = nil }
     private var queues: [String: [Queued]] = [:]
     /// Sous-agents de la dernière consigne de chaque conversation : un message en attente repart avec le même réglage.
     private var teams: [String: [String: Any]] = [:]
@@ -123,12 +127,13 @@ final class Agents {
     }
 
     /// Met un message en attente pour la discussion dont l'agent travaille encore.
-    private func enqueue(project: String, session: String, text: String, machine: String, remote: Bool, sealed: Sealed? = nil, images: [String] = []) -> [String: Any] {
+    private func enqueue(project: String, session: String, text: String, machine: String, remote: Bool, sealed: Sealed? = nil, images: [String] = [], model: String? = nil, effort: String? = nil) -> [String: Any] {
         lock.lock(); defer { lock.unlock() }
         let key = project + "|" + session
         var q = queues[key] ?? []
         guard q.count < maxQueued else { return ["ok": false, "message": "Déjà \(maxQueued) messages en attente : attends que Claude finisse son tour."] }
-        q.append(Queued(id: UUID().uuidString, session: session, text: text, at: Date(), machine: machine, remote: remote, sealed: sealed, images: images))
+        q.append(Queued(id: UUID().uuidString, session: session, text: text, at: Date(), machine: machine, remote: remote, sealed: sealed, images: images,
+                        model: model.flatMap { $0.isEmpty ? nil : $0 }, effort: effort.flatMap { $0.isEmpty ? nil : $0 }))
         queues[key] = q
         var r: [String: Any] = ["ok": true, "queued": q.count, "session": session]
         if sealed != nil { r["sealed"] = true }
@@ -178,12 +183,14 @@ final class Agents {
     func flushQueues() {
         flushQueue.async {
             self.lock.lock()
-            let ready: [(project: String, session: String, machine: String, team: [String: Any]?, remote: Bool)] = self.queues.compactMap { key, q in
+            let ready: [(project: String, session: String, machine: String, team: [String: Any]?, remote: Bool, model: String?, effort: String?)] = self.queues.compactMap { key, q in
                 guard let first = q.first else { return nil }
                 let mine = self.runs.values.filter { $0.project + "|" + $0.session == key }
                 guard !mine.contains(where: { $0.status == "running" || $0.status == "starting" }),
                       mine.max(by: { $0.started < $1.started })?.status == "done" else { return nil }
-                return (String(key.prefix { $0 != "|" }), first.session, first.machine, self.teams[key], q.contains { $0.remote })
+                // Modèle changé pendant le tour (Salon, onglet Claude Code) : le plus récent choisi s'applique à la reprise.
+                return (String(key.prefix { $0 != "|" }), first.session, first.machine, self.teams[key], q.contains { $0.remote },
+                        q.last { $0.model != nil }?.model, q.last { $0.effort != nil }?.effort)
             }
             self.lock.unlock()
             for r in ready {
@@ -191,6 +198,8 @@ final class Agents {
                 var body: [String: Any] = ["session": r.session, "prompt": "", "machine": r.machine]
                 if let t = r.team { body["subagents"] = t }
                 if r.remote { body["remote"] = true }
+                if let m = r.model { body["model"] = m }
+                if let e = r.effort { body["effort"] = e }
                 self.start(project: r.project, body: body) { _ in sem.signal() }
                 _ = sem.wait(timeout: .now() + 60)
             }
@@ -234,6 +243,20 @@ final class Agents {
         for id in ids { _ = stop(id) }
         for _ in 0..<32 { if !procs.contains(where: { $0.isRunning }) { break }; usleep(250_000) }
         return true
+    }
+
+    /// Tour en cours de cette discussion qui a sa boîte aux lettres (messages forcés), s'il y en a un.
+    private func mailboxRun(project: String, session: String) -> String? {
+        lock.lock(); defer { lock.unlock() }
+        return runs.values.first { $0.project == project && $0.session == session && $0.mailbox && ($0.status == "running" || $0.status == "starting") }?.id
+    }
+
+    /// Un message forcé vient d'être lu par l'agent (hook d'AgentGuard) : il entre dans le fil du tour.
+    func delivered(run id: String, texts: [String]) {
+        let at = ISO8601DateFormatter().string(from: Date())
+        lock.lock(); defer { lock.unlock() }
+        guard let r = runs[id] else { return }
+        for t in texts { r.actions.append(["at": at, "kind": "prompt", "text": String(t.prefix(4000))]) }
     }
 
     /// Envoie un signal à tous les descendants d'un processus (les plus profonds d'abord).
@@ -319,6 +342,8 @@ final class Agents {
         var taken: [String] = []
         /// Images des messages en attente, remises avec eux.
         var queuedImages: [String] = []
+        /// Modèle et effort du plus récent message en attente qui en a un : repris si cette consigne n'en précise pas.
+        var queuedModel: String? = nil, queuedEffort: String? = nil
         /// Clair des notes liées : local à ce lancement, écrit une seule fois dans l'entrée de Claude Code.
         var notes = ""
         // Consigne venue d'un appareil lié (posé par link.ts, jamais retiré) : jamais de terminal, même dans la bulle.
@@ -328,6 +353,23 @@ final class Agents {
         }
         var cut = false
         if !resume.isEmpty && body["internal"] as? Bool != true {
+            // Message forcé (`inject`) : remis pendant le tour en cours, sans le couper (boîte aux lettres d'AgentGuard).
+            // Tour sur un serveur, sans boîte ou avec des notes scellées : il attend la fin du tour, comme un message ordinaire.
+            if body["inject"] as? Bool == true, sealedNow == nil, let live = mailboxRun(project: pid, session: resume) {
+                guard !prompt.isEmpty, prompt.utf8.count <= 100_000 else { return done(["ok": false, "message": "Message vide ou trop long."]) }
+                if !rawImages.isEmpty {
+                    switch AgentImages.save(repo: dir, items: rawImages) {
+                    case .failure(let e): return done(["ok": false, "message": e.message])
+                    case .success(let w): newImages = w.paths; imagesLot = w.lot
+                    }
+                }
+                if AgentGuard.shared.post(run: live, text: prompt + AgentImages.block(newImages), target: body["target"] as? String ?? "") {
+                    imagesKept = true
+                    var r: [String: Any] = ["ok": true, "injected": true, "session": resume]
+                    if !newImages.isEmpty { r["images"] = newImages.count }
+                    return done(r)
+                }
+            }
             // « Intervenir » : l'utilisateur coupe le tour en cours pour être lu tout de suite, au lieu d'attendre sa fin.
             if body["interrupt"] as? Bool == true, self.busy(project: pid, session: resume) {
                 guard !prompt.isEmpty, prompt.utf8.count <= 100_000 else { return done(["ok": false, "message": "Message vide ou trop long."]) }
@@ -348,7 +390,8 @@ final class Agents {
                     case .success(let w): newImages = w.paths; imagesLot = w.lot
                     }
                 }
-                let queuedReply = enqueue(project: pid, session: resume, text: prompt, machine: onServer ? "server" : "mac", remote: fromLink, sealed: sealedNow, images: newImages)
+                let queuedReply = enqueue(project: pid, session: resume, text: prompt, machine: onServer ? "server" : "mac", remote: fromLink, sealed: sealedNow, images: newImages,
+                                          model: body["model"] as? String, effort: body["effort"] as? String)
                 imagesKept = queuedReply["ok"] as? Bool == true
                 return done(queuedReply)
             }
@@ -357,6 +400,7 @@ final class Agents {
             if q.contains(where: \.remote) { fromLink = true }
             prompt = Self.combine(q.map(\.text), prompt)
             queuedImages = q.flatMap(\.images)
+            queuedModel = q.last { $0.model != nil }?.model; queuedEffort = q.last { $0.effort != nil }?.effort
             let all = q.compactMap(\.sealed) + (sealedNow.map { [$0] } ?? [])
             guard let clear = Sealed.open(all) else { return done(["ok": false, "message": "Les notes liées n’ont pas pu être déchiffrées."]) }
             notes = clear
@@ -480,7 +524,7 @@ final class Agents {
         }
         // Modèle, effort et commandes : ceux de la demande. Une reprise qui n'en précise pas (réponse dans la discussion,
         // messages en attente, orchestrateur) garde ceux du dernier tour de la discussion, tant que Studio s'en souvient.
-        var model = body["model"] as? String, effort = body["effort"] as? String, asked = body["tests"] as? Bool
+        var model = body["model"] as? String ?? queuedModel, effort = body["effort"] as? String ?? queuedEffort, asked = body["tests"] as? Bool
         if !resume.isEmpty && (model == nil || effort == nil || asked == nil) {
             lock.lock()
             let last = runs.values.filter { $0.project == pid && $0.session == resume }.max { $0.started < $1.started }
@@ -568,9 +612,12 @@ final class Agents {
         run.actions.append(["at": ISO8601DateFormatter().string(from: Date()), "kind": "prompt", "text": String(prompt.prefix(4000))])
         // Terminal sur ce Mac : chaque commande passe d'abord par le garde (AgentGuard), qui fait confirmer par
         // Touch ID ou mot de passe les suppressions et installations qui sortent de la copie. Sans réglages possibles, pas de lancement.
-        if !onServer && tools.contains("Bash") {
-            guard let guarded = AgentGuard.shared.settings(run: run.id, project: pid, roots: mode == "edit" ? [cwd] + extraDirs : [], bubble: shell) else { return done(["ok": false, "message": "Le garde des commandes n’a pas pu être préparé : agent non lancé."]) }
-            args += ["--settings", guarded]
+        // Sans terminal, seule la boîte aux lettres des messages forcés est posée (si le serveur local a pu démarrer).
+        if !onServer {
+            let bash = tools.contains("Bash")
+            if let guarded = AgentGuard.shared.settings(run: run.id, project: pid, roots: mode == "edit" ? [cwd] + extraDirs : [], bubble: shell, bash: bash) {
+                args += ["--settings", guarded]; run.mailbox = AgentGuard.shared.hasMailbox(run: run.id)
+            } else if bash { return done(["ok": false, "message": "Le garde des commandes n’a pas pu être préparé : agent non lancé."]) }
         }
         let p = Process()
         p.executableURL = URL(fileURLWithPath: bin)
@@ -641,7 +688,10 @@ final class Agents {
             if run.status == "running" || run.status == "starting" { run.status = proc.terminationStatus == 0 && !run.result.isEmpty ? "done" : "error" }
             run.finished = Date(); run.process = nil
             self.lock.unlock()
-            AgentGuard.shared.release(run: run.id)
+            // Messages forcés jamais lus (tour arrêté, en erreur, sans appel d'outil ni arrêt normal) : ils passent en attente comme les autres.
+            for text in AgentGuard.shared.release(run: run.id) where !run.session.isEmpty {
+                _ = self.enqueue(project: run.project, session: run.session, text: text, machine: run.machine, remote: false)
+            }
             _ = errDone.wait(timeout: .now() + 1)
             self.lock.lock()
             if run.result.isEmpty && run.status == "error", let why = Agents.stderrReason(errTail) { run.result = why }

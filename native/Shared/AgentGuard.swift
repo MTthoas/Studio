@@ -19,6 +19,8 @@
 // déclare pas, `-g`, autre dépôt de paquets, brew/pip hors requirements/apt/sudo, `curl | sh`, branche distante, push --force,
 // GitHub, DELETE, Docker. Une commande confirmée n'est pas redemandée pour le même projet pendant 30 minutes (`approved`),
 // sauf ce qui sort de ce Mac ou agit en administrateur.
+// Le même serveur sert de boîte aux lettres aux messages forcés (`post`, `/boite/`) : hooks PostToolUse et Stop, posés sur
+// chaque tour lancé sur ce Mac, qui remettent le message pendant le tour au lieu de le couper.
 // Seule la page de ce Mac répond (« agent.guard » et « agent.guardAnswer » ne sont pas dans REMOTE_ALLOWED, link.ts).
 import Foundation
 import Network
@@ -483,32 +485,82 @@ final class AgentGuard {
 
     // MARK: Côté agent
 
-    /// Réglages passés à Claude Code (`--settings`) pour un tour : le hook qui soumet chaque commande à ce garde.
-    /// Sans serveur possible, le hook refuse toute commande : jamais de terminal sans garde.
+    /// Réglages passés à Claude Code (`--settings`) pour un tour : le hook qui soumet chaque commande à ce garde (`bash`),
+    /// et la boîte aux lettres des messages forcés (hooks PostToolUse et Stop, voir `post`).
+    /// Sans serveur possible, le hook refuse toute commande : jamais de terminal sans garde (sans terminal : pas de réglages, nil).
     /// `roots` : les dossiers où l'agent supprime sans confirmation (sa copie, celles des autres dépôts) ; vide = partout.
-    func settings(run: String, project: String, roots: [String] = [], bubble: Bool = false) -> String? {
+    func settings(run: String, project: String, roots: [String] = [], bubble: Bool = false, bash: Bool = true) -> String? {
         var command = "echo 'Studio : garde indisponible, commande refusée.' >&2; exit 2"
+        var hooks: [String: Any] = [:]
         if start() {
             let token = UUID().uuidString.replacingOccurrences(of: "-", with: "")
             lock.lock(); tokens[token] = (run, project, roots.map(Self.real).filter { $0.count > 1 }, bubble); let p = port; lock.unlock()
             command = "r=$(/usr/bin/curl -s -m 570 -X POST -H 'Content-Type: application/json' --data-binary @- http://127.0.0.1:\(p)/garde/\(token)) || r=; "
                 + "[ \"$r\" = ok ] && exit 0; echo \"${r:-Studio ne répond pas : commande refusée.}\" >&2; exit 2"
-        }
-        let hook: [String: Any] = ["matcher": "Bash", "hooks": [["type": "command", "command": command, "timeout": 600]]]
-        guard let data = try? JSONSerialization.data(withJSONObject: ["hooks": ["PreToolUse": [hook]]]) else { return nil }
+            // Boîte aux lettres : jamais bloquante (Studio muet, lettre absente : sortie vide, code 0, l'agent continue).
+            let box = "/usr/bin/curl -s -m 5 -X POST -H 'Content-Type: application/json' --data-binary @- http://127.0.0.1:\(p)/boite/\(token) 2>/dev/null; exit 0"
+            let mail: [String: Any] = ["type": "command", "command": box, "timeout": 10]
+            hooks["PostToolUse"] = [["matcher": "*", "hooks": [mail]]]
+            hooks["Stop"] = [["hooks": [mail]]]
+        } else if !bash { return nil }
+        if bash { hooks["PreToolUse"] = [["matcher": "Bash", "hooks": [["type": "command", "command": command, "timeout": 600]]]] }
+        guard let data = try? JSONSerialization.data(withJSONObject: ["hooks": hooks]) else { return nil }
         return String(data: data, encoding: .utf8)
     }
 
+    // MARK: Messages forcés
+
+    /// Une lettre : message forcé de l'utilisateur, déjà mis en forme par le portier (porter.ts). `target` : sous-agent visé ("" : l'agent principal).
+    private struct Letter { let id = UUID().uuidString; let text: String; let target: String }
+    private var inbox: [String: [Letter]] = [:]
+
+    /// Ce tour a-t-il sa boîte aux lettres (hooks posés, serveur local prêt) ?
+    func hasMailbox(run: String) -> Bool { lock.lock(); defer { lock.unlock() }; return tokens.values.contains { $0.run == run } }
+
+    /// Dépose un message forcé pour un tour en cours, sans le couper : Claude Code le lit après son prochain appel d'outil
+    /// (PostToolUse, `additionalContext`), ou, s'il allait finir son tour sans en appeler, au moment de s'arrêter (Stop bloqué,
+    /// le message en raison : il continue). Faux si ce tour n'a pas de boîte.
+    func post(run: String, text: String, target: String = "") -> Bool {
+        lock.lock(); defer { lock.unlock() }
+        guard tokens.values.contains(where: { $0.run == run }) else { return false }
+        inbox[run, default: []].append(Letter(text: text, target: target)); return true
+    }
+
+    /// Un hook de la boîte : rend les lettres de ce tour à qui peut les lire. L'agent principal prend tout ; un sous-agent
+    /// (`agent_id` présent) ne prend que celles qui lui sont adressées. Rien à remettre : réponse vide.
+    private func mail(_ c: NWConnection, token: String, body: Data) {
+        let o = (try? JSONSerialization.jsonObject(with: body) as? [String: Any]) ?? [:]
+        let event = o["hook_event_name"] as? String ?? "PostToolUse"
+        let sub = (o["agent_id"] as? String ?? "").isEmpty ? "" : (o["agent_type"] as? String ?? "?")
+        lock.lock()
+        guard let owner = tokens[token], let all = inbox[owner.run], !all.isEmpty else { lock.unlock(); return send(c, "") }
+        let mine = all.filter { sub.isEmpty || (!$0.target.isEmpty && $0.target.caseInsensitiveCompare(sub) == .orderedSame) }
+        let ids = Set(mine.map(\.id)), left = all.filter { !ids.contains($0.id) }
+        inbox[owner.run] = left.isEmpty ? nil : left
+        lock.unlock()
+        guard !mine.isEmpty else { return send(c, "") }
+        let text = mine.map(\.text).joined(separator: "\n\n")
+        let out: [String: Any] = event == "Stop"
+            ? ["decision": "block", "reason": text]
+            : ["hookSpecificOutput": ["hookEventName": event, "additionalContext": text]]
+        Agents.shared.delivered(run: owner.run, texts: mine.map(\.text))
+        send(c, (try? JSONSerialization.data(withJSONObject: out)).map { String(decoding: $0, as: UTF8.self) } ?? "")
+    }
+
     /// Fin d'un tour : son jeton ne vaut plus rien, et ce qu'il attendait encore est refusé.
-    func release(run: String) {
+    /// Rend les messages forcés que le tour n'a pas lus (arrêt, erreur) : l'appelant les remet en attente.
+    @discardableResult
+    func release(run: String) -> [String] {
         lock.lock()
         tokens = tokens.filter { $0.value.run != run }
+        let unread = (inbox.removeValue(forKey: run) ?? []).map(\.text)
         let gone = asks.filter { $0.run == run }
         asks.removeAll { $0.run == run }
         let replies = gone.compactMap { a -> ((String) -> Void)? in let r = a.reply; a.reply = nil; return r }
         lock.unlock()
         for r in replies { r("Tour terminé : commande refusée.") }
         if !gone.isEmpty { signal() }
+        return unread
     }
 
     // MARK: Côté page
@@ -623,6 +675,7 @@ final class AgentGuard {
 
     private func handle(_ c: NWConnection, request: String, body: Data) {
         let parts = request.components(separatedBy: " ")
+        if parts.count >= 2, parts[0] == "POST", parts[1].hasPrefix("/boite/") { return mail(c, token: String(parts[1].dropFirst("/boite/".count)), body: body) }
         guard parts.count >= 2, parts[0] == "POST", parts[1].hasPrefix("/garde/") else { return send(c, "Demande refusée.") }
         let token = String(parts[1].dropFirst("/garde/".count))
         lock.lock(); let owner = tokens[token]; let waiting = asks.filter { $0.run == owner?.run }.count; lock.unlock()

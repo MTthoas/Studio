@@ -43,6 +43,8 @@ final class ClaudeSessions {
         /// et `updated` bougent aussi pour des lignes techniques (titre, résumé…) ajoutées à de vieilles conversations.
         var active = ""
         var models = Set<String>(); var seen = Set<String>()
+        /// Messages forcés déjà montrés (identifiant du bloc du portier) : un même message relu deux fois n'en fait qu'un.
+        var forced = Set<String>()
         var tokIn = 0, tokOut = 0, tokCacheRead = 0, tokCacheWrite = 0, prompts = 0
         var tools: [String: Int] = [:]; var files: [String] = []
         /// Lignes ajoutées et retirées sur toute la session (voir `lineDelta`).
@@ -98,6 +100,7 @@ final class ClaudeSessions {
         if let b = e["gitBranch"] as? String, !b.isEmpty { st.branch = b }
         if let q = e["quotaLimits"] as? [String: Any] { st.quota = q }
         if st.cwd.isEmpty, let c = e["cwd"] as? String { st.cwd = c }
+        if forced(e, ts, into: st) { return }
         switch e["type"] as? String ?? "" {
         case "ai-title": if let t = e["aiTitle"] as? String { st.title = t }
         case "user":
@@ -183,6 +186,49 @@ final class ClaudeSessions {
         default: break
         }
     }
+    /// Message forcé remis pendant un tour (hooks d'AgentGuard) : Claude Code le consigne en contexte de hook (pièce jointe,
+    /// ligne meta, retour du hook Stop), pas en demande. Le bloc du portier (`<portier id="f-…">` … `</portier-message>`,
+    /// porter.ts) y est cherché et montré comme une demande de l'utilisateur, une fois par identifiant. Jamais dans une
+    /// sortie d'outil (un fichier lu qui contiendrait le marqueur) ni dans une réponse de l'agent.
+    private static let forcedOpen = "<portier id=\"", forcedClose = "</portier-message>"
+    private func forced(_ e: [String: Any], _ ts: String, into st: State) -> Bool {
+        let type = e["type"] as? String ?? ""
+        guard type != "assistant", (e["isSidechain"] as? Bool) != true else { return false }
+        var texts: [String] = []
+        if type == "user" {
+            guard let m = e["message"] as? [String: Any] else { return false }
+            if let c = m["content"] as? String { texts = [c] }
+            else if (e["isMeta"] as? Bool) == true, let blocks = m["content"] as? [[String: Any]] { texts = blocks.filter { $0["type"] as? String == "text" }.compactMap { $0["text"] as? String } }
+        } else {
+            func walk(_ x: Any, _ depth: Int) {
+                guard depth < 6, texts.count < 20 else { return }
+                if let t = x as? String { if t.contains(Self.forcedOpen) { texts.append(t) } }
+                else if let d = x as? [String: Any] { for v in d.values { walk(v, depth + 1) } }
+                else if let a = x as? [Any] { for v in a { walk(v, depth + 1) } }
+            }
+            walk(e, 0)
+        }
+        var hit = false
+        for t in texts {
+            var rest = Substring(t)
+            while let r = rest.range(of: Self.forcedOpen) {
+                hit = true
+                let block = rest[r.lowerBound...]
+                guard let end = block.range(of: Self.forcedClose) else { break }
+                let text = String(block[..<end.upperBound]); rest = block[end.upperBound...]
+                // Identifiant posé par porter.ts (« f-… ») : un gabarit lu dans du code (`${id}`) ne passe pas.
+                let id = String(text.dropFirst(Self.forcedOpen.count).prefix { $0 != "\"" })
+                guard id.hasPrefix("f-"), id.count < 40, id.allSatisfy({ $0.isLetter || $0.isNumber || $0 == "-" }), !st.forced.contains(id) else { continue }
+                st.forced.insert(id)
+                let pics = AgentImages.split(text)
+                st.prompts += 1; if !ts.isEmpty { st.active = ts }
+                push(st, Action(at: ts, kind: "prompt", text: clip(pics.text, 4000), images: pics.paths))
+                if !ts.isEmpty { st.log.append(Action(at: ts, kind: "prompt", text: clip(pics.text, 6000))) }
+            }
+        }
+        return hit
+    }
+
     private func push(_ st: State, _ a: Action) { st.actions.append(a); if st.actions.count > 120 { st.actions.removeFirst(st.actions.count - 120) } }
 
     /// Met à jour l'état d'une session en lisant seulement la fin ajoutée du fichier.
