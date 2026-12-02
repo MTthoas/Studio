@@ -409,6 +409,8 @@ export default {
   'Tes consignes': 'Your instructions',
   'Ajoutées à la fin, pour tous les agents de tous les projets : conventions, langue, style de code, ce qu’il ne faut jamais toucher.': 'Added at the end, for every agent in every project: conventions, language, code style, what must never be touched.',
   'Résumer le contexte à partir de': 'Summarise the context from',
+  'Plafond d’une lecture': 'Cap per read',
+  'Au-delà, une lecture de fichier rend son début et l’agent lit la suite par pages ; une sortie de commande est coupée à 3 caractères par token. Tout ce qui entre est relu à chaque appel d’outil. 0 : limites de Claude Code (25 000 tokens).': 'Beyond that, a file read returns its beginning and the agent reads the rest page by page; command output is cut at 3 characters per token. Everything that comes in is re-read on every tool call. 0: Claude Code limits (25,000 tokens).',
   'Au-delà, Claude Code résume la conversation au lieu de tout relire à chaque appel d’outil, même avec un modèle qui accepte un million de tokens. 0 : laisser Claude Code décider.': 'Beyond that, Claude Code summarises the conversation instead of re-reading everything on every tool call, even with a model that accepts a million tokens. 0: let Claude Code decide.',
   'Pas d’appels accessoires au modèle': 'No side calls to the model',
   'Coupe les appels de confort de Claude Code (textes d’attente, suggestions).': 'Turns off Claude Code’s comfort calls (waiting messages, suggestions).',
