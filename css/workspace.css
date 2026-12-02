@@ -214,3 +214,5 @@
 @media (prefers-reduced-motion: reduce) { .ss-new, .ss-fire { animation: none !important; } }
 .ss-msg.queued .ss-routed { color: var(--c-green); }
 .ss-msg.queued .ss-routed small { margin-left: 6px; padding: 0 5px; border-radius: 6px; background: rgba(127,127,127,.15); color: var(--text-3); font-size: .85em; }
+/* Modèle de la réponse (Espace agents) : compact, à côté du champ. */
+.aw-reply .aw-model { flex: none; max-width: 118px; height: 34px; padding: 0 6px; border: 1px solid var(--border-2); border-radius: 7px; background: var(--surface-2); color: var(--text-2); font: var(--t-1) var(--font); }

@@ -4,6 +4,8 @@
 // Partagé par l'onglet Claude Code (sessions.ts), l'Espace agents (workspace.ts) et le Salon (salon.ts).
 // S'y ajoutent l'agent « réveillé » dès l'envoi (`awake`, `active`, `move`) et la relecture accélérée (`hurry`).
 
+import { unwrap } from './porter.ts';
+
 export type EchoState = 'sending' | 'sent';
 /** `at` : heure d'envoi, affichée ; `seen` : dernier changement d'état, pour les délais. */
 export interface Echo { id: string; session: string; text: string; at: number; seen: number; state: EchoState; pics: number }
@@ -27,7 +29,8 @@ const SKEW = 90e3;
 const norm = (t: string): string => t.replace(/\s+/g, ' ').trim().toLowerCase();
 /** Même message : l'un contient le début de l'autre (le journal peut porter une consigne complétée par Studio). */
 function same(a: string, b: string): boolean {
-  const x = norm(a), y = norm(b); if (!x || !y) return false;
+  // Message forcé : le journal porte l'en-tête du portier et le préambule d'interruption, retirés avant de comparer.
+  const x = norm(unwrap(a).text), y = norm(unwrap(b).text); if (!x || !y) return false;
   // Un texte court (« Oui », « ok ») doit être identique : sinon il se retrouverait dans n'importe quelle demande.
   if (x.length < 24 || y.length < 24) return x === y;
   return x.includes(y.slice(0, 120)) || y.includes(x.slice(0, 120));

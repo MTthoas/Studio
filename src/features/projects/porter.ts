@@ -90,3 +90,52 @@ export async function route(p: RouteIn): Promise<Routed | null> {
   } catch { return end(c.summary); }
   return keep(p.session, { id, to: c.to, kind: c.kind, summary: c.summary, at: clock() });
 }
+
+// ---------- Messages forcés ----------
+// « Forcer » (Salon, ⇧⌘↵ ; « Intervenir » ailleurs) : le tour en cours est coupé (`interrupt`, Agents.swift) et Moka
+// reprend aussitôt avec ce message. Le portier le classe d'abord et l'emballe d'une consigne de reprise adaptée
+// (cap, question, consigne pour un sous-agent, remarque) ; le texte de l'utilisateur reste tel quel, sous l'en-tête.
+// Notes scellées : classement sans IA (mention seule), rien ne part vers un modèle.
+
+/** Nature du message, pour l'interface. */
+export const LABEL: Record<Kind, string> = { cap: 'changement de cap', consigne: 'consigne', question: 'question', fin: 'remarque' };
+
+/** Bloc du portier : `<portier id="f-…">` consignes `</portier>` message `</portier-message>`. Le Mac (Sessions.swift)
+ *  le cherche par ces marqueurs dans le journal, où Claude Code le consigne en contexte de hook, pas en demande. */
+const OPEN = '<portier', CLOSE = '</portier>', END = '</portier-message>';
+/** Préambule ajouté par le Mac à une reprise après interruption (Agents.swift, `cut`) : anciens messages forcés. */
+const CUT = "L'utilisateur a interrompu ton tour en cours pour intervenir.";
+
+// Le message arrive pendant le tour, sans le couper (hook d'AgentGuard) : l'agent finit proprement le geste en cours.
+const how: Record<Kind, (to: string) => string> = {
+  cap: () => "Changement de cap : il prime sur ce que tu faisais. Termine proprement le geste en cours (pas de fichier à moitié écrit), abandonne ce qui ne va plus dans ce sens, préviens au tableau d'équipe les sous-agents concernés, puis continue dans la nouvelle direction.",
+  consigne: to => `Consigne pour le sous-agent « ${to} » : si c'est toi, applique-la dès maintenant ; sinon transmets-la-lui (tableau d'équipe, ou dans sa prochaine consigne) et poursuis ton travail.`,
+  question: () => "Simple question : réponds-y en une ou deux phrases dans ton prochain message, sans t'arrêter ni rien changer d'autre à ton travail.",
+  fin: () => "Remarque sans urgence : tiens-en compte pour la suite et ton compte rendu, sans interrompre ce que tu fais.",
+};
+
+/** Bloc du portier pour un message forcé (pur, testable). */
+export function frame(text: string, c: { kind: Kind; to: string; summary: string }, id = `f-${Date.now().toString(36)}`): string {
+  return `${OPEN} id="${id}">\nMessage de l'utilisateur, remis par le portier pendant ton tour, sans l'interrompre. En bref : ${c.summary}\n${how[c.kind](c.to)}\n${CLOSE}\n\n${text}\n${END}`;
+}
+
+/** Classe et emballe un message forcé ; ne lève jamais (sans IA : classement par mention). `target` : sous-agent visé, qui peut le lire lui-même. */
+export async function force(p: { session: string; text: string; team: string[]; sealed?: boolean }): Promise<{ prompt: string; routed: Routed; target: string }> {
+  const text = p.text.trim();
+  const c = p.sealed ? fallback(text, p.team) : await classify(text, p.team);
+  const id = `f-${Date.now().toString(36)}${Math.random().toString(36).slice(2, 6)}`;
+  const routed = keep(p.session, { id, to: c.kind === 'fin' ? '' : c.to, kind: c.kind, summary: c.summary, at: clock() });
+  return { prompt: frame(text, c, id), routed, target: c.kind === 'consigne' ? c.to : '' };
+}
+
+/** Texte tel que l'utilisateur l'a écrit : sans le préambule d'interruption du Mac ni le bloc du portier. */
+export function unwrap(t: string): { text: string; forced: boolean } {
+  let s = t, forced = false;
+  if (s.startsWith(CUT)) { const i = s.indexOf('\n\n'); if (i > 0) { s = s.slice(i + 2); forced = true; } }
+  if (s.startsWith(OPEN + '>') || s.startsWith(OPEN + ' id="')) {
+    const j = s.indexOf(CLOSE);
+    if (j > 0) { s = s.slice(j + CLOSE.length).replace(/^\s+/, ''); forced = true; }
+  }
+  if (forced && s.endsWith(END)) s = s.slice(0, -END.length).replace(/\s+$/, '');
+  return { text: s, forced };
+}

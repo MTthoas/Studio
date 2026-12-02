@@ -637,7 +637,7 @@ function itemsOf(d: Detail, crew: Crew, board: BoardMsg[]): { items: Item[]; ask
   const spoken: string[] = [];
   d.actions.forEach((a, i) => {
     const at = ms(a.at);
-    if (a.kind === 'prompt') { add(at, 'me', msgHTML(crew.me, at, plain(a.text) + attach.galleryHTML(a.images)), 'me'); return; }
+    if (a.kind === 'prompt') { const u = porter.unwrap(a.text); add(at, 'me', msgHTML(crew.me, at, plain(u.text) + attach.galleryHTML(a.images), u.forced ? { tag: `${icon('bolt')}forcé` } : {}), 'me'); return; }
     if (a.kind === 'compact') { add(at, 'compact', noteHTML('Contexte plein : conversation résumée', at)); return; }
     if (a.kind === 'tool:Agent' || a.kind === 'tool:Task') {
       // Passation : « Moka a confié … à Filou » ; la consigne complète se déplie. Le n-ième envoi d'un rôle est le n-ième agent de ce rôle.
@@ -755,7 +755,7 @@ function planHTML(t: Thread, d: Detail, crew: Crew): string {
 /** Messages partis d'ici que le Mac n'a pas encore rendus (`known` : textes déjà présents dans la conversation). */
 function pending(id: string, known: { text: string; at?: string }[], crew: Crew): Block[] {
   // Un message rendu par le Mac n'en solde qu'un, et jamais un envoi plus récent que lui (« Oui, vas-y » deux fois de suite).
-  const ks = known.map(x => ({ n: norm(x.text), at: ms(x.at), used: false }));
+  const ks = known.map(x => ({ n: norm(porter.unwrap(x.text).text), at: ms(x.at), used: false }));
   const list = (pend.get(id) ?? []).filter(x => {
     if (Date.now() - x.at >= PEND_TTL) return false;
     const t = norm(x.text), k = ks.find(y => !y.used && y.n === t && (!y.at || y.at >= x.at - 15e3));
@@ -1090,7 +1090,7 @@ function playOf(t: Thread | undefined, d: Detail | undefined, crew: Crew, ask: b
 }
 function openPlay(): void {
   if (!playGet || play.isOpen()) return;
-  play.open(playGet(), { send: (x, free) => { if (!root || !p || busy || curId().startsWith('run:')) return false; void send(x, free); return true; }, select, closed: () => { if (root?.isConnected) paint(); } });
+  play.open(playGet(), { send: (x, free) => { if (!root || !p || busy || curId().startsWith('run:')) return false; void send(x, false, free); return true; }, select, closed: () => { if (root?.isConnected) paint(); } });
   paint();
 }
 /** Sous les membres de l'onglet Team : ce que chacun a fait en dernier et ce que le portier a transmis, du plus récent au plus ancien. */
@@ -1390,7 +1390,9 @@ function paint(): void {
     if (form.classList.contains('on-server') !== far) { form.classList.toggle('on-server', far); attach.sync(form); }
   }
   showAuto(); ready();
-  const hint = need('[data-sl-hint]', root), ht = !isNew && cur?.group === 'work' ? 'Ton message part en attente : l’agent le lit à la fin de son tour.' : '';
+  const busyNow = !isNew && cur?.group === 'work' && !isCodex(cur) && !cur.id.startsWith('run:'), fb = root.querySelector<HTMLElement>('[data-sl-force]');
+  if (fb && fb.hidden === busyNow) fb.hidden = !busyNow;
+  const hint = need('[data-sl-hint]', root), ht = busyNow ? 'Ton message attend la fin de son tour. « Forcer » (⇧⌘↵) : le portier le lui glisse pendant son tour, sans le couper.' : '';
   if (hint.textContent !== tr(ht)) hint.textContent = ht;
 }
 
@@ -1436,8 +1438,8 @@ function fly(form: HTMLElement, ta: HTMLTextAreaElement, text: string, btn: HTML
   const end = (): void => g.remove();
   g.animate([{ opacity: 1, translate: '0 0', scale: '1' }, { opacity: .9, translate: '0 -18px', scale: '.98', offset: .35 }, { opacity: 0, translate: '0 -64px', scale: '.94' }], { duration: 460, easing: ease }).finished.then(end, end);
 }
-/** `quick` : texte venu d'un bouton ou du bureau en plein écran ; `free` : c'est une consigne tapée (notes citées, modèle résolu). */
-async function send(quick = '', free = false): Promise<void> {
+/** `quick` : texte venu d'un bouton ou du bureau en plein écran ; `forced` : coupe le tour en cours ; `free` : c'est une consigne tapée (notes citées, modèle résolu). */
+async function send(quick = '', forced = false, free = false): Promise<void> {
   if (!root || !p || busy) return;
   const form = need<HTMLFormElement>('.sl-comp', root), n = quick ? 0 : attach.count(form);
   if (n) { const why = attach.blocked(form); if (why) { toast(why); return; } }
@@ -1476,7 +1478,18 @@ async function send(quick = '', free = false): Promise<void> {
         // Toujours sur ce projet et sur « nouveau fil » : le fil créé prend la place sans fondu ni rejouer le message.
         if (shown === key) shown = `${pid}/${nid}`;
       }
-    } else { ok = await reply({ project: pid, session: id }, sent, false, images, tune, sealed); if (ok) mine.sent = true; }
+    } else {
+      // Forcé pendant que l'agent travaille : le portier classe le message et l'emballe de consignes, le Mac le remet
+      // pendant le tour, sans le couper (`inject`, voir AgentGuard). Agent au repos : envoi normal.
+      const cut = forced && S.pid === pid && threads().find(x => x.id === id)?.group === 'work';
+      let prompt = sent, how: false | { target: string } = false;
+      if (cut) {
+        const t = saved.team(pid), f = await porter.force({ session: id, text: sent, team: t.on ? t.members.map(m => m.name) : [], sealed: !!sealed });
+        prompt = f.prompt; how = { target: f.target };
+        toast(`Portier : ${f.target ? `pour ${f.target}` : `remis à ${alias('Moka')}`} pendant son tour, sans le couper (${porter.LABEL[f.routed.kind]})`);
+      }
+      ok = await reply({ project: pid, session: id }, prompt, how, images, tune, sealed); if (ok) mine.sent = true;
+    }
   } finally {
     if (!id) { busy = false; btn.disabled = false; opening = null; }
     if (pics) { if (ok) attach.release(pics); else { attach.putBack(pics); ready(); } }
@@ -1558,6 +1571,7 @@ function bind(r: HTMLElement): void {
     }
     if (act === 'unprof') { closeProf(); return; }
     if (act === 'routes') { routesMenu(t); return; }
+    if (act === 'force') { void send('', true); return; }
     // Onglets de la colonne de droite ; « agrandir » la pose par-dessus la discussion.
     if (act === 'ctab') { const v = t.dataset.v; colTab = asTab(v); keepTab(); if (colTab === 'team') wide = false; showCol(r); paint(); return; }
     if (act === 'wide') { wide = !wide; paint(); return; }
@@ -1671,6 +1685,8 @@ function bind(r: HTMLElement): void {
     if (p && pub.key(e, p)) return; // carte de publication : ⌘⏎, Échap, et Entrée qui n'envoie pas de message
     if (e.key === 'Escape' && (prof || r.classList.contains('sl-now-open'))) { e.preventDefault(); closeProf(); r.classList.remove('sl-now-open'); paint(); return; }
     if (target(e) instanceof HTMLTextAreaElement && e.key === 'Enter' && !e.shiftKey && !e.isComposing) { e.preventDefault(); void send(); }
+    // ⇧⌘↵ : message forcé (le tour en cours est coupé, le portier le remet à l'agent tout de suite).
+    if (target(e) instanceof HTMLTextAreaElement && e.key === 'Enter' && e.shiftKey && (e.metaKey || e.ctrlKey) && !e.isComposing) { e.preventDefault(); void send('', true); }
     // ↑ dans un champ vide : reprend le dernier message envoyé dans ce fil, pour le corriger ou le renvoyer.
     const ta0 = target(e);
     if (ta0 instanceof HTMLTextAreaElement && e.key === 'ArrowUp' && !ta0.value && !e.altKey) {
@@ -1798,7 +1814,7 @@ export function mount(box: HTMLElement, proj: Project, o: { openTech: (session: 
   box.innerHTML = `<aside class="sl-side" aria-label="Fils du projet"><div class="sl-side-h"><button type="button" class="sl-proj" data-pj="proj-menu" data-sl-projbtn aria-haspopup="menu" title="Changer de projet">${projIcons.tile(proj)}<span>${esc(proj.name)}</span>${icon('chevron')}</button><span class="sl-n" data-sl-n title="Fils"></span></div><div class="sl-scope" data-sl-scope role="toolbar" aria-label="Filtrer par projet"></div><button type="button" class="sl-add" data-sl="new" title="Nouveau fil (⌥N)"><i aria-hidden="true">${icon('plus')}</i><span>Nouveau fil</span></button><label class="sl-q">${icon('search')}<input type="search" data-sl-q placeholder="Chercher un fil…" aria-label="Chercher un fil" value="${esc(query)}"><kbd aria-hidden="true">/</kbd></label><div class="sl-filt" data-sl-filt role="toolbar" aria-label="Filtrer les fils"></div><div class="sl-list" data-sl-list></div><div class="sl-side-cons" data-sl-cons></div></aside>
     <section class="sl-center"><header class="sl-top">${o.bar ?? ''}<button type="button" class="sl-proj sl-proj-mini" data-pj="proj-menu" data-sl-projbtn aria-haspopup="menu" title="Changer de projet" aria-label="Changer de projet">${projIcons.tile(proj)}</button><div class="sl-head" data-sl-head></div><div class="sl-modes" data-sl-modes role="group" aria-label="Affichage"></div></header><i class="sl-live" data-sl-live aria-hidden="true"></i><div class="sl-feed" data-sl-feed role="log" aria-live="polite" aria-label="Discussion"></div><button type="button" class="sl-down" data-sl="down" data-sl-down hidden>Nouveaux messages ${icon('chevron')}</button>
       <form class="sl-comp" autocomplete="off"><div class="sl-drop" aria-hidden="true">${icon('upload')}<span>Dépose tes images ici</span></div><textarea rows="1" aria-label="Ton message" placeholder="Dis à l’équipe ce que tu veux faire…"></textarea>${attach.stripHTML()}
-        <div class="sl-comp-row"><label class="sl-mode" data-sl-mode hidden><select name="mode" aria-label="Mode"><option value="edit">Modifier</option><option value="read">Analyser</option></select></label><select name="machine" class="sl-machine" aria-label="Où travailler" title="Où l’équipe travaille : sur ce Mac, ou sur un serveur du projet, dans une copie isolée du dépôt distant" hidden></select><select name="model" aria-label="Modèle" title="Modèle de l’agent principal. Auto : le plus économe qui suffit au message">${models(tuneFor('').model)}</select><select name="effort" aria-label="Niveau d’effort" title="Plus l’effort est élevé, plus l’agent réfléchit, et plus il consomme">${EFFORTS.map(([v, l]) => `<option value="${v}">${esc(l)}</option>`).join('')}</select><button type="button" class="sl-auto" data-sl="routes" data-sl-auto hidden></button><span class="sl-hint" data-sl-hint></span><span class="sl-keys" aria-hidden="true"><span><kbd>↵</kbd> <span>envoyer</span></span><span><kbd>@</kbd> <span>agent</span></span><span><kbd>[[</kbd> <span>note</span></span><span><kbd>/</kbd> <span>commande</span></span></span>${attach.buttonHTML()}<button type="submit" class="btn btn-primary sl-send" data-sl-send><svg class="ic" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 19V5M6 11l6-6 6 6"/></svg><span>Envoyer</span></button></div></form><p class="sl-codex" data-sl-codex hidden>${icon('terminal')}<span>Conversation Codex : reprends-la dans le Terminal ou dans l’app Codex.</span></p></section>
+        <div class="sl-comp-row"><label class="sl-mode" data-sl-mode hidden><select name="mode" aria-label="Mode"><option value="edit">Modifier</option><option value="read">Analyser</option></select></label><select name="machine" class="sl-machine" aria-label="Où travailler" title="Où l’équipe travaille : sur ce Mac, ou sur un serveur du projet, dans une copie isolée du dépôt distant" hidden></select><select name="model" aria-label="Modèle" title="Modèle de l’agent principal. Auto : le plus économe qui suffit au message">${models(tuneFor('').model)}</select><select name="effort" aria-label="Niveau d’effort" title="Plus l’effort est élevé, plus l’agent réfléchit, et plus il consomme">${EFFORTS.map(([v, l]) => `<option value="${v}">${esc(l)}</option>`).join('')}</select><button type="button" class="sl-auto" data-sl="routes" data-sl-auto hidden></button><span class="sl-hint" data-sl-hint></span><span class="sl-keys" aria-hidden="true"><span><kbd>↵</kbd> <span>envoyer</span></span><span><kbd>@</kbd> <span>agent</span></span><span><kbd>[[</kbd> <span>note</span></span><span><kbd>/</kbd> <span>commande</span></span></span>${attach.buttonHTML()}<button type="button" class="btn sl-force" data-sl="force" data-sl-force hidden title="Couper le tour en cours : le portier remet ton message à l’agent tout de suite (⇧⌘↵)">${icon('bolt')}<span>Forcer</span></button><button type="submit" class="btn btn-primary sl-send" data-sl-send><svg class="ic" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 19V5M6 11l6-6 6 6"/></svg><span>Envoyer</span></button></div></form><p class="sl-codex" data-sl-codex hidden>${icon('terminal')}<span>Conversation Codex : reprends-la dans le Terminal ou dans l’app Codex.</span></p></section>
     <aside class="sl-now" data-sl-now aria-label="En ce moment"><div class="sl-colgrip" data-sl-colgrip role="separator" aria-orientation="vertical" aria-label="Largeur de la colonne" title="Glisser pour régler la largeur · double-clic : par défaut" tabindex="0"></div><nav class="sl-ctabs" data-sl-ctabs></nav><div class="sl-ccol" data-sl-ccol><div class="sl-office" data-sl-office hidden></div><div class="sl-cteam" data-sl-team></div></div><div class="sl-design" data-sl-design hidden></div></aside><div class="sl-prof" data-sl-prof role="dialog" aria-label="Fiche de l’agent" hidden></div>
     <section class="sl-grid" data-sl-grid><header class="sl-top">${o.bar ?? ''}<div class="sl-head"><b>Salon</b></div><div class="sl-modes" data-sl-modes role="group" aria-label="Affichage"></div></header><div class="sl-gridbox" data-sl-gridbox></div></section>`;
   box.classList.add('sl-box', 'sl-solo');
