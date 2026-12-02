@@ -1376,7 +1376,8 @@ enum AgentTuning {
         "economy": """
             Le contexte est relu à chaque tour : Grep ou Glob avant de lire, puis seulement la partie utile des gros fichiers (offset, limit) ; ne relis \
             pas un fichier déjà lu ou modifié ; borne les sorties de commandes (head, tail, grep) ; groupe les appels indépendants ; ignore node_modules, \
-            dist, build, fichiers générés, verrous de dépendances et .claude/worktrees/. Pas de commentaire entre les étapes ni de code recopié dans le compte rendu.
+            dist, build, fichiers générés, verrous de dépendances et .claude/worktrees/ ; jamais de cat d'un fichier entier ni d'allow_large (sed -n ou \
+            Read avec offset, limit). Pas de commentaire entre les étapes ni de code recopié dans le compte rendu.
             """,
         // Demande du 30 nov. 2026 : rien ne se clone ni ne se télécharge sans un audit de sécurité montré d'abord dans le Salon.
         "security": """
@@ -1397,6 +1398,10 @@ enum AgentTuning {
         // Le contexte est résumé dès ce nombre de tokens, même avec un modèle qui en accepte un million : une longue
         // conversation ne fait pas relire des centaines de milliers de tokens à chaque appel d'outil. 0 : réglage de Claude Code.
         "compactWindow": compactDefault,
+        // Plafond d'une lecture : un Read sans offset/limit rendait jusqu'à 25 000 tokens (un gros fichier source entier),
+        // relus ensuite à chaque appel d'outil. Au-delà, Claude Code rend le début et dit comment lire la suite.
+        // La sortie d'une commande suit, à 3 caractères par token. 0 : limites de Claude Code (25 000 tokens, 30 000 caractères).
+        "readTokens": readDefault,
         // Pas d'appels au modèle pour l'accessoire (textes d'attente, suggestions).
         "lean": true,
     ]
@@ -1407,6 +1412,8 @@ enum AgentTuning {
         (saved[key] as? String ?? defaults[key] as? String ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
     }
     static let compactDefault = 150_000
+    static let readDefault = 6_000
+    static var readTokens: Int { saved["readTokens"] as? Int ?? readDefault }
     static var compactWindow: Int { saved["compactWindow"] as? Int ?? compactDefault }
     static var lean: Bool { saved["lean"] as? Bool ?? true }
 
@@ -1425,6 +1432,10 @@ enum AgentTuning {
         var e = ["DISABLE_TELEMETRY": "1", "DISABLE_ERROR_REPORTING": "1", "DISABLE_BUG_COMMAND": "1"]
         if compactWindow > 0 { e["CLAUDE_CODE_AUTO_COMPACT_WINDOW"] = String(compactWindow) }
         if lean { e["DISABLE_NON_ESSENTIAL_MODEL_CALLS"] = "1" }
+        if readTokens > 0 {
+            e["CLAUDE_CODE_FILE_READ_MAX_OUTPUT_TOKENS"] = String(readTokens)
+            e["BASH_MAX_OUTPUT_LENGTH"] = String(min(150_000, readTokens * 3))
+        }
         return e
     }
 
@@ -1434,9 +1445,11 @@ enum AgentTuning {
         for k in textKeys { values[k] = saved[k] as? String ?? defaults[k] as? String ?? "" }
         values["compactWindow"] = compactWindow
         values["lean"] = lean
+        values["readTokens"] = readTokens
         var changed = textKeys.filter { (values[$0] as? String) != (defaults[$0] as? String) }
         if compactWindow != compactDefault { changed.append("compactWindow") }
         if !lean { changed.append("lean") }
+        if readTokens != readDefault { changed.append("readTokens") }
         return ["ok": true, "values": values, "defaults": defaults, "changed": changed]
     }
 
@@ -1450,6 +1463,9 @@ enum AgentTuning {
             } else if k == "compactWindow" {
                 // 0 : laisser Claude Code décider ; sinon borné, pour qu'une faute de frappe ne résume pas tout à chaque tour.
                 if let n = (v as? NSNumber)?.intValue { s[k] = n <= 0 ? 0 : min(2_000_000, max(50_000, n)) }
+            } else if k == "readTokens" {
+                // 0 : limites de Claude Code ; sinon assez pour une page utile de fichier.
+                if let n = (v as? NSNumber)?.intValue { s[k] = n <= 0 ? 0 : min(25_000, max(2_000, n)) }
             } else if k == "lean" {
                 if let b = v as? Bool { s[k] = b }
             }

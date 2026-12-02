@@ -27,6 +27,7 @@ const AGENT_ITEMS: Omit<Field, 'value' | 'changed'>[] = [
   { key: 'behavior', kind: 'text', label: 'Façon de travailler', hint: 'Quand agir seul, quand discuter, et la forme du compte rendu.' },
   { key: 'extra', kind: 'text', label: 'Tes consignes', hint: 'Ajoutées à la fin, pour tous les agents de tous les projets : conventions, langue, style de code, ce qu’il ne faut jamais toucher.' },
   { key: 'compactWindow', kind: 'num', label: 'Résumer le contexte à partir de', hint: 'Au-delà, Claude Code résume la conversation au lieu de tout relire à chaque appel d’outil, même avec un modèle qui accepte un million de tokens. 0 : laisser Claude Code décider.', min: 0, max: 2000000, step: 50000, unit: 'tokens' },
+  { key: 'readTokens', kind: 'num', label: 'Plafond d’une lecture', hint: 'Au-delà, une lecture de fichier rend son début et l’agent lit la suite par pages ; une sortie de commande est coupée à 3 caractères par token. Tout ce qui entre est relu à chaque appel d’outil. 0 : limites de Claude Code (25 000 tokens).', min: 0, max: 25000, step: 1000, unit: 'tokens' },
   { key: 'lean', kind: 'bool', label: 'Pas d’appels accessoires au modèle', hint: 'Coupe les appels de confort de Claude Code (textes d’attente, suggestions).' },
 ];
 const AGENT_PROMPT = ['intro', 'edit', 'context', 'contextEdit', 'economy', 'security', 'behavior', 'extra'];

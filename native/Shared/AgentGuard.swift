@@ -487,7 +487,7 @@ final class AgentGuard {
 
     /// Réglages passés à Claude Code (`--settings`) pour un tour : le hook qui soumet chaque commande à ce garde (`bash`),
     /// et la boîte aux lettres des messages forcés (hooks PostToolUse et Stop, voir `post`).
-    /// Sans serveur possible, le hook refuse toute commande : jamais de terminal sans garde (sans terminal : pas de réglages, nil).
+    /// Sans serveur possible, le hook refuse toute commande : jamais de terminal sans garde. Toujours : le refus d'allow_large sur Read.
     /// `roots` : les dossiers où l'agent supprime sans confirmation (sa copie, celles des autres dépôts) ; vide = partout.
     func settings(run: String, project: String, roots: [String] = [], bubble: Bool = false, bash: Bool = true) -> String? {
         var command = "echo 'Studio : garde indisponible, commande refusée.' >&2; exit 2"
@@ -502,8 +502,13 @@ final class AgentGuard {
             let mail: [String: Any] = ["type": "command", "command": box, "timeout": 10]
             hooks["PostToolUse"] = [["matcher": "*", "hooks": [mail]]]
             hooks["Stop"] = [["hooks": [mail]]]
-        } else if !bash { return nil }
-        if bash { hooks["PreToolUse"] = [["matcher": "Bash", "hooks": [["type": "command", "command": command, "timeout": 600]]]] }
+        }
+        // Read avec allow_large passe outre le plafond d'une lecture (AgentTuning.readTokens) : refusé, sans serveur
+        // (le hook lit l'appel sur son entrée standard). L'agent relit alors par pages ou cherche avec Grep.
+        let large = "/usr/bin/grep -Eq '\"allow_large\"[[:space:]]*:[[:space:]]*true' && { echo 'Studio : allow_large refusé, lis par pages (offset, limit) ou cherche avec Grep.' >&2; exit 2; }; exit 0"
+        var pre: [[String: Any]] = [["matcher": "Read", "hooks": [["type": "command", "command": large, "timeout": 10]]]]
+        if bash { pre.append(["matcher": "Bash", "hooks": [["type": "command", "command": command, "timeout": 600]]]) }
+        hooks["PreToolUse"] = pre
         guard let data = try? JSONSerialization.data(withJSONObject: ["hooks": hooks]) else { return nil }
         return String(data: data, encoding: .utf8)
     }
