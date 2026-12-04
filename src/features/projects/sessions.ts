@@ -27,6 +27,7 @@ import * as subagents from './subagents.ts';
 import { diffHTML, hasDiff } from './team.ts';
 import * as noteseal from '../../integrations/noteseal.ts';
 import * as infra from './infra.ts';
+import { vpsOnly } from './monitor.ts';
 import * as porter from './porter.ts';
 import { t as tr } from '../../ui/i18n.ts';
 import type { Project } from './model.ts';
@@ -525,8 +526,9 @@ export function keepMachine(pid: string, v: string): void {
 }
 const machineValue = (s: infra.ServerItem): string => s.id ? `server:${s.id}` : 'server';
 export function machineOptions(p: Project): string {
-  const list = infra.knownServers(p.id), want = lastMachine(p.id), sel = list.some(s => machineValue(s) === want) ? want : 'mac';
-  return `<option value="mac"${sel === 'mac' ? ' selected' : ''}>Sur le Mac</option>`
+  const list = infra.knownServers(p.id), want = lastMachine(p.id), only = list.length > 0 && vpsOnly(p.id);
+  const sel = list.some(s => machineValue(s) === want) ? want : only ? machineValue(list[0]) : 'mac';
+  return (only ? '' : `<option value="mac"${sel === 'mac' ? ' selected' : ''}>Sur le Mac</option>`)
     + list.map(s => `<option value="${esc(machineValue(s))}"${machineValue(s) === sel ? ' selected' : ''}>Sur ${esc(s.name || s.dest || s.host)}</option>`).join('');
 }
 /** Choix de machine d'un nouvel agent : caché tant que le projet n'a aucun serveur (rempli ensuite par `fillMachines`). */

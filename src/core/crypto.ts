@@ -40,6 +40,17 @@ export async function hkdfBytes(secret: Bytes, info: string, len = 32): Promise<
   return new Uint8Array(await crypto.subtle.deriveBits({ name: 'HKDF', hash: 'SHA-256', salt: new Uint8Array(32), info: enc.encode(info) }, base, len * 8));
 }
 
+// Échange de clés éphémère (ECDH P-256) : la clé privée ne quitte jamais la mémoire, seule la publique voyage.
+export async function ecdhNew(): Promise<{ priv: CryptoKey; pub: string }> {
+  const pair = await crypto.subtle.generateKey({ name: 'ECDH', namedCurve: 'P-256' }, false, ['deriveBits']);
+  return { priv: pair.privateKey, pub: b64url(await crypto.subtle.exportKey('raw', pair.publicKey)) };
+}
+export async function ecdhBits(priv: CryptoKey, peerPub: string): Promise<Bytes> {
+  const pub = await crypto.subtle.importKey('raw', unb64url(peerPub), { name: 'ECDH', namedCurve: 'P-256' }, false, []);
+  return new Uint8Array(await crypto.subtle.deriveBits({ name: 'ECDH', public: pub }, priv, 256));
+}
+export const concat = (a: Uint8Array, b: Uint8Array): Bytes => { const o = new Uint8Array(a.length + b.length); o.set(a); o.set(b, a.length); return o; };
+
 export async function encrypt(key: CryptoKey, text: string | Bytes): Promise<Box> {
   const iv = random(12);
   const ct = await crypto.subtle.encrypt({ name: 'AES-GCM', iv }, key, typeof text === 'string' ? enc.encode(text) : text);

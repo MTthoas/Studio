@@ -922,3 +922,29 @@ button.sl-auto:active { scale: var(--mo-press); }
 /* « Forcer » : coupe le tour en cours, visible seulement quand l'agent du fil travaille. */
 .sl-force { display: inline-flex; align-items: center; gap: 5px; padding-inline: 9px 11px; border-radius: 9px; }
 .sl-force .ic { width: 13px; height: 13px; }
+
+/* Onglet Serveur de la colonne : monitoring en direct (monitor.ts). */
+.sl-mon { flex: 1; min-height: 0; overflow: auto; padding: 12px 14px; display: flex; flex-direction: column; gap: 12px; animation: sl-fade var(--mo-d4) var(--mo-out); }
+.sl-mon[hidden] { display: none; }
+.mn-top { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 8px; }
+.mn-top b { display: inline-flex; align-items: center; gap: 6px; }
+.mn-live { margin-left: 8px; font-size: 11px; color: var(--muted, #888); }
+.mn-live.on { color: #2f9e5b; }
+.mn-live.on::before { content: ''; display: inline-block; width: 6px; height: 6px; margin-right: 5px; border-radius: 50%; background: currentColor; }
+.mn-only { display: inline-flex; align-items: center; gap: 6px; font-size: 12px; cursor: pointer; }
+.mn-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(150px, 1fr)); gap: 10px; }
+.mn-tile, .mn-disk { padding: 10px 12px; border: 1px solid var(--line, rgba(128,128,128,.25)); border-radius: 10px; display: flex; flex-direction: column; gap: 6px; }
+.mn-h { display: flex; justify-content: space-between; align-items: baseline; font-size: 12px; }
+.mn-h strong { font-size: 15px; font-variant-numeric: tabular-nums; }
+.mn-tile em, .mn-disk em { font-size: 11px; font-style: normal; color: var(--muted, #888); }
+.mn-svg { width: 100%; height: 38px; color: var(--accent, #4c8dff); }
+.mn-tile.warm .mn-svg, .mn-tile.warm strong { color: #d98a1f; }
+.mn-tile.hot .mn-svg, .mn-tile.hot strong { color: #d64545; }
+.mn-bar { height: 6px; border-radius: 3px; background: rgba(128,128,128,.2); overflow: hidden; }
+.mn-bar i { display: block; height: 100%; background: var(--accent, #4c8dff); }
+.mn-bar.hot i { background: #d64545; }
+.mn-proc { width: 100%; border-collapse: collapse; font-size: 12px; font-variant-numeric: tabular-nums; }
+.mn-proc th, .mn-proc td { text-align: right; padding: 4px 6px; }
+.mn-proc th:first-child, .mn-proc td:first-child { text-align: left; width: 55%; max-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.mn-err { color: #d64545; font-size: 12px; margin: 0; }
+.mn-wait { color: var(--muted, #888); font-size: 12px; margin: 0; }

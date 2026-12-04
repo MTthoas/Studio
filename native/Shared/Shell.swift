@@ -510,6 +510,11 @@ final class ShellCoordinator: NSObject, WKNavigationDelegate, WKUIDelegate, WKDo
         case "download": Updater.shared.download(done: send)
         case "discard": Updater.shared.discard(done: send)
         case "install": Updater.shared.install(done: send)
+        // Compilation et installation de l'app iPhone depuis le clone du dépôt (IPhoneBuild.swift).
+        case "iphone-info": send(IPhoneBuild.shared.info())
+        case "iphone-pick": IPhoneBuild.shared.pick(done: send)
+        case "iphone-start": send(IPhoneBuild.shared.start())
+        case "iphone-stop": send(IPhoneBuild.shared.stop())
         default: send(["ok": false, "message": "Action inconnue."])
         }
         #else

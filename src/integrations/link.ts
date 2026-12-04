@@ -4,6 +4,9 @@
 //    universel d'Apple, ou saisie). Il ne transite par aucun réseau.
 // 2. De ce secret on dérive : une clé AES-GCM, et un nom de canal imprévisible sur un relais
 //    public (ntfy.sh). Le relais ne voit que des messages chiffrés et non stockés.
+//    Le « hello » ne porte qu'une clé publique ECDH éphémère (nouvelle à chaque connexion au relais) ; de l'ECDH et du
+//    secret on tire une clé de session (offres et réponses : confidentialité persistante) et un code de vérification
+//    à 6 chiffres que l'invitant doit valider (`approve`) avant tout échange. `forget` envoie « bye » : l'autre se délie.
 // 3. Par ce canal, les deux appareils échangent une offre WebRTC chiffrée. L'empreinte DTLS
 //    voyage dans le message chiffré : le relais ne peut pas s'interposer.
 // 4. Les notes passent ensuite en direct d'appareil à appareil (canal de données WebRTC chiffré),
@@ -17,22 +20,25 @@ import { errMsg } from '../ui/kit.ts';
 import type { Note } from '../types.ts';
 
 /** Appareil lié (gardé chiffré dans le coffre). */
-export interface Device { secret: string; id: string | null; name: string; pairedAt: number; lastSync: number; /** Sur ce Mac : cet appareil peut piloter Claude Code à distance. */ remote?: boolean }
+export interface Device { secret: string; id: string | null; name: string; pairedAt: number; lastSync: number; /** Cet appareil a créé l'invitation : il doit valider le code de vérification avant le premier échange. */ host?: boolean; /** Sur ce Mac : cet appareil peut piloter Claude Code à distance. */ remote?: boolean }
 export type LinkEvent =
   | { type: 'devices' }
   | { type: 'status'; secret: string; state: string }
   | { type: 'paired'; name: string }
   | { type: 'error'; message: string }
   | { type: 'synced'; name: string; sent: number; got: number }
-  | { type: 'remote'; name: string; what: string };
+  | { type: 'remote'; name: string; what: string }
+  | { type: 'verify'; secret: string; name: string; code: string; host: boolean }
+  | { type: 'revoked'; name: string };
 /** Message de signalisation, chiffré sur le relais. */
-interface Signal { t: 'hello' | 'offer' | 'answer'; re?: boolean; sdp?: string; oid?: string; from: string; name: string; ts: number }
+interface Signal { t: 'hello' | 'offer' | 'answer'; re?: boolean; /** Clé publique éphémère (ECDH) de l'émetteur, dans le « hello ». */ ek?: string; sdp?: string; oid?: string; from: string; name: string; ts: number }
 type Tombs = Record<string, number>;
 /** Message du canal direct entre appareils. */
 type Wire =
   | { t: 'manifest'; notes: { id: string; updated: number }[]; tombs?: Tombs }
   | { t: 'notes'; recs: Note[]; tombs?: Tombs }
   | { t: 'done'; sent: number }
+  | { t: 'bye' }
   | { t: 'part'; id: string; i: number; n: number; d: string }
   | { t: 'caps'; agents: boolean; name: string }
   | { t: 'rpc'; id: number; type: string; action: string; params: Record<string, unknown> }
@@ -118,7 +124,7 @@ const expired = (d: Device): boolean => !d.id && Date.now() - d.pairedAt > INVIT
 // Crée une invitation : le secret est enregistré tout de suite, l'autre appareil se présentera.
 export async function invite(): Promise<{ code: string; pretty: string; url: string }> {
   const code = b32(cr.random(16));
-  const dev: Device = { secret: code, id: null, name: 'En attente…', pairedAt: Date.now(), lastSync: 0 };
+  const dev: Device = { secret: code, id: null, name: 'En attente…', pairedAt: Date.now(), lastSync: 0, host: true };
   await saveDevices([...devices(), dev]);
   connect(dev);
   return { code, pretty: group(code), url: linkURL(code) };
@@ -130,7 +136,14 @@ export async function join(input: string): Promise<void> {
   await saveDevices([...devices(), dev]);
   connect(dev);
 }
-export async function forget(secret: string): Promise<void> {
+/** Valide le code de vérification d'un appareil qui se présente (côté invitation) : sans cela, aucun échange n'a lieu. */
+export async function approve(secret: string, code: string): Promise<void> { await peers.get(secret)?.approve(code); }
+/** Code de vérification en attente de validation sur cet appareil, s'il y en a un. */
+export const verifying = (secret: string): { name: string; code: string; host: boolean } | null => { const s = peers.get(secret); return s?.sas && s.verify ? { name: s.cand?.name ?? s.dev.name, code: s.sas, host: !!s.dev.host && !s.dev.id } : null; };
+/** Révoque un appareil : il est prévenu s'il est joignable (et se délie de son côté), et ses échanges s'arrêtent ici tout de suite. */
+export async function forget(secret: string, notify = true): Promise<void> {
+  const s = peers.get(secret);
+  if (notify && s?.dc?.readyState === 'open') { s.send({ t: 'bye' }); await new Promise(r => setTimeout(r, 300)); }
   peers.get(secret)?.close();
   await saveDevices(devices().filter(d => d.secret !== secret));
 }
@@ -156,6 +169,14 @@ class Session {
   calls: number[] = [];
   key!: CryptoKey;
   topic = '';
+  /** Clé éphémère de cette connexion au relais, clé publique de l'autre appareil, clé de session et code de vérification. */
+  eph: CryptoKey | null = null;
+  ek = '';
+  peerEk = '';
+  sk: CryptoKey | null = null;
+  sas = '';
+  verify = false;
+  cand: { id: string; name: string; code: string } | null = null;
   ws: WebSocket | null = null;
   pc: RTCPeerConnection | null = null;
   dc: RTCDataChannel | null = null;
@@ -166,17 +187,43 @@ class Session {
 
   async start(): Promise<void> {
     ({ key: this.key, topic: this.topic } = await keys(this.secret));
+    await this.fresh();
     this.listen();
+  }
+  /** Nouvelle paire ECDH éphémère : les offres et réponses WebRTC n'en dépendent que pour leur chiffrement (confidentialité persistante). */
+  async fresh(): Promise<void> {
+    const e = await cr.ecdhNew();
+    this.eph = e.priv; this.ek = e.pub; this.peerEk = ''; this.sk = null; this.sas = '';
+  }
+  /** Clé publique de l'autre appareil reçue : en dérive la clé de session et le code de vérification (6 chiffres). */
+  async setPeer(ek: string): Promise<void> {
+    if (!this.eph || ek === this.peerEk) return;
+    const mix = cr.concat(await cr.ecdhBits(this.eph, ek), unb32(this.secret));
+    this.sk = await cr.hkdfKey(mix, 'carnet/link/session');
+    const b = await cr.hkdfBytes(mix, 'carnet/link/sas', 4), n = ((b[0] ?? 0) << 24 | (b[1] ?? 0) << 16 | (b[2] ?? 0) << 8 | (b[3] ?? 0)) >>> 0, d = String(n % 1000000).padStart(6, '0');
+    this.peerEk = ek; this.sas = `${d.slice(0, 3)} ${d.slice(3)}`;
+  }
+  async approve(code: string): Promise<void> {
+    const c = this.cand;
+    if (!c || this.dev.id || c.code !== code || this.sas !== code) return;
+    this.cand = null; this.verify = false; this.dev.id = c.id; this.dev.name = c.name;
+    await updateDevice(this.secret, { id: c.id, name: c.name });
+    emit({ type: 'paired', name: c.name });
+    void this.signal({ t: 'hello' });
+    if (me().id < c.id) await this.offer();
   }
   listen(): void {
     if (this.closed) return;
     const ws = this.ws = new WebSocket(`wss://${RELAY}/${this.topic}/ws`);
-    ws.onopen = () => { this.set('en attente de l’autre appareil'); this.signal({ t: 'hello' }); };
+    ws.onopen = () => { this.set('en attente de l’autre appareil'); void this.fresh().then(() => this.signal({ t: 'hello' })); };
     ws.onmessage = (e: MessageEvent<string>) => this.onRelay(e.data).catch(err => console.warn('liaison', err));
     ws.onclose = () => { if (!this.closed && !document.hidden) setTimeout(() => this.listen(), 5000); };
   }
-  async signal(msg: Omit<Signal, 'from' | 'name' | 'ts'>): Promise<void> {
-    const m = me(), body = await cr.sealCompact(this.key, await cr.gzip(JSON.stringify({ ...msg, from: m.id, name: m.name, ts: Date.now() })));
+  /** `session` : scellé par la clé de session (offres et réponses) ; sinon par la clé d'appairage (« hello », qui ne porte que la clé publique éphémère). */
+  async signal(msg: Omit<Signal, 'from' | 'name' | 'ts'>, session = false): Promise<void> {
+    const key = session ? this.sk : this.key;
+    if (!key) return;
+    const m = me(), out = msg.t === 'hello' ? { ...msg, ek: this.ek } : msg, body = await cr.sealCompact(key, await cr.gzip(JSON.stringify({ ...out, from: m.id, name: m.name, ts: Date.now() })));
     await fetch(`https://${RELAY}/${this.topic}`, { method: 'POST', body, headers: { Cache: 'no', Firebase: 'no' }, credentials: 'omit', referrerPolicy: 'no-referrer' }).catch(() => {});
   }
   async onRelay(raw: string): Promise<void> {
@@ -184,18 +231,32 @@ class Session {
     if (ev.event !== 'message' || typeof ev.message !== 'string') return;
     let text = ev.message;
     if (ev.attachment?.url?.startsWith(`https://${RELAY}/`)) text = await (await fetch(ev.attachment.url, { credentials: 'omit' })).text();
-    let msg: Signal;
-    try { msg = JSON.parse(await cr.gunzip(await cr.openCompact(this.key, text.trim()))); } catch { return; } // pas pour nous
+    let msg: Signal, viaSk = false;
+    const open = async (k: CryptoKey): Promise<Signal> => JSON.parse(await cr.gunzip(await cr.openCompact(k, text.trim()))) as Signal;
+    try { msg = await open(this.key); } catch { // pas pour nous, ou scellé par la clé de session
+      if (!this.sk) return;
+      try { msg = await open(this.sk); viaSk = true; } catch { return; }
+    }
     const m = me();
     if (msg.from === m.id || Math.abs(Date.now() - msg.ts) > 5 * 60e3) return;
     // Une fois lié, l'appareil est figé : quiconque détiendrait aussi le code ne peut pas prendre sa place.
     if (this.dev.id && this.dev.id !== msg.from) return;
     if (!this.dev.id && expired(this.dev)) return;
+    // Le « hello » ne passe que par la clé d'appairage ; offre, réponse et adieu seulement par la clé de session (pas de repli).
+    if (msg.t === 'hello') { if (viaSk || !msg.ek) return; await this.setPeer(msg.ek); } else if (!viaSk) return;
+    const first = !this.dev.id;
+    if (first && msg.t !== 'hello') return;
+    if (first && this.dev.host) {
+      // Premier contact côté invitation : rien n'est échangé tant que l'utilisateur n'a pas validé le code affiché sur les deux appareils.
+      if (this.cand?.id !== msg.from || this.cand.code !== this.sas) { this.cand = { id: msg.from, name: msg.name, code: this.sas }; this.verify = true; emit({ type: 'verify', secret: this.secret, name: msg.name, code: this.sas, host: true }); }
+      if (!msg.re) void this.signal({ t: 'hello', re: true });
+      this.set('code à vérifier');
+      return;
+    }
     if (this.dev.id !== msg.from || this.dev.name !== msg.name) {
-      const first = !this.dev.id;
       this.dev.id = msg.from; this.dev.name = msg.name;
       await updateDevice(this.secret, { id: msg.from, name: msg.name });
-      if (first) emit({ type: 'paired', name: msg.name });
+      if (first) { emit({ type: 'paired', name: msg.name }); this.verify = true; emit({ type: 'verify', secret: this.secret, name: msg.name, code: this.sas, host: false }); }
     }
     const offerer = m.id < msg.from;
     if (msg.t === 'hello') {
@@ -209,7 +270,7 @@ class Session {
       await pc.setRemoteDescription({ type: 'offer', sdp: msg.sdp });
       await pc.setLocalDescription(await pc.createAnswer());
       await this.gathered();
-      void this.signal({ t: 'answer', sdp: pc.localDescription?.sdp ?? '', oid: msg.oid ?? '' });
+      void this.signal({ t: 'answer', sdp: pc.localDescription?.sdp ?? '', oid: msg.oid ?? '' }, true);
     } else if (msg.t === 'answer' && offerer && msg.oid === this.oid && this.pc?.signalingState === 'have-local-offer') {
       await this.pc.setRemoteDescription({ type: 'answer', sdp: msg.sdp });
     }
@@ -227,7 +288,7 @@ class Session {
     await pc.setLocalDescription(await pc.createOffer());
     await this.gathered();
     this.set('négociation');
-    void this.signal({ t: 'offer', sdp: pc.localDescription?.sdp ?? '', oid: this.oid });
+    void this.signal({ t: 'offer', sdp: pc.localDescription?.sdp ?? '', oid: this.oid }, true);
   }
   gathered(): Promise<void> {
     const pc = this.pc;
@@ -242,7 +303,7 @@ class Session {
   // --- Canal direct ---
   bind(dc: RTCDataChannel): void {
     this.dc = dc;
-    dc.onopen = () => { this.set('connecté'); this.stats = { sent: 0, got: 0 }; this.send({ t: 'manifest', notes: store.manifest(), tombs: store.tombs() }); this.announce(); };
+    dc.onopen = () => { this.verify = false; this.set('connecté'); this.stats = { sent: 0, got: 0 }; this.send({ t: 'manifest', notes: store.manifest(), tombs: store.tombs() }); this.announce(); };
     dc.onmessage = (e: MessageEvent<string>) => this.onData(e.data).catch(err => emit({ type: 'error', message: errMsg(err) }));
     dc.onclose = () => { if (this.dc === dc) { this.dc = null; this.set('en attente de l’autre appareil'); } };
   }
@@ -295,6 +356,7 @@ class Session {
       if (p.filter(x => x != null).length < msg.n) return;
       this.parts.delete(msg.id); msg = JSON.parse(p.join('')) as Wire;
     }
+    if (msg.t === 'bye') { emit({ type: 'revoked', name: this.dev.name }); await forget(this.secret, false); return; }
     if (msg.t === 'caps') { this.caps = { agents: !!msg.agents, name: String(msg.name || '') }; emit({ type: 'devices' }); return; }
     if (msg.t === 'rpc') { await this.onRpc(msg); return; }
     if (msg.t === 'rpc-res') { const done = pending.get(msg.id); if (done) { pending.delete(msg.id); done(msg.res); } return; }

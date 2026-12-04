@@ -50,7 +50,7 @@ Studio est un carnet de notes Markdown reliées entre elles, qui réunit aussi t
 | --- | --- | --- |
 | **Web** | Node.js ≥ 22.18 | `npm install && npm run serve` |
 | **Mac** | macOS 13+ (rien d'autre) | `curl -fsSL https://mtthoas.github.io/Studio/install.sh \| sh` dans le Terminal ([détails](#mac)) ; depuis les sources : `./native/build-mac.sh --install` (outils en ligne de commande d'Apple) |
-| **iPhone / iPad** | iOS 16+, Xcode avec la plateforme iOS | `./native/iphone.sh` |
+| **iPhone / iPad** | iOS 16+, Xcode avec la plateforme iOS | `./native/iphone.sh` ; sans Mac ni câble : [l'app web](https://mtthoas.github.io/Studio/app/) dans Safari → Partager → Sur l'écran d'accueil |
 
 ### Web
 
@@ -548,7 +548,7 @@ Sers le dossier `dist/` produit par `npm run build` (ou le contenu de `Studio-we
 
 Le dossier `site/` contient la page de présentation de Studio : des fichiers statiques, sans build, sans bibliothèque ni script extérieur, avec sa propre politique de sécurité (aucune requête sortante). Les polices sont servies depuis le dossier lui-même (`site/fonts/`, avec leur licence). `npm run site` le sert en local ; dans l'app Mac, l'onglet **Site** du projet le lance d'un clic.
 
-Il est publié sur **GitHub Pages** ([mtthoas.github.io/Studio](https://mtthoas.github.io/Studio/)) par [`.github/workflows/pages.yml`](.github/workflows/pages.yml) : chaque push sur `main` qui touche `site/` envoie le dossier tel quel (ou à la main : Actions → Site → Run workflow). À faire une seule fois dans le dépôt : Settings → Pages → Source « GitHub Actions ». Tous les chemins sont relatifs, le site fonctionne donc aussi dans un sous-dossier ou sur un autre hébergement statique.
+Il est publié sur **GitHub Pages** ([mtthoas.github.io/Studio](https://mtthoas.github.io/Studio/)) par [`.github/workflows/pages.yml`](.github/workflows/pages.yml), avec l'app web construite dans `app/` ([mtthoas.github.io/Studio/app](https://mtthoas.github.io/Studio/app/), installable sur iPhone depuis Safari) : chaque push sur `main` qui touche `site/` ou l'app envoie le dossier tel quel (ou à la main : Actions → Site → Run workflow). À faire une seule fois dans le dépôt : Settings → Pages → Source « GitHub Actions ». Tous les chemins sont relatifs, le site fonctionne donc aussi dans un sous-dossier ou sur un autre hébergement statique.
 
 ## Contribuer
 

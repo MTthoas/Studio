@@ -42,7 +42,8 @@ Lignes ≤ 300 car., mots-clés en tête. Champ, routage, fils, cache, bulles : 
 - Fils par urgence : `laneOf` (`ask`, `work`, `ready`, `done`) et `subLine` (action en cours, lue dans `S.detail`).
 - Plan de l'équipe dans le fil : `planHTML` (clé `plan`, sans chrono pour un agent au travail, sinon redessiné chaque seconde).
 - Colonne Équipe masquée par défaut (`TEAM_OFF` : `null` ou `'1'` = masquée, `'0'` = affichée) ; la consommation est en pied de `.sl-side` (`[data-sl-cons]`).
-- **Colonne à onglets** (28 nov. 2026, option C) : `colTab` = `'team'|'code'|'look'` (`studio.salon.colTab`, `keepTab`) ; `tabsHTML` peint `[data-sl-ctabs]` (onglets, pastilles d'équipe hors Team, bouton `data-sl="wide"`).
+- **Colonne à onglets** (28 nov. 2026, option C) : `colTab` = `'team'|'code'|'look'|'mon'` (`studio.salon.colTab`, `keepTab`) ; `tabsHTML` peint `[data-sl-ctabs]` (onglets, pastilles d'équipe hors Team, bouton `data-sl="wide"`).
+- Onglet « Serveur » (`mon`, seulement si le projet a un serveur) : `monitor.ts` interroge `agent server monitor` toutes les 3 s (Monitor.swift) et peint des courbes SVG (`.mn-`, fin de `salon.css`) ; case « Serveur uniquement » = `monitor.vpsOnly(pid)` (`studio.vpsOnly`), `machineOptions` retire alors « Sur le Mac ».
 - Onglets, suite : `[data-sl-team]` l'équipe, `[data-sl-design]` `design.paint(…, only)` avec `only` = `'code'|'look'`, peint seulement colonne visible (`teamShown`). `showCol(r)` ouvre la colonne (overlay `sl-now-open` sous 1100 px).
 - `wide` → `.sl-box.sl-wide` : colonne en absolu par-dessus la discussion (clic sur un fichier de l'arbre, Échap ferme). Largeur `--sl-rw` (`studio.salon.colw`, 300-720, poignée `.sl-colgrip`). Plus de volet Design au centre.
 - Tablette/téléphone : écran logique fixe (`SCREEN` dans `design.ts`, 390×844 / 820×1180) réduit par `--dz-k` (`fit()` + ResizeObserver sur `.sl-design`, jamais agrandi), dans `.dz-fit`.
