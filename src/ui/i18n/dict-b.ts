@@ -1417,7 +1417,7 @@ export default {
   'Aucun': 'None',
   'Transitions entre vues, indicateurs glissants, menus et fenêtres. « Discret » garde les fondus ; le réglage « Réduire les animations » du système coupe tout.': 'Transitions between views, sliding indicators, menus and windows. “Subtle” keeps the fades; the system “Reduce motion” setting turns everything off.',
   'Rien à faire ici': 'Nothing to do here',
-  'L’app iPhone se met à jour en la réinstallant depuis Xcode, comme à la première installation.': 'The iPhone app updates by reinstalling it from Xcode, as for the first install.',
+  'L’app iPhone se met à jour depuis Studio sur le Mac : iPhone branché, Réglages → Mises à jour → « Mettre à jour l’iPhone ». Avec un compte Apple gratuit, refais-le au moins une fois par semaine.': 'The iPhone app updates from Studio on the Mac: with the iPhone plugged in, Settings → Updates → “Update the iPhone”. With a free Apple account, do it at least once a week.',
   'La version web se met à jour toute seule : à chaque ouverture en ligne, Studio charge la dernière version, puis la garde pour le hors ligne.': 'The web version updates by itself: each time you open it online, Studio loads the latest version, then keeps it for offline use.',
   'Une dernière mise à jour à la main': 'One last manual update',
   'L’app installée sur ce Mac date d’avant les mises à jour intégrées. Installe la version actuelle une dernière fois à la main :': 'The app installed on this Mac predates built-in updates. Install the current version by hand one last time:',

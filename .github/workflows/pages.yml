@@ -1,14 +1,15 @@
-# Site vitrine : publie le dossier site/ sur GitHub Pages (https://mtthoas.github.io/Studio/).
-#   - à chaque push sur main qui touche site/ (ou ce fichier) ;
-#   - à la main : Actions → Site → Run workflow.
-# Le site est statique : aucun build, le dossier est envoyé tel quel.
+# Site vitrine et app web sur GitHub Pages :
+#   - https://mtthoas.github.io/Studio/      le dossier site/, tel quel ;
+#   - https://mtthoas.github.io/Studio/app/  l'app web (dist/, construite ici) : installable depuis Safari sur
+#     iPhone (Partager → Sur l'écran d'accueil), sans Mac, sans câble, sans compte Apple payant.
+# Déclenché à chaque push sur main qui touche le site ou l'app, ou à la main : Actions → Site → Run workflow.
 # Prérequis, une seule fois : Settings → Pages → Source « GitHub Actions ».
 name: Site
 
 on:
   push:
     branches: [main]
-    paths: ['site/**', '.github/workflows/pages.yml']
+    paths: ['site/**', 'src/**', 'css/**', 'icons/**', 'fonts/**', 'index.html', 'manifest.webmanifest', 'scripts/build.ts', 'package.json', 'package-lock.json', '.github/workflows/pages.yml']
   workflow_dispatch:
 
 # Par défaut, le jeton du workflow ne peut que lire le dépôt.
@@ -24,7 +25,7 @@ jobs:
   deploy:
     name: Publication du site
     runs-on: ubuntu-latest
-    timeout-minutes: 5
+    timeout-minutes: 10
     permissions:
       pages: write      # publier sur GitHub Pages
       id-token: write   # prouver l'origine du déploiement
@@ -35,10 +36,22 @@ jobs:
       - uses: actions/checkout@v7
         with:
           persist-credentials: false
-          sparse-checkout: site
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 24
+          cache: npm
+      - run: npm ci --no-audit --no-fund --ignore-scripts
+      - name: Build de l'app web
+        run: npm run build
+      - name: Assemblage (site + app/)
+        run: |
+          mkdir _site
+          cp -R site/. _site/
+          cp -R dist _site/app
+          find _site/app -name '*.map' -delete
       - uses: actions/configure-pages@v5
       - uses: actions/upload-pages-artifact@v4
         with:
-          path: site
+          path: _site
       - id: deploy
         uses: actions/deploy-pages@v4

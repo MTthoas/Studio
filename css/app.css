@@ -206,6 +206,7 @@ a.btn { text-decoration: none; }
 .up-notes pre { margin-top: 8px; max-height: 220px; overflow: auto; white-space: pre-wrap; }
 .up a.btn { text-decoration: none; }
 .up-warn { color: var(--warn); }
+.cx-sec .up-log { max-height: 180px; overflow: auto; margin: 10px 0 0; font-size: var(--t-1); white-space: pre-wrap; }
 
 
 /* ---------- Liste ---------- */

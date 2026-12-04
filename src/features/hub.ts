@@ -15,6 +15,7 @@ import * as qr from '../lib/qr.ts';
 import * as events from '../core/events.ts';
 import * as usage from '../integrations/usage.ts';
 import * as update from '../core/update.ts';
+import * as iphone from '../core/iphone.ts';
 import * as news from './news.ts';
 import * as journal from './journal.ts';
 import * as tuning from '../integrations/tuning.ts';
@@ -88,9 +89,17 @@ export function init(api: HubApi) {
     const tag = update.current()?.tag ?? '';
     if (update.available() && !update.autoInstall() && tag && tag !== announced) { announced = tag; toast(`Studio ${tag} est disponible`, { label: 'Mettre à jour', run: () => openConnections('maj') }); }
   });
+  iphone.onChange(() => { if (curTab === 'maj') refreshConnections(); });
+  void iphone.remind(msg => toast(msg, { label: 'Mettre à jour', run: () => openConnections('maj') }));
   link.on(e => {
     if (e.type === 'synced' && (e.got || e.sent)) toast(`Synchronisé avec ${e.name} · ${e.got} reçue(s), ${e.sent} envoyée(s)`);
     if (e.type === 'paired') toast(`Appareil lié : ${e.name}`);
+    if (e.type === 'revoked') toast(`${e.name} a retiré cet appareil de ses appareils liés.`);
+    if (e.type === 'verify') {
+      // Code de vérification à 6 chiffres, le même sur les deux appareils : le côté invitation doit le valider avant tout échange.
+      if (e.host) void confirmBox({ title: 'Vérifie le code de liaison', text: `${e.name} demande à se lier. Le code ${e.code} doit être exactement le même sur l’autre appareil. Sinon, refuse : quelqu’un d’autre a peut-être le code d’invitation.`, ok: 'Les codes correspondent' }).then(ok => ok ? link.approve(e.secret, e.code) : link.forget(e.secret));
+      else { const m = modal({ title: 'Code de vérification', cls: 'small', html: `<p class="modal-text">Compare ce code avec celui de <strong>${esc(e.name)}</strong> : il doit être identique. L’autre appareil doit le valider avant que la liaison s’ouvre.</p><p class="pair-code"><code>${esc(e.code)}</code></p><div class="modal-actions"><button class="btn btn-primary" data-x>OK</button></div>` }); need('[data-x]', m.node).onclick = m.close; }
+    }
     if (e.type === 'remote') {
       // Toute action pilotée à distance est signalée sur le Mac.
       toast(`${e.name} pilote Claude Code : ${e.what}`);
@@ -598,7 +607,7 @@ function tabLook() {
 const RELEASES = 'https://github.com/MTthoas/Studio/releases/latest';
 function tabUpdate(): string {
   if (!update.supported()) return `<section class="cx-sec"><h4>${icon('check')}Rien à faire ici</h4><p>${document.documentElement.dataset.native === 'ios'
-    ? 'L’app iPhone se met à jour en la réinstallant depuis Xcode, comme à la première installation.'
+    ? 'L’app iPhone se met à jour depuis Studio sur le Mac : iPhone branché, Réglages → Mises à jour → « Mettre à jour l’iPhone ». Avec un compte Apple gratuit, refais-le au moins une fois par semaine.'
     : 'La version web se met à jour toute seule : à chaque ouverture en ligne, Studio charge la dernière version, puis la garde pour le hors ligne.'}</p></section>`;
   if (update.outdatedShell()) return `<section class="cx-sec"><h4>${icon('download')}Une dernière mise à jour à la main</h4>
     <p>L’app installée sur ce Mac date d’avant les mises à jour intégrées. Installe la version actuelle une dernière fois à la main : <code>studio update</code> dans le Terminal, ou <code>Studio-macOS.zip</code> depuis les <a href="${RELEASES}" target="_blank" rel="noopener">Releases</a>. Les suivantes s’installeront d’ici.</p></section>`;
@@ -621,11 +630,37 @@ function tabUpdate(): string {
         ${update.problem() ? `<p class="up-ver up-warn">Le téléchargement automatique a échoué : ${esc(update.problem())}</p>` : ''}${notes}
         <div class="cx-grid"><button class="btn btn-primary" data-v="update-install">${icon('download')}Mettre à jour et relancer</button>${onGithub}</div>`
     : `<h4>${icon('check')}Studio est à jour</h4>${installed}${s.tag ? `<p>Dernière version publiée : ${esc(s.tag)}${date ? `, le ${esc(date)}` : ''}.</p>` : '<p>Aucune version publiée pour l’instant.</p>'}<div class="cx-grid">${again}<button class="btn" data-v="news-open">${icon('bolt')}Voir les nouveautés</button></div>`;
-  return `<section class="cx-sec up">${body}</section>
+  return `<section class="cx-sec up">${body}</section>${tabIPhone()}
     <section class="cx-sec"><label class="cx-check"><input type="checkbox" data-update-auto${update.auto() ? ' checked' : ''}> Chercher les mises à jour automatiquement</label>
     <p class="modal-hint">Au lancement puis toutes les 6 heures, Studio demande à <code>api.github.com</code> la dernière version publiée du dépôt.</p>
     <label class="cx-check"><input type="checkbox" data-update-install${update.autoInstall() ? ' checked' : ''}> Télécharger et installer automatiquement</label>
     <p class="modal-hint">Une version trouvée est téléchargée et vérifiée en arrière-plan (même identifiant, signature intacte), puis installée quand tu relances Studio ou quand tu le quittes. Décochée, rien n’est téléchargé ni installé sans ton clic. Après une mise à jour, macOS peut redemander certains accords (trousseau, micro) : l’app n’est pas signée par un compte développeur Apple.</p></section>`;
+}
+
+/** App iPhone compilée et installée depuis ce Mac (core/iphone.ts, IPhoneBuild.swift). */
+function tabIPhone(): string {
+  const i = iphone.current();
+  if (!i) { void iphone.refresh(); return ''; }
+  if (!iphone.supported()) return '';
+  const d = iphone.daysLeft(), run = i.state === 'running';
+  const when = d === null ? '<span>Pas encore installée depuis ce Mac.</span>'
+    : d <= 0 ? '<span class="up-warn">L’app installée a expiré : réinstalle-la.</span>'
+    : d === 1 ? '<span class="up-warn">L’app installée expire demain.</span>'
+    : `<span>L’app installée expire dans ${d} jours.</span>`;
+  const dir = i.source ? `<p class="up-ver">Dépôt : <code>${esc(i.source)}</code>${i.valid ? '' : ' <span class="up-warn">(native/iphone.sh introuvable)</span>'}</p>` : '';
+  const head = run ? `<h4><span class="spin"></span>Mise à jour de l’iPhone…</h4>`
+    : i.state === 'ok' ? `<h4>${icon('check')}iPhone à jour</h4>`
+    : i.state === 'error' ? `<h4>${icon('shield')}La mise à jour de l’iPhone a échoué</h4>`
+    : `<h4>${icon('download')}App iPhone</h4>`;
+  const btns = !i.source || !i.valid
+    ? `<button class="btn btn-primary" data-v="iphone-pick">${icon('folder')}Choisir le dossier de Studio</button>`
+    : run ? `<button class="btn" data-v="iphone-stop">Arrêter</button>`
+    : `<button class="btn btn-primary" data-v="iphone-start">${icon('refresh')}Mettre à jour l’iPhone</button><button class="btn" data-v="iphone-pick">${icon('folder')}Changer de dossier</button>`;
+  return `<section class="cx-sec up">${head}<p><span>Branche l’iPhone en câble et déverrouille-le. Studio récupère les derniers changements du dépôt (git pull, sauté si tu as des changements en cours), compile l’app et l’installe.</span> ${when}</p>
+    ${i.state === 'error' && i.message ? `<p class="up-ver up-warn">${esc(i.message)}</p>` : ''}${dir}
+    ${i.log && i.state !== 'idle' ? `<pre class="cx-code up-log">${esc(i.log)}</pre>` : ''}
+    <div class="cx-grid">${btns}</div>
+    <p class="modal-hint">Compte Apple gratuit : l’app signée expire au bout de 7 jours. Studio te le rappelle la veille.</p></section>`;
 }
 
 function tabData() {
@@ -785,7 +820,7 @@ function tabDevices() {
       ${bridge.local() && devs.length ? `<p class="modal-hint">${icon('shield')}Pilotage à distance : un appareil autorisé peut lancer, suivre, reprendre et arrêter les agents Claude Code de tes projets, tant que Studio est ouvert sur ce Mac. Il ne peut ni publier, ni supprimer une copie, ni autoriser les commandes ; chaque action est signalée ici.</p>` : ''}
       <div class="cx-grid"><button class="btn btn-primary" data-v="pair">${icon('phone')}Lier un appareil</button><button class="btn" data-v="join">J’ai un code</button>${devs.length ? `<button class="btn" data-v="sync">${icon('refresh')}Synchroniser</button>` : ''}<button class="btn" data-v="packet-in">Importer un paquet</button></div></section>
     <section class="cx-sec"><label class="cx-check"><input type="checkbox" data-lan${link.lanOnly() ? ' checked' : ''}> Même réseau Wi-Fi uniquement (aucun serveur STUN)</label>
-    <p class="modal-hint">Comment ça marche : le code de liaison (128 bits) ne transite par aucun réseau. Il sert à chiffrer une courte poignée de main relayée par <code>ntfy.sh</code> — qui ne voit que du chiffré — puis les notes passent en direct d’appareil à appareil (WebRTC), et en temps réel tant que les deux sont ouverts. Sans réseau : « Paquet chiffré » via AirDrop.</p></section>`;
+    <p class="modal-hint">Comment ça marche : le code de liaison (128 bits) ne transite par aucun réseau. Il sert à authentifier une courte poignée de main relayée par <code>ntfy.sh</code> — qui ne voit que du chiffré, avec des clés éphémères propres à chaque connexion — puis les notes passent en direct d’appareil à appareil (WebRTC), et en temps réel tant que les deux sont ouverts. Un code à 6 chiffres, identique sur les deux appareils, doit être validé sur celui qui invite avant tout échange. Révoquer un appareil le délie aussi de son côté. Sans réseau : « Paquet chiffré » via AirDrop.</p></section>`;
 }
 
 async function onConnClick(e: MouseEvent) {
@@ -795,7 +830,7 @@ async function onConnClick(e: MouseEvent) {
   if (curTab === 'autorisations' && await permissionsUI.onClick(t, refreshConnections)) return;
   if (curTab === 'extensions' && await pluginsUI.onClick(t, extChanged)) return;
   const del = t.closest('[data-del-key]'); if (del) { if (await confirmBox({ title: 'Supprimer la clé ?', text: 'Elle sera effacée du coffre de cet appareil.', ok: 'Supprimer', danger: true })) await vault.setSecret(del.dataset.delKey ?? '', null); return; }
-  const fg = t.closest('[data-dev-forget]'); if (fg) { if (await confirmBox({ title: 'Oublier cet appareil ?', text: 'La liaison sera supprimée ici. Fais de même sur l’autre appareil.', ok: 'Oublier', danger: true })) await link.forget(fg.dataset.devForget ?? ''); return; }
+  const fg = t.closest('[data-dev-forget]'); if (fg) { if (await confirmBox({ title: 'Révoquer cet appareil ?', text: 'La liaison est supprimée ici, et l’autre appareil est prévenu s’il est joignable (sinon il ne pourra plus se connecter : le code n’ouvre plus rien).', ok: 'Révoquer', danger: true })) await link.forget(fg.dataset.devForget ?? ''); return; }
   const pk = t.closest('[data-dev-packet]'); if (pk) { const dev = link.devices().find(d => d.secret === pk.dataset.devPacket); if (dev) await sendPacket(dev); return; }
   const v = t.closest('[data-v]')?.dataset.v; if (!v) return;
   if (v === 'lock') { await app.flushAll(); try { sessionStorage.setItem('studio.manualLock', '1'); } catch { /* ignoré */ } vault.lock(); }
@@ -831,6 +866,9 @@ async function onConnClick(e: MouseEvent) {
     refreshConnections();
   }
   if (v === 'update-check') void update.check();
+  if (v === 'iphone-pick') { const r = await iphone.pick(); if (!r.ok && r.message) toast(r.message); }
+  if (v === 'iphone-start') { const r = await iphone.start(); if (!r.ok) toast(r.message ?? 'Lancement impossible.'); }
+  if (v === 'iphone-stop') await iphone.stop();
   if (v === 'news-open') news.open();
   if (v === 'update-install') {
     await app.flushAll();

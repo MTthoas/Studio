@@ -9,6 +9,7 @@ Journaux de Claude Code (`ClaudeSessions.dirs`) : agents.md. Tests : tests.md.
 - `data:` n'est jamais permis dans la fenêtre principale (pas de CSP) ; un cadre ne charge jamais `carnet://`.
 - Un `agent start` d'un appareil lié porte `remote: true` (posé par `onRpc` de `link.ts`) : `Agents.start` (`fromLink`, `Queued.remote` pour les messages en attente) lui retire Bash, bulle ou pas.
 - **Appairage** (`link.ts`) : une invitation non acceptée expire après `INVITE_TTL` (15 min) ; un appareil lié est figé sur son `id` ; s'il a perdu son identité (stockage effacé), il doit être lié à nouveau.
+- Pont `link.ts` durci : `hello` (clé d'appairage) = clé ECDH éphémère `ek` ; offre/réponse/`bye` scellés par la clé de session (`setPeer`), jamais par la clé d'appairage. `Device.host` : l'invitant valide le code à 6 chiffres (`approve`, événement `verify`). Ancien format sans `ek` : à relier.
 - **Anciens noms gardés exprès** : bundle `app.carnet.notes`, schéma `carnet://`, pont `window.carnet`, base IndexedDB `carnet`. Les renommer ferait perdre les données des apps installées.
 
 ## Terminaux
@@ -46,3 +47,6 @@ Journaux de Claude Code (`ClaudeSessions.dirs`) : agents.md. Tests : tests.md.
 - Sous hardened runtime, toute nouvelle ressource protégée (caméra, Apple Events…) demande son droit dans `Studio.entitlements`, sinon elle échoue en silence dans l'app publiée seulement.
 - **Installeur** : `site/install.sh`, servi par Pages (`curl … | sh`), prend le zip de la dernière Release sans quarantaine. Tant que l'app n'est pas notarisée, c'est la voie mise en avant (README, site) ; un zip téléchargé au navigateur est bloqué par Gatekeeper.
 - **`npm run verify` cherche des secrets** (`SECRET` dans `scripts/check.ts`) : un en-tête `BEGIN … PRIVATE KEY` écrit d'un bloc dans le code le fait échouer (d'où l'en-tête en deux morceaux dans `SSHKeys.generate`).
+- iPhone depuis le Mac, IPhoneBuild.swift : actions `update` iphone-info/pick/start/stop ; clone choisi une fois (UserDefaults `studio.iphoneSource`), `git pull --ff-only` seulement sur copie propre puis `native/iphone.sh` ; `studio.iphoneLastInstall` sert au rappel des 7 jours (core/iphone.ts, onglet Mises à jour).
+- iphone.sh appareil : UUID extrait par regex de `devicectl list devices` (nom avec espaces) ; état `available (paired)` = jumelé en Wi-Fi, accepté. Jumelage sans câble : iOS 27 + Xcode 27 (« Pair Nearby Device ») ; avant, un câble une fois.
+- Pages, app web iPhone : pages.yml construit dist/ et publie site/ à la racine + dist/ dans `app/` (mtthoas.github.io/Studio/app/) ; chemins tous relatifs (manifest, sw.js), à garder ainsi. Sur iPhone : Safari → Sur l'écran d'accueil, pilote le Mac via le pont lié.
