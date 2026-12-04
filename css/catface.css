@@ -1,86 +1,88 @@
 /* Chats des profils du Salon (src/ui/catface.ts), préfixe cf-.
-   Dessinés comme le chat du fil d'Ariane (css/cat.css) : une silhouette assise d'un seul aplat, cadrée en icône, sans rond derrière ;
-   yeux, nez et paupières closes couleur du fond. Le svg (viewBox 0 0 40 40) remplit son parent.
-   Couleur : --c hérité du parent, nuancé par la teinte (cf-t0…2) avec --bg / --text. `transform` porte les animations,
-   `translate` / `rotate` le regard (jamais les deux sur la même propriété). Boucles : sous .cf-live ou au survol du parent seulement ;
-   .cf-hop joue un saut, une fois. --cf-x / --cf-y (de -1 à 1) : direction du pointeur, posés par init(). */
-.cf { width: 100%; height: 100%; display: block; overflow: visible; --cf-c: var(--c, var(--c-gray)); --cf-fur: color-mix(in srgb, var(--cf-c) 88%, var(--text)); fill: var(--cf-fur); }
-.cf.cf-t1 { --cf-fur: color-mix(in srgb, var(--cf-c) 70%, var(--text)); }
-.cf.cf-t2 { --cf-fur: color-mix(in srgb, var(--cf-c) 78%, var(--bg)); }
+   Une tête de chat en silhouette, sans fond ni rond derrière, en dégradé tiré de --c ; deux pastilles pour les yeux, rien d'autre.
+   Le svg (viewBox 0 0 100 100) remplit son parent ; la tête déborde un peu pour remplir la case, le liseré d'état en sort.
+   Couleur : --c hérité du parent ; le dégradé glisse de teinte autour de --c (cf-t0…2). Humeurs entièrement en CSS
+   (salon.ts remplace la classe cf-idle à chaud). `transform` porte les animations, `translate` / `rotate` le regard.
+   Boucles : sous .cf-live ou au survol du parent seulement ; .cf-hop joue un saut, une fois. --cf-x / --cf-y (de -1 à 1) : pointeur. */
+.cf {
+  width: 100%; height: 100%; display: block; overflow: visible;
+  --cf-c: var(--c, var(--c-gray));
+  --cf-a: color-mix(in srgb, var(--cf-c) 60%, #fff);
+  --cf-b: color-mix(in srgb, var(--cf-c) 86%, #000);
+  --cf-eye: color-mix(in srgb, var(--cf-b) 40%, #0b0b14);
+}
+/* Dégradé à deux teintes quand le moteur sait dériver une couleur (Safari 18, Chromium 119). */
+@supports (color: oklch(from red l c h)) {
+  .cf { --cf-a: oklch(from var(--cf-c) calc(l + .1) c calc(h - 26)); --cf-b: oklch(from var(--cf-c) calc(l - .05) c calc(h + 16)); }
+  .cf.cf-t1 { --cf-a: oklch(from var(--cf-c) calc(l + .08) c calc(h + 30)); --cf-b: oklch(from var(--cf-c) calc(l - .06) c calc(h - 8)); }
+  .cf.cf-t2 { --cf-a: oklch(from var(--cf-c) calc(l + .12) calc(c * .8) calc(h - 10)); --cf-b: oklch(from var(--cf-c) calc(l - .08) c calc(h + 34)); }
+}
+.cf-s1 { stop-color: var(--cf-a); }
+.cf-s2 { stop-color: var(--cf-b); }
+.cf-shade { fill: var(--cf-b); opacity: .3; filter: blur(2.5px); }
+.cf-blush, .cf-mk { fill: #fff; opacity: .45; }
+.cf-cheek { fill: #fff; opacity: .22; }
+.cf-eo, .cf-pill, .cf-nose { fill: var(--cf-eye); }
+.cf-nose { opacity: .5; }
+.cf-hl { fill: #fff; opacity: .9; }
+.cf-ec { fill: none; stroke: var(--cf-eye); stroke-width: 3.2; stroke-linecap: round; }
 
-.cf-tail { fill: none; stroke: var(--cf-fur); stroke-width: 2.8; stroke-linecap: round; }
-.cf-eo, .cf-nose { fill: var(--bg); }
-.cf-nose { opacity: .55; }
-.cf-ec { fill: none; stroke: var(--bg); stroke-width: .9; stroke-linecap: round; }
-.cf-wh { fill: none; stroke: var(--cf-fur); stroke-width: .6; stroke-linecap: round; opacity: .8; }
-.cf-zz { fill: none; stroke: var(--cf-fur); stroke-width: .8; stroke-linecap: round; stroke-linejoin: round; opacity: 0; }
+/* Liseré d'état : il suit la tête à distance fixe en pixels (le masque creuse l'écart), quelle que soit la taille. */
+.cf-rim path { fill: none; stroke-width: 7; stroke-linejoin: round; stroke-linecap: round; }
+.cf-track { stroke: var(--cf-c); opacity: 0; }
+.cf-trail { stroke: var(--cf-b); stroke-dasharray: 28 72; stroke-dashoffset: 8; }
+.cf-ok circle { fill: var(--c-green); stroke: var(--bg); stroke-width: 5; }
+.cf-ok path { fill: none; stroke: #fff; stroke-width: 3; stroke-linecap: round; stroke-linejoin: round; }
 
 /* Poses fixes : chaque humeur se lit sans animation. */
-.cf-ec { display: none; }
-.cf-all, .cf-body { transform-origin: 20px 40px; }
-.cf-tail { transform-origin: 28.6px 38.6px; }
-.cf-tip { transform-origin: 35.4px 32.8px; }
-.cf-look, .cf-head { transform-origin: 20px 23px; }
-.cf-ear-l, .cf-ear-l .cf-eh { transform-origin: 14.6px 10px; }
-.cf-ear-r, .cf-ear-r .cf-eh { transform-origin: 25.4px 10px; }
+.cf-pill, .cf-ec, .cf-hl, .cf-trail, .cf-ok { display: none; }
+.cf-all { transform-origin: 50px 88px; }
+.cf-look { transform-origin: 50px 55px; }
+.cf-head { transform-origin: 50px 60px; }
 .cf-lid, .cf-eo { transform-origin: 0 0; }
 
-.cf-work .cf-lid { transform: scaleY(.6); }
-.cf-ask .cf-head { transform: rotate(-9deg); }
-.cf-ask .cf-ear-r { transform: rotate(9deg); }
-.cf-ask .cf-lid { transform: scale(1.12); }
+.cf-work .cf-eo { display: none; }
+.cf-work .cf-pill, .cf-work .cf-trail { display: block; }
+.cf-work .cf-track { opacity: .18; }
+.cf-ask .cf-lid { transform: scale(1.28); }
+.cf-ask .cf-hl { display: block; }
+.cf-ask .cf-track { stroke: var(--c-amber); opacity: 1; }
+.cf-ask .cf-head { transform: rotate(-5deg); }
 .cf-done .cf-eo { display: none; }
-.cf-done .cf-ec-up { display: block; }
+.cf-done .cf-ec-up, .cf-done .cf-ok { display: block; }
 .cf-sleep .cf-eo { display: none; }
 .cf-sleep .cf-ec-dn { display: block; }
-.cf-sleep .cf-head { transform: translateY(1.8px) rotate(5deg); }
-.cf-sleep .cf-zz { opacity: .85; }
+.cf-sleep .cf-head { opacity: .5; filter: grayscale(1); transform: translateY(2px); }
 
-/* Regard : la tête tourne vers le pointeur, le visage glisse un peu plus loin qu'elle (parallaxe, comme le chat du fil d'Ariane). */
-.cf-look { translate: calc(var(--cf-x, 0) * 1.1px) calc(var(--cf-y, 0) * .8px); rotate: calc(var(--cf-x, 0) * 6deg); transition: translate var(--mo-d5) var(--mo-spring), rotate var(--mo-d5) var(--mo-spring); }
-.cf-face { translate: calc(var(--cf-x, 0) * 1.4px) calc(var(--cf-y, 0) * 1px); transition: translate var(--mo-d5) var(--mo-spring); }
+/* Regard : la tête tourne vers le pointeur, le visage glisse un peu plus loin qu'elle (parallaxe). */
+.cf-look { translate: calc(var(--cf-x, 0) * 2.8px) calc(var(--cf-y, 0) * 2px); rotate: calc(var(--cf-x, 0) * 6deg); transition: translate var(--mo-d5) var(--mo-spring), rotate var(--mo-d5) var(--mo-spring); }
+.cf-face { translate: calc(var(--cf-x, 0) * 2.4px) calc(var(--cf-y, 0) * 1.8px); transition: translate var(--mo-d5) var(--mo-spring); }
 
-/* Boucles : seulement en vie (.cf-live) ou au survol du parent. Il respire, la queue bat en deux segments, il cligne. */
+/* Boucles : seulement en vie (.cf-live) ou au survol du parent. Il cligne ; au travail le trait tourne, en attente le liseré pulse. */
 :is(.cf-live .cf, :hover > .cf) .cf-eo { animation: cf-blink 5.2s infinite; }
-:is(.cf-live .cf, :hover > .cf) .cf-body { animation: cf-breath 3.6s var(--mo-in-out) infinite; }
-:is(.cf-live .cf:not(.cf-sleep), :hover > .cf:not(.cf-sleep)) .cf-tail { animation: cf-tail 3.2s var(--mo-in-out) infinite alternate; }
-:is(.cf-live .cf:not(.cf-sleep), :hover > .cf:not(.cf-sleep)) .cf-tip { animation: cf-tip 3.2s var(--mo-in-out) infinite alternate -.5s; }
-:is(.cf-live .cf-idle, :hover > .cf-idle) .cf-ear-r { animation: cf-twitch 9s ease-in-out infinite 1.5s; }
+:is(.cf-live .cf-work, :hover > .cf-work) .cf-trail { animation: cf-trail 1.6s linear infinite; }
 :is(.cf-live .cf-work, :hover > .cf-work) .cf-head { animation: cf-sway 2.4s var(--mo-in-out) infinite alternate; }
-:is(.cf-live .cf-work, :hover > .cf-work) .cf-tail { animation-duration: 1.4s; }
+:is(.cf-live .cf-ask, :hover > .cf-ask) .cf-track { animation: cf-pulse 2s var(--mo-in-out) infinite; }
 :is(.cf-live .cf-ask, :hover > .cf-ask) .cf-head { animation: cf-rock 2.6s var(--mo-in-out) infinite alternate; }
-:is(.cf-live .cf-ask, :hover > .cf-ask) .cf-ear-r { animation: cf-swivel 3.4s var(--mo-in-out) infinite; }
-:is(.cf-live .cf-sleep, :hover > .cf-sleep) .cf-body { animation-duration: 5.6s; }
-:is(.cf-live .cf-sleep, :hover > .cf-sleep) .cf-zz path { animation: cf-zz 3.4s var(--mo-out) infinite; }
-:is(.cf-live .cf-sleep, :hover > .cf-sleep) .cf-zz path + path { animation-delay: 1.1s; }
 
-/* Entrée d'un message (.cf-hop) : il se tasse, s'étire en l'air, s'écrase à la réception ; oreilles et queue suivent. Une seule fois. */
+/* Entrée d'un message (.cf-hop) : il se tasse, s'étire en l'air, s'écrase à la réception. Une seule fois. */
 .cf-hop .cf-all { animation: cf-hop 600ms var(--mo-in-out) backwards; }
-.cf-hop .cf-eh { animation: cf-flap 600ms var(--mo-out) backwards; }
-.cf-hop .cf-ear-r .cf-eh { animation-direction: reverse; }
-.cf-hop .cf-tail { animation: cf-whip 600ms var(--mo-out) backwards; }
 
 @keyframes cf-blink { 0%, 90%, 96%, 100% { transform: scaleY(1); } 93% { transform: scaleY(.1); } }
-@keyframes cf-breath { 0%, 100% { transform: scale(1, 1); } 50% { transform: scale(1.015, 1.035); } }
-@keyframes cf-tail { from { transform: rotate(-8deg); } to { transform: rotate(12deg); } }
-@keyframes cf-tip { from { transform: rotate(-22deg); } to { transform: rotate(26deg); } }
-@keyframes cf-twitch { 0%, 88%, 100% { transform: rotate(0); } 90% { transform: rotate(-16deg); } 92% { transform: rotate(4deg); } 94% { transform: rotate(-10deg); } 96% { transform: rotate(0); } }
+@keyframes cf-trail { to { stroke-dashoffset: -92; } }
+@keyframes cf-pulse { 50% { opacity: .35; } }
 @keyframes cf-sway { from { transform: rotate(-3deg); } to { transform: rotate(3deg); } }
-@keyframes cf-rock { from { transform: rotate(-10deg); } to { transform: rotate(-3.5deg); } }
-@keyframes cf-swivel { 0%, 100% { transform: rotate(9deg); } 30% { transform: rotate(24deg); } 40% { transform: rotate(20deg); } 70% { transform: rotate(9deg); } }
-@keyframes cf-zz { 0% { opacity: 0; transform: translate(-2px, 3px); } 25% { opacity: .85; } 100% { opacity: 0; transform: translate(2.5px, -4px); } }
+@keyframes cf-rock { from { transform: rotate(-7deg); } to { transform: rotate(-2deg); } }
 @keyframes cf-hop {
   0% { transform: none; }
   18% { transform: scale(1.12, .84); }
-  46% { transform: translateY(-5px) scale(.93, 1.1); }
+  46% { transform: translateY(-12px) scale(.93, 1.1); }
   68% { transform: translateY(0) scale(1.1, .87); }
   84% { transform: scale(.98, 1.03); }
   100% { transform: none; }
 }
-@keyframes cf-flap { 0%, 100% { transform: rotate(0); } 40% { transform: rotate(-22deg); } 72% { transform: rotate(8deg); } }
-@keyframes cf-whip { 0%, 100% { transform: rotate(0); } 40% { transform: rotate(-26deg); } 74% { transform: rotate(14deg); } }
 
-/* Mouvement « Discret » : il respire et cligne, rien d'autre. « Aucun » et préférence système : pose fixe. */
-:root[data-motion="subtle"] .cf :is(.cf-head, .cf-ear, .cf-tail, .cf-tip, .cf-zz path, .cf-all, .cf-eh) { animation: none; }
+/* Mouvement « Discret » : il cligne et le trait de travail tourne, rien d'autre. « Aucun » et préférence système : pose fixe. */
+:root[data-motion="subtle"] .cf :is(.cf-head, .cf-all, .cf-track) { animation: none; }
 :root[data-motion="off"] .cf *, :root[data-motion="off"] .cf { animation: none !important; transition: none !important; }
 @media (prefers-reduced-motion: reduce) { .cf *, .cf { animation: none !important; transition: none !important; } }
