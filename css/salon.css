@@ -32,8 +32,15 @@ body.no-side .sl-sidegrip { display: none; }
 .sl-q input { flex: 1; min-width: 0; border: 0; outline: 0; background: none; color: var(--text); font: var(--t-2) var(--font); }
 .sl-q kbd { flex: none; font: 11px var(--font); padding: 0 5px; border: 1px solid var(--border); border-radius: 4px; color: var(--text-3); }
 .sl-q:focus-within kbd { display: none; }
-.sl-filt { display: flex; flex-wrap: wrap; gap: 4px; padding: 0 10px 4px; }
+/* Filtres des fils : onglets texte sur une ligne, sans bordure ; l'actif ressort par la couleur seule. */
+.sl-filt { display: flex; gap: 12px; padding: 0 14px 6px; overflow-x: auto; scrollbar-width: none; }
+.sl-filt::-webkit-scrollbar { display: none; }
 .sl-filt:empty { display: none; }
+.sl-ft { flex: none; display: inline-flex; align-items: baseline; gap: 4px; height: 22px; padding: 0; border: 0; background: none; color: var(--text-3); font: var(--t-1) var(--font); cursor: pointer; transition: color var(--mo-d1); }
+.sl-ft span { font-variant-numeric: tabular-nums; font-size: .9em; color: var(--text-3); opacity: .7; }
+.sl-ft:hover { color: var(--text-2); }
+.sl-ft.on { color: var(--text); font-weight: 500; }
+.sl-ft:focus-visible { outline: none; border-radius: 4px; box-shadow: 0 0 0 2px var(--accent-soft); }
 .sl-chip { display: inline-flex; align-items: center; gap: 5px; height: 22px; padding: 0 8px; border: 1px solid var(--border); border-radius: 11px; background: none; color: var(--text-2); font: var(--t-1) var(--font); }
 .sl-chip span { font-variant-numeric: tabular-nums; color: var(--text-3); }
 .sl-chip:hover { background: var(--hover); }
@@ -882,17 +889,6 @@ button.sl-auto:active { scale: var(--mo-press); }
 /* Les fichiers de chaque agent sont déjà dans le diff, juste dessous : la carte garde l'étape, le chrono et les outils. */
 
 /* ---------- Un seul Salon pour tous les projets ---------- */
-/* Puces de filtre par projet : une ligne qui défile, « Tous » d'abord, la pastille de chaque projet devant son nom. */
-.sl-scope { display: flex; gap: 4px; padding: 0 10px 6px; overflow-x: auto; scrollbar-width: none; }
-.sl-scope::-webkit-scrollbar { display: none; }
-.sl-scope:empty { display: none; }
-.sl-pjchip { flex: none; display: inline-flex; align-items: center; gap: 6px; max-width: 150px; height: 26px; padding: 0 9px; border-radius: 13px; font: 500 var(--t-1) var(--font); color: var(--text-2); background: transparent; border: 1px solid var(--border); transition: background var(--mo-d1), color var(--mo-d1), scale var(--mo-d2) var(--mo-out); }
-.sl-pjchip span { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.sl-pjchip i { flex: none; width: 8px; height: 8px; border-radius: 50%; background: var(--pj, var(--text-3)); }
-.sl-pjchip:hover { background: var(--hover); color: var(--text); }
-.sl-pjchip:active { scale: var(--mo-press-row); }
-.sl-pjchip.on { background: var(--active); color: var(--text); border-color: transparent; font-weight: 600; }
-.sl-pjchip:focus-visible { outline: none; box-shadow: 0 0 0 2px var(--accent-soft); }
 .sl-all { display: inline-grid; place-items: center; width: 22px; height: 22px; flex: none; border-radius: 6px; background: var(--hover); color: var(--c-violet); font-style: normal; }
 .sl-all .ic { width: 13px; height: 13px; }
 /* Sous-ligne d'un fil : la pastille du projet, son nom, puis l'état. */
