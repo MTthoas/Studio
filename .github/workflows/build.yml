@@ -102,6 +102,8 @@ jobs:
     if: needs.check.outputs.native == 'true'
     runs-on: macos-15
     timeout-minutes: 30
+    outputs:
+      version: ${{ steps.v.outputs.version }}
     env:
       # Une PR vérifie que le code compile : une architecture suffit. La publication garde le binaire universel.
       STUDIO_ARCHS: ${{ github.event_name == 'pull_request' && 'arm64' || 'arm64 x86_64' }}
@@ -116,6 +118,18 @@ jobs:
           node-version: 24
           cache: npm
       - run: npm ci --no-audit --no-fund
+      # Version de la Release (reprise par le job Publication) : elle est aussi écrite dans l'app iPhone, car SideStore
+      # refuse une IPA dont la version ne correspond pas à celle annoncée par la source (apps.json).
+      - name: Version
+        id: v
+        run: |
+          if [[ "$GITHUB_REF" == refs/tags/v* ]]; then
+            VERSION="${GITHUB_REF_NAME#v}"
+          else
+            # Push sur main : version de package.json + numéro de build (ex. 1.0.42)
+            VERSION="$(node -p "require('./package.json').version.split('.').slice(0, 2).join('.')").${GITHUB_RUN_NUMBER}"
+          fi
+          echo "version=$VERSION" >> "$GITHUB_OUTPUT"
       # Signature Developer ID : seulement pour ce qui sera publié (push sur main ou tag), et seulement si les
       # secrets existent. Sinon l'app reste signée « ad hoc » : elle marche, mais macOS la bloque après un
       # téléchargement par navigateur (voir README, « Signature et notarisation »).
@@ -173,14 +187,34 @@ jobs:
       # L'app web vient d'être construite pour l'app Mac (dist/) : elle est recopiée telle quelle, sans second build.
       - name: Outils iPhone
         run: command -v xcodegen >/dev/null || brew install xcodegen
-      - name: Compiler l'app iPhone (simulateur)
+      # Compilée pour l'appareil mais sans signature : SideStore la signe sur l'iPhone avec le compte Apple gratuit
+      # de l'utilisateur (README, « iPhone sans Mac ni Xcode »). Une PR s'arrête à la compilation.
+      - name: Compiler l'app iPhone (appareil, non signée)
         working-directory: native
+        env:
+          VERSION: ${{ steps.v.outputs.version }}
         run: |
           rm -rf build/web && mkdir -p build/web && cp -R ../dist/. build/web/ && find build/web -name '*.map' -delete
           xcodegen generate --spec project.yml --quiet
-          xcodebuild -project Studio.xcodeproj -scheme Studio \
-            -sdk iphonesimulator -destination 'generic/platform=iOS Simulator' \
-            -derivedDataPath build/dd CODE_SIGNING_ALLOWED=NO -quiet build
+          xcodebuild -project Studio.xcodeproj -scheme Studio -configuration Release \
+            -sdk iphoneos -destination 'generic/platform=iOS' \
+            -derivedDataPath build/dd CODE_SIGNING_ALLOWED=NO CODE_SIGNING_REQUIRED=NO CODE_SIGN_IDENTITY="" \
+            MARKETING_VERSION="$VERSION" CURRENT_PROJECT_VERSION="$GITHUB_RUN_NUMBER" -quiet build
+      - name: Empaqueter l'IPA
+        if: github.event_name != 'pull_request'
+        run: |
+          APP="native/build/dd/Build/Products/Release-iphoneos/Studio.app"
+          test -d "$APP" || { echo "✗ $APP introuvable"; exit 1; }
+          /usr/libexec/PlistBuddy -c 'Print CFBundleShortVersionString' "$APP/Info.plist"
+          rm -rf ipa && mkdir -p ipa/Payload && cp -R "$APP" ipa/Payload/
+          (cd ipa && zip -qry ../Studio-iOS.ipa Payload)
+          ls -l Studio-iOS.ipa
+      - uses: actions/upload-artifact@v7
+        if: github.event_name != 'pull_request'
+        with:
+          name: Studio-iOS
+          path: Studio-iOS.ipa
+          retention-days: 30
 
   release:
     name: Publication
@@ -216,17 +250,11 @@ jobs:
           node-version: 24
           registry-url: https://npm.pkg.github.com
           scope: '@mtthoas'
+      # Calculée par le job native, qui l'a déjà écrite dans l'app iPhone.
       - name: Version
         id: v
         if: steps.deja.outputs.skip != 'true'
-        run: |
-          if [[ "$GITHUB_REF" == refs/tags/v* ]]; then
-            VERSION="${GITHUB_REF_NAME#v}"
-          else
-            # Push sur main : version de package.json + numéro de build (ex. 1.0.42)
-            VERSION="$(node -p "require('./package.json').version.split('.').slice(0, 2).join('.')").${GITHUB_RUN_NUMBER}"
-          fi
-          echo "version=$VERSION" >> "$GITHUB_OUTPUT"
+        run: echo "version=${{ needs.native.outputs.version }}" >> "$GITHUB_OUTPUT"
       - uses: actions/download-artifact@v8
         if: steps.deja.outputs.skip != 'true'
         with:
@@ -235,6 +263,17 @@ jobs:
         if: steps.deja.outputs.skip != 'true'
         with:
           name: Studio-web
+      - uses: actions/download-artifact@v8
+        if: steps.deja.outputs.skip != 'true'
+        with:
+          name: Studio-iOS
+      # Source SideStore / AltStore : l'iPhone l'ajoute une fois (releases/latest/download/apps.json) et propose
+      # ensuite chaque nouvelle version. La version annoncée doit être celle écrite dans l'IPA.
+      - name: Source SideStore (apps.json)
+        if: steps.deja.outputs.skip != 'true'
+        env:
+          VERSION: ${{ steps.v.outputs.version }}
+        run: node scripts/sidestore-source.ts "$VERSION" Studio-iOS.ipa > apps.json
       - name: Créer la Release
         if: steps.deja.outputs.skip != 'true'
         env:
@@ -242,7 +281,7 @@ jobs:
         run: |
           TAG="v${{ steps.v.outputs.version }}"
           gh release view "$TAG" --repo "$GITHUB_REPOSITORY" >/dev/null 2>&1 || \
-            gh release create "$TAG" Studio-macOS.zip Studio-web.zip \
+            gh release create "$TAG" Studio-macOS.zip Studio-web.zip Studio-iOS.ipa apps.json \
               --repo "$GITHUB_REPOSITORY" --target "$GITHUB_SHA" --title "Studio $TAG" --generate-notes
       - name: Publier le paquet @mtthoas/studio
         if: steps.deja.outputs.skip != 'true'

@@ -105,6 +105,15 @@ Chaque push produit aussi l'app dans l'onglet *Actions* de GitHub, et chaque ver
 
 Avec un identifiant Apple gratuit, Apple impose de réinstaller l'app tous les 7 jours. Les deux apps se relient ensuite par Réglages → Appareils.
 
+#### iPhone sans Mac ni Xcode (SideStore)
+
+Chaque Release contient `Studio-iOS.ipa` (non signée) et une source SideStore, `apps.json`. [SideStore](https://sidestore.io) signe l'app sur l'iPhone avec ton identifiant Apple gratuit, puis la met à jour et la renouvelle tous les 7 jours en Wi-Fi, sans ordinateur.
+
+1. Une seule fois, iPhone branché en USB à un ordinateur : installe SideStore avec [iloader](https://github.com/nab138/iloader) (il crée aussi le fichier de jumelage). Un identifiant Apple secondaire est conseillé : SideStore passe par un serveur « anisette » tiers.
+2. Sur l'iPhone : Réglages → Confidentialité et sécurité → Mode développeur, puis installe LocalDevVPN (App Store).
+3. Dans SideStore → Sources → + : `https://github.com/MTthoas/Studio/releases/latest/download/apps.json`, puis installe Studio.
+4. Tous les 5-6 jours : LocalDevVPN activé, SideStore → My Apps → Refresh All. Les nouvelles versions apparaissent dans le même onglet.
+
 ### Commande `studio`
 
 ```bash
@@ -519,8 +528,8 @@ La CI ([`.github/workflows/build.yml`](.github/workflows/build.yml)) tourne à c
 | Job | Rôle |
 | --- | --- |
 | **Vérifications** | Types TypeScript stricts, build, cache hors ligne complet, aucune clé d'API dans le code |
-| **Apps Mac et iPhone** | Sur un seul runner macOS : construit `Studio.app` et vérifie sa signature (notarisée si les secrets Apple existent), puis vérifie que l'app iPhone compile pour le simulateur |
-| **Publication** | Sur `main` et sur les tags `v…` : crée la Release et publie le paquet |
+| **Apps Mac et iPhone** | Sur un seul runner macOS : construit `Studio.app` et vérifie sa signature (notarisée si les secrets Apple existent), puis compile l'app iPhone pour l'appareil, sans signature (`Studio-iOS.ipa`) |
+| **Publication** | Sur `main` et sur les tags `v…` : crée la Release (Mac, web, `Studio-iOS.ipa`, source SideStore `apps.json`) et publie le paquet |
 
 Une pull request ne compile les apps natives que si elle touche à `native/`, au workflow, aux dépendances ou aux scripts de build, et alors pour Apple Silicon seulement (`STUDIO_ARCHS=arm64`) : une PR qui ne change que l'app web est vérifiée en une vingtaine de secondes. Le build complet (binaire universel, signature, publication) se fait une seule fois, sur `main`, après la fusion.
 

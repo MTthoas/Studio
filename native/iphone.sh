@@ -26,7 +26,7 @@ fi
 # 2. iPhone branché
 # Câble ou Wi-Fi (appareil déjà jumelé : état « available (paired) ») ; le nom peut contenir des espaces,
 # on prend donc l'identifiant (UUID) de la ligne plutôt qu'une colonne.
-DEVICE="$(xcrun devicectl list devices 2>/dev/null | grep -E 'iPhone|iPad' | grep -E 'connected|available' | grep -Eio '[0-9A-F]{8}-([0-9A-F]{4}-){3}[0-9A-F]{12}' | head -1 || true)"
+DEVICE="$(xcrun devicectl list devices 2>/dev/null | grep -E 'iPhone|iPad' | grep -v 'unavailable' | grep -E 'connected|available' | grep -Eio '[0-9A-F]{8}-([0-9A-F]{4}-){3}[0-9A-F]{12}' | head -1 || true)"
 if [ -z "$DEVICE" ]; then
   echo "✗ Aucun iPhone détecté : branche-le en câble (ou jumelle-le en Wi-Fi : Xcode → Window → Devices), déverrouille-le, réponds « Se fier »."
   exit 1
