@@ -28,3 +28,4 @@
 - Piège vu en capture : un préfixe CSS de deux lettres peut exister déjà (`.ac` = menu d'autocomplétion dans `app.css`, d'où `.ac-wrap` pour l'Activité) : chercher la classe nue avant de la choisir.
 - Le pont ne simule pas `agent tuning` ni plusieurs projets : pour du multi-projets ou des réglages, copier `shot-pont.js` hors dépôt (dans /tmp) et y ajouter une variante.
 - Captures du site : voir site.md (Brave, `[data-reveal]`).
+- **Maquette HTML hors app** : la copier dans `dist-test/` (ignoré) puis `shot.ts "js=location.href='/x.html'" wait=1200 shot=…` ; `zoom` sur body pour grossir. Le `--screenshot` direct de Brave bloque dans la bulle. Rendre `face()` sous Node : simuler `document` (motion.ts le lit à l'import).
