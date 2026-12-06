@@ -228,25 +228,28 @@ document.addEventListener('pointerdown', e => { // dès l'appui : le clic ne sui
   if (row && e.button === 0 && !e.ctrlKey && e.pointerType !== 'touch' && !t.closest('[data-side-more], [data-tree-toggle]')) preSelect(row);
 }, true);
 
-/** Zones du rail (première barre). Une vue appartient à une zone (`zoneOf`) ; la seconde barre ne liste que la zone ouverte. */
-type Zone = 'home' | 'write' | 'pilot' | 'more' | 'none';
+/** Zones du rail (première barre) : une destination par bouton, libellée. Une vue appartient à une zone (`zoneOf`) ;
+ *  la seconde barre ne liste que la zone ouverte. Le Salon (onglet `salon` d'un projet) a sa zone, les projets la leur. */
+type Zone = 'home' | 'lounge' | 'projects' | 'write' | 'more' | 'none';
 const ZONES: Record<Zone, { label: string; icon: string; side: boolean }> = {
-  home: { label: 'Accueil', icon: 'home', side: false }, write: { label: 'Écrire', icon: 'notes', side: true },
-  pilot: { label: 'Salon', icon: 'star', side: true }, more: { label: 'Plus', icon: 'more', side: true }, none: { label: '', icon: '', side: false },
+  home: { label: 'Accueil', icon: 'home', side: false }, lounge: { label: 'Salon', icon: 'lounge', side: true },
+  projects: { label: 'Projets', icon: 'folder', side: true }, write: { label: 'Notes', icon: 'notes', side: true }, more: { label: 'Plus', icon: 'more', side: true }, none: { label: '', icon: '', side: false },
 };
-const ZONE_OF: Record<string, Zone> = { home: 'home', settings: 'none', all: 'write', tag: 'write', journal: 'write', ephemeral: 'write', inbox: 'write', today: 'write', projets: 'pilot', planner: 'pilot', claude: 'pilot', agents: 'pilot', tasks: 'pilot' };
-const zoneOf = (type: string): Zone => ZONE_OF[type] ?? 'more';
+const ZONE_OF: Record<string, Zone> = { home: 'home', settings: 'none', all: 'write', tag: 'write', journal: 'write', ephemeral: 'write', inbox: 'write', today: 'write', projets: 'projects', planner: 'projects', claude: 'projects', agents: 'projects', tasks: 'projects' };
+/** Le Salon est ouvert : onglet `salon` d'un projet (son onglet par défaut quand Claude Code est là). */
+const inSalon = (v: typeof ui.view): boolean => v.type === 'projets' && !!v.project && projectsPage.claudeAvailable() && (v.tab ?? projectsPage.defaultTab(projectsModel.byId(v.project))) === 'salon';
+const zoneOf = (v: typeof ui.view): Zone => inSalon(v) ? 'lounge' : ZONE_OF[v.type] ?? 'more';
 /** Zone choisie au rail sans changer de vue (« Plus ») ; oubliée au changement de vue. */
 let zonePick: Zone | '' = '';
-const zone = (): Zone => zonePick || zoneOf(ui.view.type);
+const zone = (): Zone => zonePick || zoneOf(ui.view);
 
 function renderRail(z: Zone, dots: Partial<Record<Zone, number>>) {
-  const btn = (k: Zone) => `<button class="rail-btn${z === k ? ' sel' : ''}" data-zone="${k}" title="${ZONES[k].label}" aria-label="${ZONES[k].label}">${icon(ZONES[k].icon)}${dots[k] ? `<i class="rail-dot${k === 'pilot' ? ' live' : ''}"></i>` : ''}</button>`;
+  const btn = (k: Zone) => `<button class="rail-btn rail-zone${z === k ? ' sel' : ''}" data-zone="${k}" title="${ZONES[k].label}" aria-label="${ZONES[k].label}"${z === k ? ' aria-current="page"' : ''}>${icon(ZONES[k].icon)}${dots[k] ? `<i class="rail-dot${k === 'lounge' ? ' live' : ''}"></i>` : ''}</button>`;
   paintIfChanged(need('#rail'), `
     <button class="ws rail-logo" data-act="workspace" aria-label="Menu Studio" title="Studio">${logo()}</button>
     <button class="rail-btn" data-act="palette" title="Rechercher (${keys(SC.palette)})" aria-label="Rechercher">${icon('search')}</button>
-    <div class="rail-zones">${btn('write')}${btn('pilot')}</div>
-    <div class="rail-zones rail-rest">${btn('home')}${btn('more')}</div>
+    <div class="rail-zones">${btn('home')}${projectsPage.claudeAvailable() ? btn('lounge') : ''}${btn('projects')}${btn('write')}</div>
+    <div class="rail-zones rail-rest">${btn('more')}</div>
     <div class="rail-foot">
       ${update.ready() ? `<button class="rail-btn rail-update" data-open-conn="maj" title="La nouvelle version est téléchargée : elle s’installe à la relance, ou quand tu quittes Studio" aria-label="Relancer pour mettre à jour">${icon('refresh')}<i class="rail-dot"></i></button>`
         : update.available() ? `<button class="rail-btn rail-update" data-open-conn="maj" title="Une nouvelle version de Studio est disponible" aria-label="Mise à jour disponible">${icon('download')}<i class="rail-dot"></i></button>` : ''}
@@ -257,12 +260,12 @@ function renderRail(z: Zone, dots: Partial<Record<Zone, number>>) {
 /** Clic sur une zone du rail : ouvre sa vue par défaut ; sur la zone déjà ouverte, replie ou rouvre la seconde barre. */
 async function pickZone(k: Zone): Promise<void> {
   const here = zone() === k && ZONES[k].side;
-  if (here) { if (zonePick === k && zoneOf(ui.view.type) !== k && ui.side) { zonePick = ''; renderSidebar(); return; } toggleSidebar(); return; }
+  if (here) { if (zonePick === k && zoneOf(ui.view) !== k && ui.side) { zonePick = ''; renderSidebar(); return; } toggleSidebar(); return; }
   if (!ui.side && ZONES[k].side) toggleSidebar();
   if (k === 'more') { zonePick = 'more'; renderSidebar(); return; }
   zonePick = '';
-  const pid = projectsPage.claudeAvailable() ? (projectsModel.byId(salonLast)?.id ?? '') : '';
-  await (k === 'home' ? setView({ type: 'home' }) : k === 'write' ? setView({ type: 'all' }) : pid ? openSideRow({ pjOpen: pid, pjTab: 'salon' }) : setView({ type: 'projets' }));
+  const pid = projectsPage.claudeAvailable() ? (projectsModel.byId(salonLast)?.id ?? projectsModel.projects()[0]?.id ?? '') : ''; // même repli que la ligne « Salon » de la barre
+  await (k === 'home' ? setView({ type: 'home' }) : k === 'write' ? setView({ type: 'all' }) : k === 'lounge' && pid ? openSideRow({ pjOpen: pid, pjTab: 'salon' }) : setView({ type: 'projets' }));
   if (k !== 'home' && !ui.side && matchMedia('(max-width: 900px)').matches) toggleSidebar(); // tiroir : setView l'a fermé, on veut voir la zone
 }
 
@@ -284,7 +287,7 @@ function renderSidebar() {
   const salonP = projectsModel.byId(salonPid), salonTab = v.type === 'projets' && v.project === salonPid && (v.tab ?? projectsPage.defaultTab(salonP)) === 'salon';
   // « Salon » est global : la ligne est choisie quand le filtre est « Tous » ; un projet filtré se lit sur sa propre ligne.
   const salonAll = salonTab && salon.current().all, salonLiveAll = projectsModel.projects().reduce((a, x) => a + projectsPage.sideSessions(x.id).filter(t => t.live).length, 0);
-  const salonTop = salonP ? `<button class="side-item side-salon-top${salonAll ? ' sel' : ''}" data-pj-open="${esc(salonPid)}" data-pj-tab="salon" data-salon-all="1" style="--ic:var(--c-violet)" title="Salon : les fils de tous les projets">${icon('sparkle')}<span>Salon</span><small class="side-ctx"><b>Tous les projets</b></small>${salonLiveAll ? sideCount('salon:all', salonLiveAll) : ''}</button>` : '';
+  const salonTop = salonP ? `<button class="side-item side-salon-top${salonAll ? ' sel' : ''}" data-pj-open="${esc(salonPid)}" data-pj-tab="salon" data-salon-all="1" style="--ic:var(--c-violet)" title="Salon : les fils de tous les projets">${icon('lounge')}<span>Salon</span><small class="side-ctx"><b>Tous les projets</b></small>${salonLiveAll ? sideCount('salon:all', salonLiveAll) : ''}</button>` : '';
   const kids = (rows: string) => rows ? `<div class="side-kids">${rows}</div>` : '';
   const projRows = projectsModel.projects().slice(0, 8).map(p => {
       const open = v.type === 'projets' && v.project === p.id, tab = v.tab ?? projectsPage.defaultTab(p);
@@ -307,7 +310,7 @@ function renderSidebar() {
   // Double barre : le rail (zones, recherche, réglages) est toujours là ; la barre de droite ne montre que la zone ouverte,
   // et disparaît quand la zone n'a rien à lister (Accueil, Réglages) : l'espace va au contenu.
   const z = zone(), live = salonOn ? projectsModel.projects().reduce((a, p) => a + projectsPage.sideSessions(p.id).filter(s => s.live).length, 0) : 0;
-  renderRail(z, { pilot: live, more: moreCount });
+  renderRail(z, { lounge: live, more: moreCount });
   document.body.classList.toggle('side-none', !ZONES[z].side);
   const head = (actions = '') => `<div class="side-head"><span class="side-title">${ZONES[z].label}</span>${actions}</div>`;
   // En tête de zone, l'action principale sur une ligne entière (« + Nouvelle note », « + Nouveau projet ») ;
@@ -320,10 +323,10 @@ function renderSidebar() {
       <div class="side-group">${item('all', v.type === 'all' && !inTree)}${tree}${item('journal')}${count.ephemeral || v.type === 'ephemeral' ? item('ephemeral') : ''}</div>
       ${tags.length ? sideFold('tags', 'tags', ui.tagsOpen, 'Tags', '', `<div class="side-group">${tags.map(([t, c]) => `<button class="side-item${v.type === 'tag' && v.tag === t ? ' sel' : ''}" data-tag="${esc(t)}"><i class="tag-dot" style="--c:var(--c-${hue(t)})"></i><span>${esc(t)}</span>${sideCount('tag:' + t, c)}</button>`).join('')}</div>`) : ''}
     </div>`
-    : z === 'pilot' ? head()
+    : z === 'lounge' || z === 'projects' ? head()
       + `<div class="side-scroll">
       ${newRow('pj-create', 'Nouveau projet')}
-      ${salonOn ? `${cat('Agents')}<div class="side-group">${salonTop}${item('planner')}</div>` : ''}
+      ${salonOn ? `${cat('Agents')}<div class="side-group">${z === 'lounge' ? salonTop : ''}${item('planner')}</div>` : ''}
       ${cat('Projets', `<button class="side-cat-act${v.type === 'projets' && !v.project ? ' sel' : ''}" data-view="projets" title="Tous les projets" aria-label="Tous les projets">${icon('list')}</button>`)}
       <div class="side-group">${projRows.join('') || `<p class="side-empty">Aucun projet pour l’instant.</p>`}</div>
     </div>`
