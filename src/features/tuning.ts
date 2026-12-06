@@ -24,6 +24,7 @@ const AGENT_ITEMS: Omit<Field, 'value' | 'changed'>[] = [
   { key: 'economy', kind: 'text', label: 'Économie de contexte', hint: 'Un agent relit tout son contexte à chaque appel d’outil : ce qu’il y fait entrer se paie à chaque tour suivant. Vide : aucune consigne d’économie.' },
   { key: 'security', kind: 'text', label: 'Audit avant clone ou téléchargement', hint: 'Avant de cloner un dépôt ou de récupérer quoi que ce soit sur internet, l’agent en fait un audit de sécurité et le poste dans le Salon, avec un verdict. Vide : pas d’audit.' },
   { key: 'tests', kind: 'text', label: 'Avec les commandes', hint: 'Ajouté seulement quand « Commandes » est coché, suivi de la liste des commandes permises (Réglages → Autorisations). Omis quand l’équipe a un testeur : lui seul lance les tests.' },
+  { key: 'rigor', kind: 'text', label: 'Méthode et vérification', hint: 'Comprendre avant de modifier, remonter à la cause d’un bug, traiter toutes les parties d’une demande, prouver que ça marche avant de rendre. Vide : pas de consigne de méthode.' },
   { key: 'behavior', kind: 'text', label: 'Façon de travailler', hint: 'Quand agir seul, quand discuter, et la forme du compte rendu.' },
   { key: 'extra', kind: 'text', label: 'Tes consignes', hint: 'Ajoutées à la fin, pour tous les agents de tous les projets : conventions, langue, style de code, ce qu’il ne faut jamais toucher.' },
   { key: 'compactWindow', kind: 'num', label: 'Résumer le contexte à partir de', hint: 'Au-delà, Claude Code résume la conversation au lieu de tout relire à chaque appel d’outil, même avec un modèle qui accepte un million de tokens. 0 : laisser Claude Code décider.', min: 0, max: 2000000, step: 50000, unit: 'tokens' },
@@ -32,7 +33,7 @@ const AGENT_ITEMS: Omit<Field, 'value' | 'changed'>[] = [
   { key: 'artifactAuto', kind: 'bool', label: 'Outil Artifact à la demande', hint: 'Sa définition pèse ~16 000 tokens relus à chaque appel d’outil : il n’est chargé que si le message parle de page, d’artifact, de tableau de bord ou de graphique, puis reste à la discussion.' },
   { key: 'memory', kind: 'bool', label: 'Mémoire automatique de Claude Code', hint: 'Doublon de contexte.md, la mémoire de Studio : coupée, elle économise ~600 tokens par appel et ses lectures.' },
 ];
-const AGENT_PROMPT = ['intro', 'edit', 'context', 'contextEdit', 'economy', 'security', 'behavior', 'extra'];
+const AGENT_PROMPT = ['intro', 'edit', 'context', 'contextEdit', 'economy', 'security', 'rigor', 'behavior', 'extra'];
 const agentText = (k: string): string => { const v = agent?.values[k]; return typeof v === 'string' ? v : ''; };
 
 async function agentCall(body: Record<string, unknown> = {}): Promise<boolean> {

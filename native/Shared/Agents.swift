@@ -896,7 +896,7 @@ struct AgentTeam {
         for m in members {
             let isTester = m.name == Self.testerName
             // Consigne d'un sous-agent : son rôle, la ligne du tableau, la ligne testeur ou non-testeur ; jamais les blocs de l'agent principal.
-            var d: [String: Any] = ["description": m.description, "prompt": (m.prompt.isEmpty ? m.description : m.prompt) + Self.boardLine + (isTester ? Self.testerLine : Self.otherLine)]
+            var d: [String: Any] = ["description": m.description, "prompt": (m.prompt.isEmpty ? m.description : m.prompt) + Self.craftLine + Self.boardLine + (isTester ? Self.testerLine : Self.otherLine)]
             if !m.model.isEmpty { d["model"] = m.model }
             // Jamais l'outil Artifact (~16 000 tokens par appel) : seul l'agent principal publie des pages.
             if m.readOnly { d["tools"] = tools.filter { Self.readTools.contains($0) } }
@@ -907,8 +907,11 @@ struct AgentTeam {
         return String(data: data, encoding: .utf8)
     }
 
+    /// Ajouté à la consigne de chaque spécialiste : la rigueur attendue de tous, quel que soit le rôle écrit par l'utilisateur.
+    static let craftLine = "\n\nVérifie dans le code avant d'affirmer (chemin:ligne) et sépare ce que tu as vérifié de ce que tu supposes. "
+        + "Un brief ambigu, incomplet ou contredit par le code : dis-le dans ton retour au lieu de deviner. Fais ta sous-tâche en entier, rien de plus."
     /// Ajouté à la consigne de chaque spécialiste : le tableau d'équipe passe par la consigne de l'agent principal.
-    static let boardLine = "\n\nRends un résultat bref : faits et chemins, pas de code recopié. Si l'agent principal t'indique un tableau d'équipe, "
+    static let boardLine = "\nRends un résultat bref : faits et chemins, pas de code recopié. Si l'agent principal t'indique un tableau d'équipe, "
         + "lis-le d'abord, ne modifie que les fichiers qu'il te réserve, note dans ton fichier (« - [HH:MM] → destinataire : texte ») "
         + "ce que les autres doivent savoir, et relis-le avant de rendre."
     /// Le testeur signale, il ne corrige pas ; les autres ne lancent ni tests ni build.
@@ -926,10 +929,12 @@ struct AgentTeam {
 
     func prompt(edit: Bool, tester: Bool = false) -> String {
         "Tu peux déléguer à des sous-agents (outil Agent), \(max) au plus à la fois : exploration large, recherches indépendantes, parties sans fichier commun, relecture. "
-        + "Seul pour une tâche courte ou d'un seul tenant. Un sous-agent ne voit pas cette conversation : donne-lui but, fichiers et forme du retour (bref : faits et chemins, sans code recopié). "
+        + "Seul pour une tâche courte ou d'un seul tenant. Un sous-agent ne voit pas cette conversation : donne-lui but, ce que tu sais déjà et as écarté, fichiers, critère de fini et forme du retour (bref : faits et chemins, sans code recopié). "
         + (edit ? "Il travaille dans ta copie : jamais deux sur le même fichier. " : "")
         + (tester ? "Seul le testeur a Bash et lance tests et build. " : "")
-        + "Vérifie ce qu'ils rendent ; ton compte rendu dit qui a fait quoi."
+        + "Ne te fie pas à un retour sans l'avoir vérifié (ouvre les fichiers cités, relis le diff) ; "
+        + (members.contains { $0.name == "relecteur" } ? "un changement non trivial passe par le relecteur avant ton compte rendu, et tu corriges ce qu'il trouve ; " : "")
+        + "ton compte rendu dit qui a fait quoi."
         + (members.isEmpty ? "" : " Spécialistes de l'utilisateur, à préférer quand leur rôle correspond : "
             + members.map { "\($0.name) (\($0.description))" }.joined(separator: " ; ") + ".")
     }
@@ -1346,7 +1351,7 @@ enum AgentTuning {
         Quatre questions au plus, à choix exclusif ; l'utilisateur peut toujours répondre autre chose. Pas de bloc pour une simple confirmation. \
         Le reste des consignes tient, ligne « Commit: » comprise.
         """
-    private static let textKeys = ["intro", "edit", "read", "context", "contextEdit", "economy", "security", "tests", "behavior", "extra"]
+    private static let textKeys = ["intro", "edit", "read", "context", "contextEdit", "economy", "security", "tests", "rigor", "behavior", "extra"]
 
     static let defaults: [String: Any] = [
         // Le ton est ici, une fois pour tous les modes : les agents écrivaient comme des assistants (approbations,
@@ -1398,6 +1403,16 @@ enum AgentTuning {
             risqué : n'exécute rien et demande à l'utilisateur.
             """,
         "tests": "Lance les tests les plus ciblés possible, une fois tes changements faits plutôt qu'après chaque modification.",
+        // Demande du 6 déc. 2026 (« améliore l'intelligence des agents ») : la méthode qui manquait le plus dans les fils
+        // (symptôme corrigé sans la cause, partie de la demande oubliée, « ça marche » jamais vérifié), en clé à part pour
+        // arriver aussi chez qui a personnalisé « behavior ».
+        "rigor": """
+            Méthode : avant de modifier, lis le code concerné et ses appelants. Un bug : reproduis-le, remonte à la cause (pas de rustine sur le \
+            symptôme), puis cherche le même défaut ailleurs. Une demande à plusieurs parties : traite-les toutes et rends compte de chacune. Demande \
+            floue : prends l'interprétation la plus probable et dis laquelle. Change le moins possible, dans les conventions du dépôt, sans refonte \
+            non demandée. Avant de rendre, prouve que ça marche (typage, test ciblé, lancement, capture) et relis ton diff comme un relecteur : cas \
+            limites, états vides, erreurs, appelants cassés. Sépare ce que tu as vérifié de ce que tu supposes ; jamais « ça marche » sans l'avoir vu.
+            """,
         "behavior": """
             Tâche précise : va seul jusqu'au bout, puis rends un compte rendu court (fait, fichiers touchés, reste à décider). Si l'utilisateur veut \
             réfléchir, comparer ou ton avis : ne réalise rien, réponds comme en conversation et attends. Bug vague (« ça marche pas ») : enquête d'abord \
@@ -1461,7 +1476,7 @@ enum AgentTuning {
         [text("intro"), text(mode == "edit" ? "edit" : "read"), text("context"), mode == "edit" ? text("contextEdit") : "",
          text("economy"), text("security"), tests && !tester ? text("tests") : "", tests && !shell ? AgentPermissions.promptLine : "", shell ? AgentPermissions.shellPrompt : "",
          items ? AgentPermissions.itemsLine : "",
-         text("behavior"), text("extra")]
+         text("rigor"), text("behavior"), text("extra")]
             .filter { !$0.isEmpty }.joined(separator: " ")
     }
 

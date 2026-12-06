@@ -573,6 +573,8 @@ button.sl-pub-chip:hover { color: var(--text); background: var(--hover); }
 .todo.pj.pj-lounge { padding: 0; overflow: hidden; min-height: 0; }
 .pj-lounge > .sl-box { flex: 1 0 0; min-width: 0; height: auto; min-height: 0; border: 0; border-radius: 0; background: none; overflow: visible; }
 :root body.lounge #main { background: none; border-color: transparent; overflow: visible; }
+/* Salon un cran plus sombre que le reste de l'app (demande du 6 déc. 2026), thème sombre seulement : cadre, panneau, surfaces et traits. */
+:root[data-theme="dark"] body.lounge { --frame: #050506; --bg: #0a0b0c; --bg-list: #08090a; --surface: #131416; --surface-2: #18191b; --border: #1b1c1f; --border-2: #25272b; }
 .pj-lounge .sl-side { --bg-list: var(--frame); background: none; border-right: 0; padding: 0 8px 0 2px; overflow: hidden; transition: opacity var(--mo-d3), visibility 0s; }
 .pj-lounge .sl-center { background: var(--bg); border: 1px solid var(--border); border-radius: 10px; overflow: hidden; }
 .pj-lounge .sl-now { border: 1px solid var(--border); border-left: 0; border-radius: 0 10px 10px 0; }

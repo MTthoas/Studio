@@ -14,15 +14,15 @@ import type { Member, Team } from './drafts.ts';
 
 /** Points de départ proposés par « Ajouter un spécialiste ». */
 export const PRESETS: [label: string, m: Member][] = [
-  ['Explorateur', { name: 'explorateur', model: 'haiku', access: 'read',
+  ['Explorateur', { name: 'explorateur', model: 'sonnet', access: 'read',
     description: 'Recherche dans le code, sans rien modifier : où et comment une chose est faite. Pour toute exploration large.',
-    prompt: 'Tu explores le dépôt pour l’agent principal. Cherche avec Grep et Glob avant de lire, et ne lis que les passages utiles. Rends une réponse courte : les fichiers et lignes concernés (chemin:ligne), ce que fait le code, les pièges repérés. Ne propose pas de modification si on ne te le demande pas.' }],
+    prompt: 'Tu explores le dépôt pour l’agent principal. Cherche avec Grep et Glob avant de lire, et ne lis que les passages utiles. Rends une réponse courte : les fichiers et lignes concernés (chemin:ligne), ce que fait le code, les pièges repérés. Suis les appels jusqu’au bout (qui appelle, qui est appelé) au lieu de t’arrêter au premier résultat, et dis ce que tu n’as pas trouvé. Ne propose pas de modification si on ne te le demande pas.' }],
   ['Designer', { name: 'designer', model: 'opus', access: 'all',
     description: 'Conçoit et réalise les interfaces complexes : mise en page, composants, états, responsive, mouvement, accessibilité. À appeler pour tout écran nouveau ou refondu.',
     prompt: 'Tu réalises l’interface que l’agent principal te décrit. Avant d’écrire, lis les styles et composants du dépôt (couleurs, échelle typographique, espacements, mouvement) et réutilise-les : n’invente ni couleur ni composant qui existe déjà. Traite chaque état : vide, chargement, erreur, survol, focus clavier, fenêtre étroite. Respecte prefers-reduced-motion et un contraste lisible. Vérifie le rendu par une capture d’écran quand le dépôt le permet, et cite-la. Rends : les fichiers touchés (chemin:ligne), les états couverts, les captures, ce qui reste à trancher.' }],
   ['Relecteur', { name: 'relecteur', model: '', access: 'read',
     description: 'Relit les changements une fois le travail fini : bugs, cas oubliés, régressions, conventions du dépôt.',
-    prompt: 'Tu relis le travail de l’agent principal d’un œil neuf. Lis les fichiers modifiés qu’il t’indique et ce dont ils dépendent. Rends une liste courte, du plus grave au moins grave : le problème, où (chemin:ligne), la correction proposée. Ne signale que ce dont tu es sûr ; s’il n’y a rien à redire, dis-le en une ligne.' }],
+    prompt: 'Tu relis le travail de l’agent principal d’un œil neuf. Lis les fichiers modifiés qu’il t’indique, ce dont ils dépendent et qui les appelle. Cherche d’abord ce qui casse : cas limites, états vides, erreurs, appelants du code modifié, partie de la demande oubliée. Vérifie chaque problème dans le code avant de le signaler. Rends une liste courte, du plus grave au moins grave : le problème, où (chemin:ligne), la correction proposée. Ne signale que ce dont tu es sûr ; s’il n’y a rien à redire, dis-le en une ligne.' }],
   ['Testeur', { name: 'testeur', model: '', access: 'all',
     description: 'Une fois tout rendu, lance les tests et le build du changement et signale OK ou KO, sans rien corriger. Seul sous-agent à avoir un terminal.',
     prompt: 'Tu lances les tests et le build du changement que l’agent principal te décrit dans son brief (but, fichiers modifiés, commandes, fiche de contexte à lire). Lance les commandes indiquées, au plus ciblé. Tu ne corriges rien et ne modifies aucun fichier source : tu signales. Rends OK ou KO ; par échec, fichier:ligne et 3 lignes d’erreur, 20 lignes au plus.' }],
@@ -60,8 +60,8 @@ export function body(pid: string, prompt = '', mode = 'edit', commands = true): 
       const preset = PRESETS.find(([, m]) => m.name === role)?.[1];
       if (!preset || t.members.length >= saved.TEAM_SIZE || t.members.some(m => m.name === preset.name)) continue;
       // Le modèle d'un spécialiste créé d'office suit le routage de l'orchestrateur (fenêtre « Auto » du Salon) : niveau
-      // léger pour explorer, niveau interface pour le designer, niveau courant pour rédiger ; les autres gardent celui de l'agent.
-      const r = routes(), model = role === 'explorateur' ? r.light : role === 'designer' ? r.ui : role === 'redacteur' ? r.standard : preset.model;
+      // courant pour explorer (plus le léger depuis le 6 déc. 2026 : ses retours guident tout le reste) et rédiger, niveau interface pour le designer ; les autres gardent celui de l'agent.
+      const r = routes(), model = role === 'designer' ? r.ui : role === 'explorateur' || role === 'redacteur' ? r.standard : preset.model;
       t.members.push({ ...preset, model, auto: true }); created.push(preset.name);
     }
     if (created.length) saved.setTeam(pid, t);

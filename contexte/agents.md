@@ -72,3 +72,4 @@ Suivi en direct (pulse), activité, suppression groupée : salon.md. Ollama : in
 - **Page Claude** (dans un projet, fixé à la création, `Chat.project` ; absente de la barre latérale et de la palette, entrée par `chat.startIn` depuis la fiche projet) : `src/features/chat.ts`, vue `claude` ; conversations dans le magasin IndexedDB `chats` (`db.ts`) ;
 - (suite) `auto.chat` et `ctx.chat` dans `tuning.ts` ; `ai.run({ chat: true })`.
 - Page Claude : n'y lit que les notes jointes : `attached` (par conversation, `''` avant création), pastilles `.cl-ctx` (`ctxPaint`), passées en `notes` à `ai.run` ; `startIn(projet, notes)` arrive avec des notes déjà jointes.
+- Consigne `rigor` (« Méthode et vérification », 6 déc. 2026) : clé d'`AgentTuning` posée avant `behavior` ; toute clé nouvelle va aussi dans `textKeys`, `AGENT_ITEMS`/`AGENT_PROMPT` (`src/features/tuning.ts`) et le dictionnaire. Sous-agents : `AgentTeam.craftLine` avant `boardLine`.

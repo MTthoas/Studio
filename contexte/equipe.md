@@ -26,4 +26,4 @@ Consignes et lancement : agents.md. Interface (Salon, grille) : salon.md. Comman
 - Sans Bash (case « Commandes » décochée, pas de bulle) : pas de testeur, `AgentBoard.prompt` dit « teste toi-même » ; la consigne `tests` d'`AgentTuning` n'est ajoutée que si `!tester`.
 - **Orchestration** (`AgentBoard.prompt`) : 1 petite demande seul, sinon plan et contrats dans `principal.md` ; 2 lancer ensemble les indépendants ; 3 avec testeur : réconcilier, un seul passage du testeur sur un brief court (but, `git diff --name-only`, commandes, format) ; corriger soi-même.
 - Brief du testeur (étape 3) : ne pas lancer les tests soi-même. Ancienne étape 3 (tester et relire soi-même) = seulement sans testeur.
-
+- Explorateur sur Sonnet (choix du 6 déc. 2026, Haiku jugé trop juste) : `PRESETS` et ajout d'office dans `body()` (`subagents.ts`, niveau `standard` du routage). Un explorateur déjà enregistré dans un projet garde son modèle.

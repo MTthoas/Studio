@@ -10,7 +10,7 @@ import * as github from '../../integrations/github/api.ts';
 import { esc, renderMarkdown } from '../../lib/markdown.ts';
 import { plainText } from '../../lib/diagram.ts';
 import { fold } from '../../lib/fuzzy.ts';
-import { icon, rel, modal, menu, need, toast, confirmBox, errMsg, $, paintIfChanged } from '../../ui/kit.ts';
+import { icon, rel, modal, menu, need, toast, confirmBox, errMsg, $, paintIfChanged, drawKey } from '../../ui/kit.ts';
 import * as review from './review.ts';
 import * as store from '../../core/store.ts';
 import * as model from './model.ts';
@@ -1030,13 +1030,15 @@ export function syncFeed(feed: HTMLElement, blocks: Block[]): boolean {
   const fresh: HTMLElement[] = [];
   let changed = false;
   blocks.forEach((b, i) => {
-    const prev = old.get(b.key);
+    const prev = old.get(b.key), key = drawKey(b.html);
     let el = prev;
-    if (!prev || drawn.get(prev) !== b.html) {
+    if (!prev || drawn.get(prev) !== key) {
       const t = document.createElement('template'); t.innerHTML = b.html.trim();
       el = t.content.firstElementChild as HTMLElement;
-      el.dataset.k = b.key; drawn.set(el, b.html);
+      el.dataset.k = b.key; drawn.set(el, key);
       if (prev?.tagName === 'DETAILS' && el.tagName === 'DETAILS') (el as HTMLDetailsElement).open = (prev as HTMLDetailsElement).open;
+      // Un pli dans le bloc (« Lire la suite », compte rendu) reste comme l'utilisateur l'a laissé quand le bloc est redessiné.
+      if (prev) { const was = prev.querySelectorAll('details'), now = el.querySelectorAll('details'); if (was.length === now.length) now.forEach((x, n) => { if (was[n]?.open) x.open = true; }); }
       if (!prev && !filling) fresh.push(el);
       // Remplacé en pleine entrée (écho « Envoi… » → « Transmis ») : le nouveau reprend l'animation, sans quoi il sauterait.
       else if (prev && /\bfx-(send|reply|in)\b/.test(prev.className)) { const live = prev.getAnimations?.()[0]?.currentTime; el.className += ` ${prev.className.split(' ').filter(c => c.startsWith('fx-')).join(' ')}`; el.style.cssText = prev.style.cssText; if (typeof live === 'number') el.style.animationDelay = `${-live}ms`; setTimeout(() => el?.classList.remove('fx-send', 'fx-reply', 'fx-in'), 1600); }
