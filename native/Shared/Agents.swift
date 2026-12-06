@@ -1653,7 +1653,11 @@ enum AgentPermissions {
     /// (projet rangé dans Documents ou iCloud Drive…) reste ouvert : seul ce qui est à côté est fermé.
     static func privateReads(project pid: String, dirs: [String]) -> [String] {
         let home = NSHomeDirectory()
-        let mine = dirs.map { ($0 as NSString).standardizingPath }
+        // Comparés par leur chemin réel et sans casse (APFS l'ignore) : un autre projet enregistré par un lien ou une autre
+        // casse que ce projet (ou un de ses parents) fermait sinon toute la copie de l'agent, Bash et Read compris,
+        // puisqu'un refus l'emporte sur toute permission.
+        let key = { (p: String) in (((p as NSString).standardizingPath as NSString).resolvingSymlinksInPath).lowercased() }
+        let mine = dirs.flatMap { [($0 as NSString).standardizingPath.lowercased(), key($0)] }
         let personal = [".ssh", ".aws", ".gnupg", ".kube", ".docker", ".azure", ".password-store", ".config/gcloud", ".netrc",
                         ".zsh_history", ".bash_history", ".zsh_sessions", ".zshrc", ".zprofile", ".bashrc", ".bash_profile", ".profile",
                         ".local/share/fish", ".python_history", ".node_repl_history", ".lesshst", ".viminfo",
@@ -1664,7 +1668,7 @@ enum AgentPermissions {
                         "Library/Biome", "Library/Suggestions", "Library/Metadata", "Library/Accounts", "Library/Logs"].map { home + "/" + $0 }
         let others = ProjectFolders.shared.otherProjectDirs(except: pid).map { ($0 as NSString).standardizingPath }
         return (personal + others)
-            .filter { d in !mine.contains { $0 == d || $0.hasPrefix(d + "/") } && !d.contains(")") && !d.contains("\n") }
+            .filter { d in !mine.contains { m in [d.lowercased(), key(d)].contains { m == $0 || m.hasPrefix($0 + "/") } } && !d.contains(")") && !d.contains("\n") }
             .map { "Read(/\($0)/**)" }
     }
 

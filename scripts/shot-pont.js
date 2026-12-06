@@ -4,7 +4,8 @@
 // d'équipe et des échanges. Valable pour n'importe quel `msg.project`. Les dates sont relatives à Date.now().
 // Rendre undefined = demande non simulée (listée en fin de course par shot.ts).
 (msg) => {
-  const now = Date.now();
+  // Heure figée au premier appel : sinon chaque réponse décale les dates, donc les clés des blocs, et le fil rejoue tout.
+  const now = (globalThis.__pontNow ??= Date.now());
   const at = (sec) => new Date(now - sec * 1000).toISOString();
   const pid = msg.project || '';
   const home = '/Users/demo/projets/atelier-lumiere';

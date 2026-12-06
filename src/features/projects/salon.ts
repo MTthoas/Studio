@@ -567,9 +567,9 @@ const SHORT = 480, LEAD = 320;
 const bubble = (x: string, i: number): string => `<div class="sl-bub md" style="--i:${i}">${rich(x)}</div>`;
 /** Un message d'agent en bulles courtes, une par paragraphe. Un pavé ne montre que son début (et sa question finale,
  *  s'il en pose une) : le reste se déplie sous « Lire la suite ». */
-function talk(t: string): string {
+function talk(t: string, reply = ''): string {
   const q = choices.parse(t), { text, shots } = captures(q.text), pics = shots.length ? `<div class="sl-shots">${attach.galleryHTML(shots)}</div>` : '';
-  return bubbles(text) + choices.html(q.questions) + pics;
+  return bubbles(text) + choices.html(q.questions, reply) + pics;
 }
 /** Captures d'écran citées par un agent (`![légende](/…/.git/studio-images/…)`, voir `AgentImages.captureNote` côté Mac) :
  *  retirées du texte et montrées en vignettes sous le message, toujours visibles (jamais sous « Lire la suite »). */
@@ -624,10 +624,12 @@ function crewMember(crew: Crew, name: string): Who | null {
 }
 
 interface Item { at: number; key: string; html: string; who: string }
+/** Empreinte courte d'un texte (djb2) : clé stable d'un message. */
+const hashOf = (t: string): string => { let h = 5381; for (let i = 0; i < t.length; i++) h = (h * 33 + t.charCodeAt(i)) >>> 0; return h.toString(36); };
 /** Tout ce qui se dit dans le fil, du plus ancien au plus récent ; `ask` : la dernière chose écrite est une réponse de l'agent qui pose une question. */
 function itemsOf(d: Detail, crew: Crew, board: BoardMsg[]): { items: Item[]; ask: boolean } {
   const out: Item[] = [], seq = new Map<string, number>(), nth = new Map<string, number>();
-  const add = (at: number, k: string, html: string, who = ''): void => { const key = `${k}|${at}`, n = seq.get(key) ?? 0; seq.set(key, n + 1); out.push({ at, key: n ? `${key}|${n}` : key, html, who }); };
+  const add = (at: number, k: string, html: string, who = '', id = String(at)): void => { const key = `${k}|${id}`, n = seq.get(key) ?? 0; seq.set(key, n + 1); out.push({ at, key: n ? `${key}|${n}` : key, html, who }); };
   let lastTests = 0, lastText = -1;
   const spoken: string[] = [];
   d.actions.forEach((a, i) => {
@@ -650,7 +652,9 @@ function itemsOf(d: Detail, crew: Crew, board: BoardMsg[]): { items: Item[]; ask
       return;
     }
     lastText = i; spoken.push(norm(a.text));
-    add(at, 'ai', msgHTML(crew.main, at, talk(a.text), { cls: 'ai' }), 'main');
+    // Le message suivant de l'utilisateur : la réponse à ses questions à choix, marquée d'un ✓.
+    const next = a.text.includes('```studio-question') ? d.actions.slice(i + 1).find(x => x.kind === 'prompt') : undefined;
+    add(at, 'ai', msgHTML(crew.main, at, talk(a.text, next ? porter.unwrap(next.text).text : ''), { cls: 'ai' }), 'main');
   });
   // Comptes rendus des sous-agents : un message de leur part à l'agent principal, replié s'il est long.
   for (const s of d.subagents ?? []) {
@@ -659,14 +663,16 @@ function itemsOf(d: Detail, crew: Crew, board: BoardMsg[]): { items: Item[]; ask
     const at = ms(s.updated), long = s.report.length > 280 || s.report.split('\n').length > 6;
     add(at, 'report', msgHTML(w, at, long
       ? `<div class="sl-bub"><p class="sl-gist">${mention(crew.main)} ${esc(oneLine(s.report, 120))}</p></div><details class="sl-fold"><summary>Lire le compte rendu${icon('chevron')}</summary>${md(s.report)}</details>`
-      : withTo(talk(s.report), crew.main), { mood: 'done' }), s.id);
+      : withTo(talk(s.report), crew.main), { mood: 'done' }), s.id, s.id); // clé : le sous-agent, pas sa date (qui peut bouger)
   }
   // Tableau d'équipe : seulement l'utilisateur, l'agent principal et les sous-agents de CE fil.
   for (const e of exchanges([], [], board)) {
     const w = e.from === 'Toi' ? crew.me : e.from === 'principal' ? crew.main : crewMember(crew, e.from);
     if (!w || !e.text.trim() || (norm(e.text).length > 0 && spoken.some(x => x.includes(norm(e.text).slice(0, 60))))) continue; // déjà dit (compte rendu, message)
     const dest = e.to === 'principal' ? crew.main : e.to && e.to !== 'Toi' ? crewMember(crew, e.to) : null, to = dest && dest.id !== w.id ? dest : null;
-    add(e.at, 'board', msgHTML(w, e.at, w.me ? plain(e.text) : withTo(talk(e.text), to)), w.me ? 'me' : w.id);
+    // Clé tirée de l'auteur et du texte, pas de l'heure : celle-ci dépend de la date du fichier (lignes sans « [HH:MM] »),
+    // qui bouge à chaque écriture d'un sous-agent ; une clé nouvelle rejouerait l'entrée du message.
+    add(e.at, 'board', msgHTML(w, e.at, w.me ? plain(e.text) : withTo(talk(e.text), to)), w.me ? 'me' : w.id, `${e.from}|${hashOf(e.text)}`);
   }
   out.sort((a, b) => a.at - b.at);
   // Plusieurs messages de suite du même agent : un seul en-tête, comme dans une messagerie.
@@ -779,10 +785,12 @@ function blocksOf(t: Thread, d: Detail | undefined, crew: Crew): { blocks: Block
   for (const i of items) blocks.push({ key: i.key, html: i.html });
   if (!items.length) blocks.push({ key: 'none', html: `<p class="sl-wait">${esc(d.message ?? 'Rien n’a encore été dit dans ce fil.')}</p>` });
   // La dernière réponse de l'agent pose une question : elle est mise en avant, avec un geste pour répondre.
-  if (ask && !work) {
+  // Le fil reste « au travail » jusqu'à ~1 min après la question (fin du processus) : ses choix sont déjà cliquables.
+  if (ask) {
     let i = blocks.length - 1; while (i >= 0 && !blocks[i]?.key.startsWith('ai|')) i--;
     const b = blocks[i];
-    if (b) blocks[i] = { key: b.key, html: b.html.replace('class="sl-msg', 'class="sl-msg ask cf-live').replace('cf cf-idle', 'cf cf-ask').replace('</div></article>', `<div class="sl-ask"><span>${icon('sparkle')}${esc(crew.main.name)} attend ta réponse</span>${b.html.includes('class="sl-ask-qs') ? '' : `<span class="sl-quick">${QUICK.map(q => `<button type="button" class="btn btn-ghost" data-sl="quick" data-text="${esc(q)}">${esc(q)}</button>`).join('')}</span>`}<button class="btn" data-sl="reply">${b.html.includes('class="sl-ask-qs') ? 'Autre réponse…' : 'Répondre…'}</button></div></div></article>`) };
+    if (b && work) { if (b.html.includes('class="sl-ask-qs')) blocks[i] = { key: b.key, html: b.html.replace('class="sl-msg', 'class="sl-msg ask') }; }
+    else if (b) blocks[i] = { key: b.key, html: b.html.replace('class="sl-msg', 'class="sl-msg ask cf-live').replace('cf cf-idle', 'cf cf-ask').replace('</div></article>', `<div class="sl-ask"><span>${icon('sparkle')}${esc(crew.main.name)} attend ta réponse</span>${b.html.includes('class="sl-ask-qs') ? '' : `<span class="sl-quick">${QUICK.map(q => `<button type="button" class="btn btn-ghost" data-sl="quick" data-text="${esc(q)}">${esc(q)}</button>`).join('')}</span>`}<button class="btn" data-sl="reply">${b.html.includes('class="sl-ask-qs') ? 'Autre réponse…' : 'Répondre…'}</button></div></div></article>`) };
   }
   const plan = planHTML(t, d, crew);
   if (plan) blocks.push({ key: 'plan', html: plan });
@@ -913,7 +921,7 @@ function subLine(t: Thread, lane: Lane): string {
 function listHTML(th: Thread[], id: string): string {
   if (!th.length && !(scope ? S.loaded : projs().some(x => stFor(x.id).loaded))) return '<p class="sl-empty-s"><span class="spin"></span>Lecture des fils…</p>';
   const arch = filt === 'arch';
-  const row = (t: Thread): string => { const lane = laneOf(t), sub = subLine(t, lane), on = t.pid === S.pid && t.id === id, pj = scope ? '' : model.byId(t.pid)?.name ?? ''; return `<div class="sl-row${on ? ' cur' : ''}${sub || pj ? ' two' : ''}"${pj ? ` style="--pj:${pjColor(t.pid)}"` : ''} data-id="${esc(t.id)}" data-pid="${esc(t.pid)}"><button type="button" class="sl-pick" data-sl="pick" data-id="${esc(t.id)}" data-pid="${esc(t.pid)}"${on ? ' aria-current="true"' : ''} title="${esc(nameOf(t.s))}"><i class="sl-dot ${lane}" aria-hidden="true"></i><span class="sl-row-b"><span class="sl-row-t">${esc(nameOf(t.s))}</span>${sub || pj ? `<small class="sl-row-s">${pj ? `<i class="sl-pjdot" style="--pj:${pjColor(t.pid)}" aria-hidden="true"></i><b>${esc(pj)}</b>${sub ? ' · ' : ''}` : ''}${esc(sub)}</small>` : ''}</span>${isCodex(t) ? `<span class="sl-tag" title="${esc(`Codex · ${t.s.sub ?? ''}`)}">Codex</span>` : ''}<time>${esc(rel(t.act))}</time></button>${t.group === 'work' || t.id.startsWith('run:') ? '' : arch
+  const row = (t: Thread): string => { const lane = laneOf(t), sub = subLine(t, lane), on = t.pid === S.pid && t.id === id, pj = scope ? '' : model.byId(t.pid)?.name ?? ''; return `<div class="sl-row${on ? ' cur' : ''}${sub || pj ? ' two' : ''}"${pj ? ` style="--pj:${pjColor(t.pid)}"` : ''} data-id="${esc(t.id)}" data-pid="${esc(t.pid)}" data-k="${esc(t.pid)}/${esc(t.id)}"><button type="button" class="sl-pick" data-sl="pick" data-id="${esc(t.id)}" data-pid="${esc(t.pid)}"${on ? ' aria-current="true"' : ''} title="${esc(nameOf(t.s))}"><i class="sl-dot ${lane}" aria-hidden="true"></i><span class="sl-row-b"><span class="sl-row-t">${esc(nameOf(t.s))}</span>${sub || pj ? `<small class="sl-row-s">${pj ? `<i class="sl-pjdot" style="--pj:${pjColor(t.pid)}" aria-hidden="true"></i><b>${esc(pj)}</b>${sub ? ' · ' : ''}` : ''}${esc(sub)}</small>` : ''}</span>${isCodex(t) ? `<span class="sl-tag" title="${esc(`Codex · ${t.s.sub ?? ''}`)}">Codex</span>` : ''}<time>${esc(rel(t.act))}</time></button>${t.group === 'work' || t.id.startsWith('run:') ? '' : arch
     ? `<button type="button" class="sl-x" data-sl="unarch" data-id="${esc(t.id)}" data-pid="${esc(t.pid)}" title="Remettre dans la liste" aria-label="Remettre dans la liste">${icon('restore')}</button>`
     : `<button type="button" class="sl-x" data-sl="arch" data-id="${esc(t.id)}" data-pid="${esc(t.pid)}" title="Archiver (rien n’est effacé)" aria-label="Archiver ce fil">${icon('inbox')}</button>`}</div>`; };
   const grp = (title: string, list: Thread[], extra = ''): string => list.length ? `<section class="sl-grp"><h4>${title}<span>${list.length}</span></h4>${list.map(row).join('')}${extra}</section>` : '';
@@ -1305,8 +1313,9 @@ function paint(): void {
     feed.classList.remove('sl-enter'); void feed.offsetWidth; feed.classList.add('sl-enter');
   }
   const list = need('[data-sl-list]', root), tops = rowTops(list);
-  if (paintIfChanged(list, listHTML(all, id))) glide(list, tops);
-  paintIfChanged(need('[data-sl-filt]', root), filtHTML(all));
+  // Mise à jour sur place : une heure relative qui change ne recrée pas la liste (pastilles « au travail » qui repartiraient de zéro).
+  if (morphIfChanged(list, listHTML(all, id))) glide(list, tops);
+  morphIfChanged(need('[data-sl-filt]', root), filtHTML(all));
   for (const b of root.querySelectorAll<HTMLElement>('[data-sl-projbtn]')) paintIfChanged(b, b.classList.contains('sl-proj-mini') ? projIcons.tile(p) : scope ? `${projIcons.tile(p)}<span>${esc(p.name)}</span>${icon('chevron')}` : `<i class="sl-all" aria-hidden="true">${icon('star')}</i><span>Tous les projets</span>${icon('chevron')}`);
   const nb = need('[data-sl-n]', root), nt = String(all.filter(t => !isArch(t)).length); if (nb.textContent !== nt) nb.textContent = nt;
   let ask = false, crew: Crew | null = null, blocks: Block[];
@@ -1318,6 +1327,7 @@ function paint(): void {
   const before = switched ? null : new Set(Array.from(feed.children, x => (x as HTMLElement).dataset.k));
   const changed = syncFeed(feed, blocks);
   pub.after(feed);
+  choices.restore(feed);
   attach.hydrate(feed, p.id);
   // Seuls les blocs vraiment nouveaux s'animent (un bloc redessiné garde sa place sans rejouer son entrée).
   // Un message « envoi… » remplacé par sa version écrite par le Mac n'est pas du neuf : il ne rejoue pas son entrée.
@@ -1340,16 +1350,16 @@ function paint(): void {
   // Captures citées dans le fil (messages de l'agent principal et comptes rendus) : la matière de la vue Design.
   const shots = shotsOf(d, crew);
   const head = need('[data-sl-head]', root);
-  paintIfChanged(head, headHTML(cur, crew, ask));
+  morphIfChanged(head, headHTML(cur, crew, ask));
   head.querySelector('[data-sl="now"]')?.setAttribute('aria-pressed', String(teamShown(root)));
   // Un filet court sous la barre tant que l'équipe travaille ; la vue Design remplace la discussion sans la démonter.
   need('[data-sl-live]', root).classList.toggle('on', cur?.group === 'work');
-  paintIfChanged(need('[data-sl-cons]', root), cur && crew ? consHTML(cur, d, crew) : '');
+  morphIfChanged(need('[data-sl-cons]', root), cur && crew ? consHTML(cur, d, crew) : '');
   // Colonne de droite : Équipe puis Technique. Squelette tant que le fil démarre ; quand le vrai contenu
   // remplace le squelette, il entre une fois en fondu (pas à chaque mise à jour).
   // Onglets Code et Aperçu : la vue design.ts, dessinée seulement colonne visible (le cadre du site n'est jamais rechargé).
   const col = need<HTMLElement>('[data-sl-team]', root), skel = !(cur && crew), wasSkel = col.dataset.skel === '1', ct = skel || (colTab === 'mon' && !infra.knownServers(p.id).length) ? 'team' : colTab;
-  paintIfChanged(need('[data-sl-ctabs]', root), cur && crew ? tabsHTML(cur, d, crew, shots.length) : '');
+  morphIfChanged(need('[data-sl-ctabs]', root), cur && crew ? tabsHTML(cur, d, crew, shots.length) : '');
   const colH = cur && crew ? colHTML(nowHTML(cur, d, crew, ask), journalHTML(cur, d, crew)) : opening?.pid === p.id ? colHTML(skelHTML('team')) : '';
   need<HTMLElement>('[data-sl-ccol]', root).hidden = ct !== 'team';
   if (morphIfChanged(col, colH) && wasSkel && !skel && !calm()) { col.classList.remove('sl-reveal'); void col.offsetWidth; col.classList.add('sl-reveal'); }
@@ -1679,6 +1689,7 @@ function bind(r: HTMLElement): void {
   });
   r.addEventListener('keydown', e => {
     if (p && pub.key(e, p)) return; // carte de publication : ⌘⏎, Échap, et Entrée qui n'envoie pas de message
+    if (choices.key(e)) return; // questions à choix : flèches et 1…6
     if (e.key === 'Escape' && (prof || r.classList.contains('sl-now-open'))) { e.preventDefault(); closeProf(); r.classList.remove('sl-now-open'); paint(); return; }
     if (target(e) instanceof HTMLTextAreaElement && e.key === 'Enter' && !e.shiftKey && !e.isComposing) { e.preventDefault(); void send(); }
     // ⇧⌘↵ : message forcé (le tour en cours est coupé, le portier le remet à l'agent tout de suite).
