@@ -7,7 +7,7 @@
 :root #app { grid-template-columns: var(--rail-w) var(--side-w) var(--list-w) minmax(0, 1fr); padding: 8px 8px 8px 0; }
 :root body:is(.no-side, .side-none) #app { grid-template-columns: var(--rail-w) 0 var(--list-w) minmax(0, 1fr); padding-left: 0; }
 :root body.no-list #app { grid-template-columns: var(--rail-w) var(--side-w) 0 minmax(0, 1fr); }
-:root body.no-list:is(.no-side, .side-none) #app { grid-template-columns: var(--rail-w) 0 0 minmax(0, 1fr); }
+:root body.no-list:is(.no-side, .side-none) #app { grid-template-columns: var(--rail-w) 0 0 minmax(0, 1fr); padding-left: 0; }
 /* Mode concentration : tout s'efface, rail compris (classe répétée pour passer devant les règles ci-dessus). */
 :root body.focus.focus.focus #app { grid-template-columns: 0 0 0 minmax(0, 1fr); padding-left: 8px; }
 :root #rail { grid-column: 1; } :root #sidebar { grid-column: 2; } :root #list { grid-column: 3; } :root #main { grid-column: 4; }
@@ -15,12 +15,13 @@
 :root body.focus #rail { visibility: hidden; opacity: 0; }
 
 /* ---------- Rail ---------- */
-:root #rail { min-width: 0; min-height: 0; overflow: hidden; display: flex; flex-direction: column; align-items: center; gap: 4px; padding: 4px 0 6px; -webkit-user-select: none; user-select: none; }
+:root #rail { min-width: 0; min-height: 0; overflow: hidden auto; scrollbar-width: none; display: flex; flex-direction: column; align-items: center; gap: 4px; padding: 4px 0 6px; -webkit-user-select: none; user-select: none; }
 :root #rail > * { flex: none; }
+:root #rail::-webkit-scrollbar { display: none; } /* fenêtre très basse (480 px, iPhone couché) : le pied reste atteignable en défilant */
 :root #rail .rail-logo { flex: none; width: 36px; height: 36px; padding: 0; justify-content: center; margin-bottom: 2px; }
 :root #rail .rail-logo .logo { width: 22px; height: 22px; }
 :root #rail .rail-zones { display: flex; flex-direction: column; gap: 4px; margin-top: 10px; }
-/* Écrire et Salon d'abord (les deux mondes de l'app), Accueil et Plus un cran plus bas (28 nov. 2026). */
+/* Cinq destinations : Accueil, Salon, Projets, Notes, puis Plus sous le filet (7 déc. 2026). */
 :root #rail .rail-rest { margin-top: 6px; padding-top: 10px; border-top: 1px solid var(--border); }
 :root #rail .rail-foot { margin-top: auto; display: flex; flex-direction: column; gap: 2px; }
 :root #rail .rail-btn { position: relative; width: 36px; height: 36px; display: grid; place-items: center; border-radius: 9px; color: var(--text-3); transition: background-color var(--mo-d2, .12s) var(--mo-out, ease), color var(--mo-d2, .12s) var(--mo-out, ease), scale var(--mo-d4, .2s) var(--mo-spring, ease); }
@@ -30,6 +31,14 @@
 :root #rail .rail-btn:hover { background: var(--hover); color: var(--text); }
 :root #rail .rail-btn:active { scale: .94; }
 :root #rail .rail-btn.sel { background: var(--active); color: var(--text); }
+/* Zones : une destination par bouton, icône seule, nom en infobulle (7 déc. 2026 : « je préfère 1 icône »). La zone ouverte prend sa teinte. */
+:root #rail .rail-zone { width: 40px; height: 40px; border-radius: 11px; }
+:root #rail .rail-zone .ic { width: 20px; height: 20px; }
+:root #rail .rail-zone[data-zone="lounge"] .ic { width: 23px; height: 23px; }
+:root #rail .rail-zone.sel .ic { color: var(--zc, currentColor); }
+:root #rail .rail-zone[data-zone="home"] { --zc: var(--accent); }
+:root #rail .rail-zone[data-zone="lounge"], :root #rail .rail-zone[data-zone="projects"] { --zc: var(--c-violet); }
+:root #rail .rail-zone[data-zone="write"] { --zc: var(--c-amber); }
 :root #rail :is(.rail-btn, .rail-logo):focus-visible { outline: 2px solid color-mix(in srgb, var(--text) 55%, transparent); outline-offset: -2px; }
 /* Pastille : mise à jour, notifications non lues (Plus) ; verte quand des agents travaillent (Piloter). */
 :root #rail .rail-dot { position: absolute; top: 7px; right: 7px; width: 6px; height: 6px; border-radius: 50%; background: var(--accent); box-shadow: 0 0 0 2px var(--frame); }

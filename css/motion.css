@@ -1,9 +1,12 @@
 /* Mouvement : un seul système pour toute l'application (jetons, surfaces, contrôles, indicateurs glissants, contenu).
    Piloté par src/ui/motion.ts (niveau `data-motion` sur <html> : full | subtle | off). Importé EN DERNIER par css/app.css :
    les sélecteurs sont préfixés de `:root` pour l'emporter à spécificité égale, sans `!important`.
-   Règles du système : durées de 90 à 420 ms, ressorts brefs (4 % de dépassement au plus), seuls transform / opacity / clip-path
-   bougent, aucune boucle hors états « au travail ». Les propriétés individuelles `translate` et `scale` sont utilisées pour ne
-   jamais entrer en conflit avec les `transform` existants. `prefers-reduced-motion` est déjà coupé globalement par css/app.css. */
+   Règles du système : durées de 90 à 420 ms et ressorts brefs (4 % de dépassement) pour les gestes courants ; au niveau full
+   (7 déc. 2026), les grandes surfaces (fenêtres, vues, cartes, pastille du rail) vont jusqu'à ~600 ms et ~10 % de dépassement
+   (--mo-spring-big, un seul rebond). Une fermeture est toujours plus brève que l'ouverture. Seuls transform / opacity / clip-path
+   (et un filter léger) bougent, aucune boucle hors états « au travail ». Les propriétés individuelles `translate` et `scale` sont
+   utilisées pour ne jamais entrer en conflit avec les `transform` existants. `prefers-reduced-motion` est déjà coupé globalement
+   par css/app.css ; tout ce qui est expressif est sous `:root[data-motion="full"]`, subtle n'en garde que des fondus courts. */
 
 /* ---------- 1. Jetons ---------- */
 :root {
@@ -22,17 +25,21 @@
   --mo-s: .96;                                 /* échelle de départ des surfaces */
   --mo-press: .97;                             /* échelle à l'appui */
   --mo-press-row: .985;                        /* échelle à l'appui d'une ligne large */
+  --mo-d6: calc(560ms * var(--mo-k));          /* grandes surfaces au ressort ample (full) */
+  --mo-spring-big: cubic-bezier(.3, 1.45, .45, 1); /* repli du ressort ample : ~10 % de dépassement */
+  --mo-lift: -3px;                             /* levée d'une carte survolée */
 }
 @supports (transition-timing-function: linear(0, 1)) {
+  :root { --mo-spring-big: linear(0, 0.09 5%, 0.3 10%, 0.53 15%, 0.73 20%, 0.88 25%, 0.99 30%, 1.06 35%, 1.095 40%, 1.1 45%, 1.09 50%, 1.065 55%, 1.04 60%, 1.015 65%, 0.998 70%, 0.99 75%, 0.988 80%, 0.99 85%, 0.995 90%, 0.998 95%, 1); }
   :root { --mo-spring: linear(0, 0.042 4.2%, 0.143 8.3%, 0.275 12.5%, 0.415 16.7%, 0.55 20.8%, 0.672 25%, 0.775 29.2%, 0.858 33.3%, 0.922 37.5%, 0.969 41.7%, 1.001 45.8%, 1.022 50%, 1.033 54.2%, 1.038 58.3%, 1.038 62.5%, 1.035 66.7%, 1.03 70.8%, 1.025 75%, 1.02 79.2%, 1.015 83.3%, 1.01 87.5%, 1.007 91.7%, 1.004 95.8%, 1); }
 }
 /* Discret : fondus et micro-déplacements seulement, pas de ressort. */
 :root[data-motion="subtle"] {
   --mo-k: .7; --mo-dx: 0px; --mo-dy: 3px; --mo-s: .99; --mo-press: .99; --mo-press-row: .995;
-  --mo-spring: var(--mo-out);
+  --mo-spring: var(--mo-out); --mo-spring-big: var(--mo-out); --mo-lift: -1px;
 }
 /* Aucun : tout est coupé, sauf les indicateurs d'attente (tourniquet, point « en direct »). */
-:root[data-motion="off"] { --mo-k: 0; --mo-dx: 0px; --mo-dy: 0px; --mo-s: 1; --mo-press: 1; --mo-press-row: 1; }
+:root[data-motion="off"] { --mo-k: 0; --mo-dx: 0px; --mo-dy: 0px; --mo-s: 1; --mo-press: 1; --mo-press-row: 1; --mo-lift: 0px; }
 :root[data-motion="off"] *:not(.spin, .st.live, .ss-live.on, .mo-work > *, .sa-wait i, .sl-dots i, .caret),
 :root[data-motion="off"] *:not(.spin, .st.live, .ss-live.on, .mo-work > *, .sa-wait i, .sl-dots i, .caret)::before,
 :root[data-motion="off"] *:not(.spin, .st.live, .ss-live.on, .mo-work > *, .sa-wait i, .sl-dots i, .caret)::after { animation: none; transition: none; }
@@ -125,6 +132,12 @@
 :root :is(.lv-tabs, .pj-tabs) button { position: relative; }
 :root :is(.lv-tabs, .pj-tabs) button.sel { border-bottom-color: transparent; }
 :root :is(.lv-tabs, .pj-tabs) button.sel::after { content: ""; position: absolute; left: 0; right: 0; bottom: -2px; height: 2px; border-radius: 1px; background: var(--c, var(--text)); pointer-events: none; transform-origin: 0 50%; }
+/* Rail (groupe `rail`, Réglages compris) et fil choisi du Salon (groupe `sl`) : même pastille en pseudo-élément, que motion.ts
+   fait glisser au ressort ample d'une zone à l'autre malgré le repeint. Le fond de rail.css:32 / salon.css:67 passe au ::before. */
+:root #rail .rail-btn.sel, :root .sl-list .sl-row.cur, :root .sl-list .sl-row.cur:hover { isolation: isolate; background: transparent; }
+:root #rail .rail-btn.sel::before, :root .sl-list .sl-row.cur::before { content: ""; position: absolute; inset: 0; z-index: -1; border-radius: inherit; background: var(--active); pointer-events: none; }
+/* Gestes des icônes du rail (motion.ts, railGesture) : chaque tracé tourne ou s'écrase autour de sa propre boîte. */
+:root #rail .rail-btn .ic > * { transform-box: fill-box; }
 
 /* ---------- 5. Contenu ---------- */
 /* Fantôme de vue : l'ancien contenu de #main, rejoué en sortie au-dessus du nouveau (motion.view), puis détruit. */
@@ -170,3 +183,54 @@
 :root .kb-card.dragging { scale: .98; opacity: .4; }
 :root .kb-col.over { box-shadow: inset 0 0 0 1px var(--border-2); }
 :root .kb-cards { transition: background-color var(--mo-d2) var(--mo-out); }
+
+/* ---------- 7. Cartes : levée au survol, bord qui s'éclaire (full : ressort ample ; subtle : 1 px ; off : rien) ---------- */
+@media (hover: hover) {
+  :root :is(.pj-card, .hm-note, .lv-proj) { transition: border-color var(--mo-d2) var(--mo-out), background-color var(--mo-d2) var(--mo-out), box-shadow var(--mo-d3) var(--mo-out), translate var(--mo-d5) var(--mo-spring-big), scale var(--mo-d4) var(--mo-spring); }
+  /* `transform: none` neutralise le translateY d'app.css:1164 : la levée passe par `translate`, qui ne gêne pas les entrées WAAPI. */
+  :root :is(.pj-card, .hm-note, .lv-proj):hover { transform: none; translate: 0 var(--mo-lift); box-shadow: 0 12px 24px -16px rgba(0, 0, 0, .35); }
+  :root :is(.hm-note, .lv-proj):hover { border-color: color-mix(in srgb, var(--text) 22%, var(--border)); }
+  :root :is(.pj-card, .hm-note, .lv-proj):active { translate: 0 0; scale: var(--mo-press-row); transition-duration: var(--mo-d1); }
+}
+
+/* ---------- 8. Niveau full : le geste se voit ---------- */
+/* Rail : la pastille verte respire tant que des agents travaillent (état « au travail », seule boucle admise ; part de 0 %
+   d'opacité pour ne pas clignoter quand le rail est repeint). */
+:root[data-motion="full"] #rail .rail-dot.live::after { content: ""; position: absolute; inset: 0; border-radius: 50%; background: var(--c-green); opacity: 0; pointer-events: none; animation: mo-breathe 2.4s var(--mo-out) infinite; }
+@keyframes mo-breathe { 0% { opacity: .55; scale: 1; } 70%, 100% { opacity: 0; scale: 2.6; } }
+
+/* Pression : retour au ressort ample (l'appui reste bref, l'échelle descend un peu plus). Envoyer du Salon garde sa propre liste
+   de transitions (salon.css:379), que ces listes à 6 valeurs décaleraient. */
+:root[data-motion="full"] { --mo-press: .955; }
+:root[data-motion="full"] :is(.btn, .icon-btn, .ag-seg label, .lv-tabs button, .pj-tabs button, .set-nav button, .ss-sub, .pj-cc, .hm-agent > button):not([data-sl-send]) {
+  transition-duration: var(--mo-d2), var(--mo-d2), var(--mo-d2), var(--mo-d2), var(--mo-d2), var(--mo-d5);
+  transition-timing-function: var(--mo-out), var(--mo-out), var(--mo-out), var(--mo-out), var(--mo-out), var(--mo-spring-big);
+}
+:root[data-motion="full"] :is(.btn, .icon-btn, .ag-seg label, .lv-tabs button, .pj-tabs button, .set-nav button, .ss-sub, .pj-cc, .hm-agent > button):not([data-sl-send]):active { transition-duration: var(--mo-d1); }
+
+/* Fenêtre : naît du bouton qui l'ouvre (--mo-ox / --mo-oy posés par motion.ts, modalOrigin) ; palette et saisie tombent du haut. */
+:root[data-motion="full"] .backdrop:not(.mo-ghost) .modal { transform-origin: var(--mo-ox, 50%) var(--mo-oy, 40%); animation: mo-modal-big var(--mo-d6) var(--mo-spring-big) backwards; }
+:root[data-motion="full"] .backdrop:not(.mo-ghost):has(.palette, .capture, .modal.ask) .modal { transform-origin: 50% 0; animation: mo-pal-big var(--mo-d5) var(--mo-spring-big) backwards; }
+:root[data-motion="full"] .mo-ghost.backdrop .modal { animation: mo-modal-out-big var(--mo-d2) var(--mo-in) forwards; }
+@keyframes mo-modal-big { from { opacity: 0; scale: .9; translate: 0 14px; } }
+@keyframes mo-pal-big { from { opacity: 0; scale: .95; translate: 0 -10px; } }
+@keyframes mo-modal-out-big { to { opacity: 0; scale: .95; translate: 0 6px; } }
+/* Menu : jaillit de son déclencheur (la règle des fantômes, plus spécifique, garde la sortie). */
+:root[data-motion="full"] .menu { animation: mo-menu-big var(--mo-d4) var(--mo-spring-big) backwards; }
+@keyframes mo-menu-big { from { opacity: 0; scale: .88; translate: 0 -4px; } }
+/* Toast : monte du bas d'un rebond ; sortie inchangée (section 2), plus brève. Pas de `:not(.out)` : changer d'animation à la
+   sortie rejouerait l'entrée. */
+:root[data-motion="full"] .toast:not(.mo-ghost) { transform-origin: 50% 100%; animation: mo-toast-big var(--mo-d6) var(--mo-spring-big) backwards; }
+@keyframes mo-toast-big { from { opacity: 0; translate: 0 36px; scale: .86; } }
+
+/* Salon : l'avatar « pop », les bulles de l'agent arrivent de la gauche, mon message jaillit du champ (blocs `.sl-new` seulement :
+   salon.ts ne pose la classe que sur les nouveaux venus, rien ne rejoue au repeint ni pendant le streaming). */
+:root[data-motion="full"] .sl-new.sl-msg:not(.me) > .sl-av, :root[data-motion="full"] .sl-new.sl-note .sl-av { animation-name: mo-sl-pop; animation-duration: var(--mo-d5); animation-timing-function: var(--mo-spring-big); }
+:root[data-motion="full"] .sl-new.sl-msg:not(.me) .sl-bub { transform-origin: 0 0; animation-name: mo-sl-left; animation-duration: var(--mo-d5); animation-timing-function: var(--mo-spring-big); }
+:root[data-motion="full"] .sl-new.sl-msg.me { animation-name: mo-sl-right; animation-duration: var(--mo-d6); animation-timing-function: var(--mo-spring-big); }
+@keyframes mo-sl-pop { from { opacity: 0; scale: .3; rotate: -14deg; } }
+@keyframes mo-sl-left { from { opacity: 0; translate: -14px 6px; scale: .94; } }
+@keyframes mo-sl-right { from { opacity: 0; translate: 0 28px; scale: .9; } }
+/* Zone de saisie : au focus elle se soulève et s'éclaire (le dépôt de fichier garde son propre halo, salon.css:603). */
+:root[data-motion="full"] .sl-comp { transition: border-color var(--mo-d2) var(--mo-out), box-shadow var(--mo-d4) var(--mo-out), translate var(--mo-d5) var(--mo-spring-big); }
+:root[data-motion="full"] .sl-comp:not(.at-drop):focus-within { translate: 0 -2px; box-shadow: 0 0 0 3px var(--accent-soft), 0 14px 28px -18px rgba(0, 0, 0, .45); }

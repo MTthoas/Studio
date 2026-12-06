@@ -20,9 +20,15 @@
 //
 // Anti-clignotement : les zones repeintes périodiquement (paintIfChanged) ne rejouent rien. Une entrée n'a lieu que pour une vraie
 // apparition : changement de vue, ou élément portant une clé (data-k, data-mo-key, data-id…) jamais vue dans son conteneur.
+//
+// Niveau « full » (7 déc. 2026, « fais du motion design à fond ») : ressort ample (SPRING_BIG, ~10 % de dépassement) pour les gestes
+// forts. Rail : la pastille de sélection glisse d'une zone à l'autre malgré le repeint (mémoire par conteneur, FLIP sur ::before),
+// l'icône de la zone choisie fait son geste (railGesture). Vues : entrée orientée par l'ordre des zones du rail
+// (vertical) ou par la profondeur (horizontal), en-tête puis blocs et cartes en cascade. Salon : la sélection d'un fil glisse
+// (groupe « sl »), Envoyer décolle. Fenêtres : ouverture depuis le déclencheur (--mo-ox / --mo-oy). Cases, bascules : rebond.
 
 export type Level = 'full' | 'subtle' | 'off';
-type Opts = { dx?: number; dy?: number; delay?: number; scale?: number; duration?: number };
+type Opts = { dx?: number; dy?: number; delay?: number; scale?: number; duration?: number; big?: boolean };
 
 const STORE = 'studio.motion';
 const OUT = 'cubic-bezier(.2, .8, .2, 1)';
@@ -30,15 +36,18 @@ const IN = 'cubic-bezier(.4, 0, 1, 1)';
 const IN_OUT = 'cubic-bezier(.45, 0, .2, 1)';
 const SPRING_LINEAR = 'linear(0, 0.042 4.2%, 0.143 8.3%, 0.275 12.5%, 0.415 16.7%, 0.55 20.8%, 0.672 25%, 0.775 29.2%, 0.858 33.3%, 0.922 37.5%, 0.969 41.7%, 1.001 45.8%, 1.022 50%, 1.033 54.2%, 1.038 58.3%, 1.038 62.5%, 1.035 66.7%, 1.03 70.8%, 1.025 75%, 1.02 79.2%, 1.015 83.3%, 1.01 87.5%, 1.007 91.7%, 1.004 95.8%, 1)';
 const SPRING_FALLBACK = 'cubic-bezier(.3, 1.25, .5, 1)';
-const STAGGER = 24, MAX_CASCADE = 12, MAX_FRESH = 8;
+// Ressort ample (niveau full) : ~10 % de dépassement, un rebond, posé vers 70 %. Même courbe que --mo-spring-big (css/motion.css).
+const SPRING_BIG = 'linear(0, 0.09 5%, 0.3 10%, 0.53 15%, 0.73 20%, 0.88 25%, 0.99 30%, 1.06 35%, 1.095 40%, 1.1 45%, 1.09 50%, 1.065 55%, 1.04 60%, 1.015 65%, 0.998 70%, 0.99 75%, 0.988 80%, 0.99 85%, 0.995 90%, 0.998 95%, 1)';
+const SPRING_BIG_FALLBACK = 'cubic-bezier(.3, 1.45, .45, 1)';
+const STAGGER = 24, MAX_CASCADE = 16, MAX_FRESH = 8;
 
 const html = document.documentElement;
 const reduce = typeof matchMedia === 'function' ? matchMedia('(prefers-reduced-motion: reduce)') : null;
 const hasAnimate = typeof Element !== 'undefined' && typeof Element.prototype.animate === 'function';
 let lvl: Level = 'full';
 let started = false;
-let spring = SPRING_FALLBACK;
-try { if (typeof CSS !== 'undefined' && CSS.supports('transition-timing-function', SPRING_LINEAR)) spring = SPRING_LINEAR; } catch { /* repli */ }
+let spring = SPRING_FALLBACK, springBig = SPRING_BIG_FALLBACK;
+try { if (typeof CSS !== 'undefined' && CSS.supports('transition-timing-function', SPRING_LINEAR)) { spring = SPRING_LINEAR; springBig = SPRING_BIG; } } catch { /* repli */ }
 
 function readLevel(): Level {
   try { const v = localStorage.getItem(STORE); return v === 'subtle' || v === 'off' || v === 'full' ? v : 'full'; } catch { return 'full'; }
@@ -56,10 +65,15 @@ export function setLevel(l: Level): void {
 const on = (): boolean => hasAnimate && lvl !== 'off' && !(reduce && reduce.matches);
 const k = (): number => lvl === 'subtle' ? .7 : 1;
 const dxMax = (): number => lvl === 'subtle' ? 0 : 14;
-const dy = (px: number): number => lvl === 'subtle' ? Math.min(3, px) : px;
+// Discret : 3 px au plus, dans les deux sens (une montée négative restait entière).
+const dy = (px: number): number => lvl === 'subtle' ? Math.sign(px) * Math.min(3, Math.abs(px)) : px;
+/** Vrai au niveau « full » : gestes amples (ressort SPRING_BIG, échelles, cascades longues). */
+const isFull = (): boolean => lvl === 'full';
+/** Courbe des gestes forts : ressort ample en full, sortie douce sinon. */
+const bigEase = (): string => isFull() ? springBig : OUT;
 
 /** element.animate protégé : null si mouvement coupé, élément absent ou erreur (courbe inconnue : on retente en cubic-bezier). */
-function play(el: Element | null | undefined, frames: Keyframe[], o: KeyframeAnimationOptions & { pseudoElement?: string }): Animation | null {
+function play(el: Element | null | undefined, frames: Keyframe[], o: KeyframeAnimationOptions): Animation | null {
   if (!el || !el.isConnected || !on()) return null;
   try { return el.animate(frames, o); } catch {
     try { return el.animate(frames, { ...o, easing: OUT }); } catch { return null; }
@@ -69,9 +83,11 @@ function play(el: Element | null | undefined, frames: Keyframe[], o: KeyframeAni
 // ---------- Aides publiques ----------
 
 export function enter(el: Element | null | undefined, o: Opts = {}): void {
-  const x = o.dx ?? 0, y = dy(o.dy ?? 8), s = o.scale ?? 1;
+  // big : ressort ample au niveau full (échelle de départ gardée), sinon l'entrée habituelle (échelle ramenée à 1 en discret).
+  const big = !!o.big && isFull();
+  const x = lvl === 'subtle' ? 0 : o.dx ?? 0, y = dy(o.dy ?? 8), s = lvl === 'subtle' ? 1 : o.scale ?? 1;
   play(el, [{ opacity: 0, translate: `${x}px ${y}px`, scale: String(s) }, { opacity: 1, translate: '0 0', scale: '1' }],
-    { duration: (o.duration ?? 240) * k(), delay: (o.delay ?? 0) * k(), easing: spring === SPRING_LINEAR && !o.dx ? spring : OUT, fill: 'backwards' });
+    { duration: (o.duration ?? 240) * k(), delay: (o.delay ?? 0) * k(), easing: big ? springBig : spring === SPRING_LINEAR && !o.dx ? spring : OUT, fill: 'backwards' });
 }
 
 export function leave(el: Element | null | undefined): Promise<void> {
@@ -102,6 +118,8 @@ export function shake(el: Element | null | undefined): void {
 export function count(el: Element | null | undefined, from: number, to: number): void {
   if (from === to) return;
   const y = to > from ? 8 : -8;
+  // Full : le chiffre arrive de plus loin, petit et rebondit (retour d'action visible sur un compteur de 10 px).
+  if (isFull()) { play(el, [{ opacity: 0, translate: `0 ${y * 1.4}px`, scale: '.7' }, { opacity: 1, translate: '0 0', scale: '1' }], { duration: 420, easing: springBig }); return; }
   play(el, [{ opacity: 0, translate: `0 ${dy(y)}px` }, { opacity: 1, translate: '0 0' }], { duration: 240 * k(), easing: OUT });
 }
 
@@ -246,8 +264,12 @@ function rolls(nodes: Element[], cs: Set<HTMLElement>, go: boolean): void {
 // ---------- Indicateurs glissants (ligne ou onglet actif) ----------
 
 interface Mem { key: string; x: number; y: number; w: number; h: number; i: number; cy: number; el?: Element; a?: Animation; fr?: Keyframe[]; o?: KeyframeAnimationOptions }
-interface Group { name: string; sel: string; box: string; pseudo: '::before' | '::after'; line?: boolean; single?: boolean; main?: boolean; panel?: string }
+// spring : glissement au ressort ample (niveau full). Rail : la boîte (#rail) survit au repeint par innerHTML, sa mémoire aussi ;
+// le bouton des Réglages en fait partie (la pastille descend jusqu'à l'engrenage). Salon : liste des fils (.sl-list), remontée à chaque montage (main).
+interface Group { name: string; sel: string; box: string; pseudo: '::before' | '::after'; line?: boolean; single?: boolean; main?: boolean; panel?: string; spring?: boolean }
 const GROUPS: Group[] = [
+  { name: 'rail', sel: '#rail .rail-btn.sel', box: '#rail', pseudo: '::before', single: true, spring: true },
+  { name: 'sl', sel: '.sl-list .sl-row.cur', box: '.sl-list', pseudo: '::before', single: true, main: true, spring: true },
   { name: 'side', sel: '#sidebar .side-item.sel', box: '#sidebar', pseudo: '::before', single: true },
   { name: 'pj', sel: '.pj-tabs button.sel', box: '.pj-tabs', pseudo: '::after', line: true, single: true, main: true, panel: '.pj-body' },
   { name: 'lv', sel: '.lv-tabs:not(.pj-tabs) button.sel', box: '.lv-tabs', pseudo: '::after', line: true, main: true },
@@ -293,9 +315,12 @@ function trackers(go: boolean): void {
       if (Math.abs(x) < 1 && Math.abs(y) < 1 && Math.abs(sx - 1) < .01 && Math.abs(sy - 1) < .01) return;
       const dist = Math.hypot(x, y);
       const fr: Keyframe[] = [{ transformOrigin: '0 0', transform: `translate(${x}px, ${y}px) scale(${sx}, ${sy})` }, { transformOrigin: '0 0', transform: 'none' }];
-      const o: KeyframeAnimationOptions = { duration: Math.min(340, 170 + dist * .35) * k(), easing: OUT };
+      // Ressort (rail, fils du Salon) : plus long, la pastille dépasse sa cible et revient s'y poser.
+      const sp = !!g.spring && isFull();
+      const o: KeyframeAnimationOptions = sp ? { duration: Math.min(580, 380 + dist * .5), easing: springBig } : { duration: Math.min(340, 170 + dist * .35) * k(), easing: OUT };
       const a = play(el, fr, { ...o, pseudoElement: g.pseudo });
       if (a) { now.a = a; now.fr = fr; now.o = o; }
+      if (g.name === 'rail' && !same) railGesture(el);
       if (g.panel && old.i !== now.i) { // le contenu glisse dans le sens de l'onglet choisi
         const panel = box.closest('#main')?.querySelector(g.panel);
         if (panel) slide(panel, now.i > old.i ? 1 : -1);
@@ -304,10 +329,65 @@ function trackers(go: boolean): void {
   }
 }
 
+// ---------- Rail : geste de la zone choisie ----------
+
+/** Une image clé de transformation SVG (transform-box: fill-box posé par css/motion.css, origine en pourcentage de la forme). */
+const tf = (transform: string, origin: string, offset?: number, opacity?: number): Keyframe => {
+  const f: Keyframe = { transform, transformOrigin: origin };
+  if (offset !== undefined) f.offset = offset;
+  if (opacity !== undefined) f.opacity = opacity;
+  return f;
+};
+
+/** Zone qu'on vient de choisir au rail : le bouton se relâche au ressort, l'icône fait son geste. Niveau full seulement. */
+function railGesture(el: HTMLElement): void {
+  if (!isFull()) return;
+  // Relâchement : seulement après un clic (le nœud pressé a été remplacé par le repeint, son :active est perdu).
+  if (pt && performance.now() - pt.t < 900) play(el, [{ scale: '.9' }, { scale: '1' }], { duration: 460, easing: springBig });
+  const svg = el.querySelector('svg'); if (!svg) return;
+  const parts = Array.from(svg.children);
+  const zone = el.dataset.zone ?? (el.dataset.view === 'settings' ? 'settings' : '');
+  const o = (duration: number, delay = 0): KeyframeAnimationOptions => ({ duration, delay, easing: IN_OUT });
+  const bottom = '50% 100%';
+  switch (zone) {
+    case 'lounge': // les deux bulles se répondent : la première gonfle, la seconde surgit de derrière elle un temps après
+      play(parts[0], [tf('scale(.7)', '50% 50%'), tf('scale(1.12)', '50% 50%', .55), tf('none', '50% 50%')], o(480));
+      play(parts[1], [tf('translate(-4px, -3px) scale(.4)', '50% 50%', 0, 0), tf('translate(.6px, .5px) scale(1.1)', '50% 50%', .6, 1), tf('none', '50% 50%')], { ...o(520, 140), fill: 'backwards' });
+      break;
+    case 'home': // la maison prend son élan, saute et retombe en s'écrasant
+      play(svg, [tf('none', bottom), tf('translate(0, .6px) scale(1.1, .86)', bottom, .16), tf('translate(0, -4.5px) scale(.94, 1.08)', bottom, .44), tf('translate(0, .4px) scale(1.07, .93)', bottom, .72), tf('none', bottom)], o(560));
+      break;
+    case 'projects': // le dossier bascule sur sa charnière (coin bas gauche) puis se repose
+      play(svg, [tf('none', '15% 100%'), tf('rotate(-13deg) scale(1.06)', '15% 100%', .34), tf('rotate(4deg)', '15% 100%', .66), tf('none', '15% 100%')], o(540));
+      break;
+    case 'write': // la page penche comme sous la plume, les lignes s'écrivent ensuite
+      play(parts[0], [tf('none', bottom), tf('rotate(-9deg)', bottom, .36), tf('rotate(3deg)', bottom, .68), tf('none', bottom)], o(540));
+      play(parts[1], [tf('translate(-3px, 0)', '0 50%', 0, 0), tf('none', '0 50%', 1, 1)], { duration: 380, delay: 140, easing: OUT, fill: 'backwards' });
+      break;
+    case 'more': // les trois points font la vague
+      parts.forEach((p, i) => play(p, [tf('none', '50% 50%'), tf('translate(0, -4px)', '50% 50%', .4), tf('translate(0, .6px)', '50% 50%', .75), tf('none', '50% 50%')], o(380, i * 70)));
+      break;
+    case 'settings': // l'engrenage tourne d'un quart de tour (symétrique : aucun saut à la fin)
+      play(svg, [tf('none', '50% 50%'), tf('rotate(90deg)', '50% 50%')], { duration: 640, easing: springBig });
+      break;
+  }
+}
+
 // ---------- Vues ----------
 
-let lastSig: string | null = null, lastDepth = 1, vtActive = false;
-const IMPLICIT = '.pj-sec, .hm-sec, .hm-notes > *, .lv-projs > *, .au-card, .au-tpl > *, .kb-col, .hp-grid > *';
+let lastSig: string | null = null, lastDepth = 1, vtActive = false, lastRail = -1;
+// En-têtes de vue (entrent d'abord), cartes (cascade au ressort, légère échelle), blocs (montée simple). Cartes avant blocs :
+// un bloc qui contient des cartes retenues ne bouge pas lui-même, seul son intitulé entre (pas de double mouvement imbriqué).
+const HEADS = '.hm-date, .hm-hello, .hm-sum, .hm-capture, .pj-head, .ss-dhead, .ag-detail > header';
+const CARDS = '.hm-notes > *, .pj-grid > *, .lv-projs > *, .hp-grid > *, .au-card, .au-tpl > *, .kb-col';
+const BLOCKS = '.pj-sec, .hm-sec';
+const RAIL_ORDER = '#rail .rail-zone, #rail [data-view="settings"]';
+
+/** Rang de la zone choisie au rail (de haut en bas, Réglages en dernier), -1 si aucune. */
+function railIndex(): number {
+  const s = document.querySelector('#rail .rail-btn.sel');
+  return s ? Array.from(document.querySelectorAll(RAIL_ORDER)).indexOf(s) : -1;
+}
 
 /** Entrée de la vue qui vient d'être posée dans `root` (#main). À appeler après chaque changement de vue. */
 export function view(root: HTMLElement | null | undefined, kind = '', id = ''): void {
@@ -316,7 +396,8 @@ export function view(root: HTMLElement | null | undefined, kind = '', id = ''): 
     const recs = obs ? obs.takeRecords() : [];
     if (recs.length) onMutations(recs);
     const sig = kind + '|' + id;
-    if (sig === lastSig) return;
+    const ri = railIndex();
+    if (sig === lastSig) { lastRail = ri; return; } // même vue, autre zone (Salon ↔ onglet du projet) : la prochaine direction part d'ici
     const first = lastSig === null;
     lastSig = sig;
     seed(scopeOf(root));
@@ -324,23 +405,30 @@ export function view(root: HTMLElement | null | undefined, kind = '', id = ''): 
     const deep = id ? 2 : root.querySelector('.pj-head, .ag-detail, .ss-dhead') ? 2 : kind === 'home' ? 0 : 1;
     const dir = Math.sign(deep - lastDepth);
     lastDepth = deep;
+    // Changement de zone : la vue arrive dans le sens de la pastille du rail (zone plus bas : elle monte d'en dessous).
+    // renderSidebar (donc le rail) est repeint avant motion.view dans render() : la zone lue ici est déjà la nouvelle.
+    const rdir = ri >= 0 && lastRail >= 0 && ri !== lastRail ? Math.sign(ri - lastRail) : 0;
+    lastRail = ri;
     if (first || !on() || document.hidden) return;
     const booting = html.hasAttribute('data-mo-boot');
     const gone = Array.from(removedNodes).filter(n => n.parentNode === null || n.parentNode === root);
-    const dx = dir * dxMax();
-    if (!booting && !vtActive && lvl === 'full') ghost(root, recs, gone);
+    const big = isFull();
+    const dx = rdir ? 0 : dir * (big ? 26 : dxMax());
+    const vy = rdir ? rdir * (big ? 30 : 3) : dx ? 0 : big ? 14 : 6;
+    if (!booting && !vtActive && big) ghost(root, recs, gone, -dx * .5, rdir ? -vy * .5 : -4);
     if (!booting && !vtActive) {
       for (const c of Array.from(root.children)) {
         if (c.classList.contains('mo-pane-ghost') || c.matches('.toolbar')) continue;
-        enter(c, { dx, dy: dx ? 0 : 6, duration: 240 });
+        enter(c, { dx, dy: vy, duration: big ? 480 : 240, big: true });
       }
     }
     cascade(root);
   } catch { /* le mouvement ne doit jamais casser une vue */ }
 }
 
-/** Rejoue en sortie l'ancien contenu de `root` (les nœuds retirés par le rendu), au-dessus du nouveau, puis le détruit. */
-function ghost(root: HTMLElement, recs: MutationRecord[], gone: Node[]): void {
+/** Rejoue en sortie l'ancien contenu de `root` (les nœuds retirés par le rendu), au-dessus du nouveau, puis le détruit.
+ *  (gx, gy) : sens de fuite, opposé à l'arrivée du nouveau contenu ; la sortie reste plus brève que l'entrée. */
+function ghost(root: HTMLElement, recs: MutationRecord[], gone: Node[], gx = 0, gy = 4): void {
   const olds: Element[] = [];
   for (const r of recs) if (r.target === root) r.removedNodes.forEach(n => { if (n.nodeType === 1 && !(n as Element).classList.contains('mo-pane-ghost')) olds.push(n as Element); });
   if (!olds.length && gone.length) gone.forEach(n => { if (n.nodeType === 1) olds.push(n as Element); });
@@ -349,23 +437,45 @@ function ghost(root: HTMLElement, recs: MutationRecord[], gone: Node[]): void {
   g.className = 'mo-pane-ghost'; g.setAttribute('aria-hidden', 'true'); g.setAttribute('inert', '');
   for (const o of olds) { o.querySelectorAll('[id]').forEach(e => e.removeAttribute('id')); o.removeAttribute('id'); g.append(o); }
   root.append(g);
-  const a = play(g, [{ opacity: 1, translate: '0 0' }, { opacity: 0, translate: `0 ${dy(4)}px` }], { duration: 150 * k(), easing: IN, fill: 'forwards' });
+  const a = play(g, [{ opacity: 1, translate: '0 0', scale: '1' }, { opacity: 0, translate: `${gx.toFixed(1)}px ${dy(gy).toFixed(1)}px`, scale: '.985' }], { duration: 190 * k(), easing: IN, fill: 'forwards' });
   const kill = (): void => g.remove();
   if (a) { a.finished.then(kill, kill); window.setTimeout(kill, 600); } else kill();
 }
 
-/** Cascade des blocs : data-mo="list" (enfants), data-mo="in" (bloc), puis les structures connues, dans la limite de 12 visibles. */
+/** Cascade : en-têtes d'abord, puis data-mo="list" (enfants), data-mo="in" (bloc), puis cartes et blocs connus, 16 visibles au plus.
+ *  Full : montée plus longue, cartes au ressort ample avec une légère échelle, pas qui se resserre après la 8e (la fin ne traîne pas). */
 function cascade(root: HTMLElement): void {
-  const picked: HTMLElement[] = [], has = new Set<Element>();
-  const add = (e: HTMLElement): void => { if (picked.length < MAX_CASCADE && !has.has(e) && !e.closest('.mo-pane-ghost')) { has.add(e); picked.push(e); } };
+  const heads: HTMLElement[] = [], picked: HTMLElement[] = [], has = new Set<Element>(), cards = new Set<Element>();
+  const ok = (e: Element): boolean => !has.has(e) && !e.closest('.mo-pane-ghost');
+  const add = (e: HTMLElement): void => { if (picked.length < MAX_CASCADE && ok(e)) { has.add(e); picked.push(e); } };
+  root.querySelectorAll<HTMLElement>(HEADS).forEach(e => { if (heads.length < 4 && ok(e) && !e.closest('[data-mo="list"]')) { has.add(e); heads.push(e); } });
   root.querySelectorAll<HTMLElement>('[data-mo="list"]').forEach(l => { Array.from(l.children).slice(0, MAX_CASCADE).forEach(c => add(c as HTMLElement)); });
   root.querySelectorAll<HTMLElement>('[data-mo="in"]').forEach(add);
-  if (picked.length < 3) root.querySelectorAll<HTMLElement>(IMPLICIT).forEach(e => { if (!e.closest('[data-mo="list"]')) add(e); });
+  if (picked.length < 3) {
+    root.querySelectorAll<HTMLElement>(CARDS).forEach(e => { if (!e.closest('[data-mo="list"]') && picked.length < MAX_CASCADE && ok(e)) { add(e); cards.add(e); } });
+    root.querySelectorAll<HTMLElement>(BLOCKS).forEach(b => {
+      if (b.closest('[data-mo="list"]')) return;
+      if (!Array.from(cards).some(c => b.contains(c))) { add(b); return; }
+      const h = b.querySelector<HTMLElement>(':scope > header'); if (h) add(h); // bloc à cartes : seul son intitulé entre
+    });
+  }
+  // Ordre de lecture (les cartes ont été retenues avant les blocs).
+  picked.sort((a, b) => a === b ? 0 : a.compareDocumentPosition(b) & Node.DOCUMENT_POSITION_FOLLOWING ? -1 : 1);
+  const big = isFull(), step = big ? 34 : STAGGER;
   let i = 0;
+  const delayOf = (n: number): number => Math.min(n, 8) * step + Math.max(0, n - 8) * (step / 2);
+  for (const e of heads) {
+    const r = e.getBoundingClientRect();
+    if (r.height === 0 || r.top > innerHeight) continue;
+    enter(e, { dy: big ? 12 : 8, delay: 30 + i++ * (big ? 45 : STAGGER), duration: big ? 460 : 280, big: true });
+  }
+  const after = heads.length ? 30 + i * (big ? 45 : STAGGER) : 40;
+  let j = 0;
   for (const e of picked) {
     const r = e.getBoundingClientRect();
     if (r.height === 0 || r.top > innerHeight) continue;
-    enter(e, { dy: 8, delay: 40 + i++ * STAGGER, duration: 280 });
+    const card = cards.has(e);
+    enter(e, { dy: big ? (card ? 18 : 14) : 8, scale: card ? .95 : 1, delay: after + delayOf(j++), duration: big ? (card ? 560 : 460) : 280, big: true });
   }
 }
 
@@ -400,6 +510,18 @@ function menuOrigin(m: HTMLElement): void {
   m.style.setProperty('--mo-ox', ox.toFixed(0) + 'px'); m.style.setProperty('--mo-oy', oy.toFixed(0) + 'px');
 }
 
+/** Fenêtre (niveau full) : grandit depuis le bouton qui l'a ouverte. L'origine peut sortir de la fenêtre (bornée à un quart de
+ *  sa taille au-delà du bord) : l'échelle de départ la fait alors aussi glisser depuis le déclencheur. Palette et questions : non (CSS). */
+function modalOrigin(m: HTMLElement): void {
+  if (!isFull() || !pt || performance.now() - pt.t > 900) return;
+  const trig = pt.el?.closest('button, a, [role="button"], .icon-btn');
+  const tr = trig ? trig.getBoundingClientRect() : null;
+  const cx = tr ? tr.left + tr.width / 2 : pt.x, cy = tr ? tr.top + tr.height / 2 : pt.y;
+  const r = m.getBoundingClientRect(); if (r.width === 0) return;
+  const ox = Math.max(-r.width / 4, Math.min(r.width * 1.25, cx - r.left)), oy = Math.max(-r.height / 4, Math.min(r.height * 1.25, cy - r.top));
+  m.style.setProperty('--mo-ox', ox.toFixed(0) + 'px'); m.style.setProperty('--mo-oy', oy.toFixed(0) + 'px');
+}
+
 function ghostOf(n: Element, keepRect?: DOMRect): void {
   const host = document.getElementById('layer') ?? document.body;
   const c = n.cloneNode(true) as HTMLElement;
@@ -420,6 +542,7 @@ function onLayer(recs: MutationRecord[]): void {
       if (n.nodeType !== 1) return;
       const e = n as HTMLElement;
       if (e.classList.contains('menu-backdrop') && !e.classList.contains('mo-ghost')) { const m = e.querySelector<HTMLElement>('.menu'); if (m) menuOrigin(m); }
+      if (e.classList.contains('backdrop') && !e.classList.contains('mo-ghost')) { const m = e.querySelector<HTMLElement>('.modal'); if (m) modalOrigin(m); }
     });
     r.removedNodes.forEach(n => {
       if (n.nodeType !== 1) return;
@@ -470,13 +593,48 @@ function onToggle(e: Event): void {
 
 function onSubmit(e: Event): void {
   const f = e.target;
-  if (!(f instanceof HTMLFormElement) || !f.matches('.ag-compose, [data-mo-send]') || !on()) return;
+  if (f instanceof HTMLFormElement && f.matches('.ag-compose, .sl-comp, [data-mo-send]')) sentFx(f);
+}
+
+/** Entrée dans le Salon : salon.ts envoie sans passer par submit (salon.ts:1751), on rejoue donc le même retour ici, en capture. */
+function onEnter(e: KeyboardEvent): void {
+  const t = e.target;
+  if (e.key !== 'Enter' || e.shiftKey || e.isComposing || !(t instanceof HTMLTextAreaElement)) return;
+  const f = t.closest('.sl-comp');
+  if (f instanceof HTMLElement) sentFx(f);
+}
+
+function sentFx(f: HTMLElement): void {
+  if (!on()) return;
+  // Salon : rien ne part d'un champ vide (lu ici, en capture, avant que salon.ts ne vide le champ et ôte sl-ready).
+  if (f.matches('.sl-comp') && !f.classList.contains('sl-ready')) return;
   const btn = f.querySelector<HTMLElement>('[type="submit"], .btn-primary');
   const ta = f.querySelector<HTMLElement>('textarea');
   window.setTimeout(() => {
-    pulse(btn);
+    if (isFull() && btn) launch(btn); else pulse(btn);
     play(ta, [{ opacity: .35 }, { opacity: 1 }], { duration: 260 * k(), easing: OUT });
   }, 30);
+}
+
+/** Envoyer (full) : le bouton s'enfonce et rebondit, sa flèche décolle par le haut et revient par le bas. */
+function launch(btn: HTMLElement): void {
+  // Image d'arrivée implicite : le bouton rejoint son échelle du moment (.96 une fois le champ vidé, salon.css:380), sans saut.
+  play(btn, [{ scale: '.92', offset: 0 }], { duration: 480, easing: springBig });
+  const ic = btn.querySelector('.ic');
+  play(ic, [{ translate: '0 0', opacity: 1 }, { translate: '0 -14px', opacity: 0, offset: .38 }, { translate: '0 12px', opacity: 0, offset: .39 }, { translate: '0 0', opacity: 1 }],
+    { duration: 520, easing: IN_OUT });
+}
+
+/** Retour d'action d'une case, d'un bouton radio ou d'une bascule cochés à la main : petit écrasement puis rebond. */
+function onCheck(e: Event): void {
+  const t = e.target;
+  if (!on() || performance.now() - lastUser > 600 || !(t instanceof HTMLElement)) return;
+  // `change` sert les cases et radios, `click` les bascules (role="switch", sans événement change) : chacun son cas, jamais les deux.
+  const box = e.type === 'change'
+    ? (t instanceof HTMLInputElement && (t.type === 'checkbox' || t.type === 'radio') ? t : null)
+    : t.closest<HTMLElement>('[role="switch"]:not(input)');
+  if (!box) return;
+  play(box, isFull() ? [{ scale: '.82' }, { scale: '1' }] : [{ opacity: .6 }, { opacity: 1 }], { duration: isFull() ? 460 : 180 * k(), easing: isFull() ? springBig : OUT });
 }
 
 /** Démarre le système : niveau, observateurs et écoutes déléguées. Idempotente. */
@@ -492,7 +650,9 @@ export function init(): void {
   document.addEventListener('keydown', () => { lastUser = performance.now(); const a = document.activeElement; if (a) { const r = a.getBoundingClientRect(); pt = { x: r.left + r.width / 2, y: r.bottom, t: lastUser, el: a }; } }, true);
   document.addEventListener('toggle', onToggle, true);
   document.addEventListener('submit', onSubmit, true);
-  document.addEventListener('change', () => { slideDirty = true; schedule(); }, true);
+  document.addEventListener('keydown', onEnter, true);
+  document.addEventListener('change', e => { slideDirty = true; schedule(); onCheck(e); }, true);
+  document.addEventListener('click', onCheck, true);
   // Défilement : relire les positions seulement si la zone défilée porte un indicateur (sinon un querySelectorAll et des getBoundingClientRect à chaque image).
   const tracked = GROUPS.map(g => g.sel).join(', ');
   document.addEventListener('scroll', e => {

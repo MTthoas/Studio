@@ -28,12 +28,21 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         }
         web.setValue(false, forKey: "drawsBackground")
         window.contentView = web
+        // Mouvement natif : la fenêtre s'ouvre avec le zoom du système, et un rideau porte le logo jusqu'à ce que la page soit prête.
+        window.animationBehavior = .documentWindow
+        let curtain: LaunchCurtain? = selfTest ? nil : LaunchCurtain(frame: web.bounds)
+        if let curtain { web.addSubview(curtain) }
         window.center()
         window.setFrameAutosaveName("Studio")
         // Le thème choisi dans Studio (clair, sombre, système) pilote aussi la fenêtre.
         shell.onTheme = { [weak self] dark in self?.window.appearance = NSAppearance(named: dark ? .darkAqua : .aqua) }
         shell.onLang = { [weak self] in self?.buildMenu() }
         if selfTest { shell.onLoad = { [weak self] in self?.runSelfTest() } }
+        else {
+            shell.onLoad = { [weak curtain] in curtain?.lift() }
+            // Page qui ne répond pas : le rideau ne reste pas devant une erreur.
+            DispatchQueue.main.asyncAfter(deadline: .now() + 3) { [weak curtain] in curtain?.lift() }
+        }
         web.load(URLRequest(url: Shell.start))
         window.makeKeyAndOrderFront(nil)
         NSApp.activate(ignoringOtherApps: true)
