@@ -149,6 +149,7 @@ function seed(scope: Element): Set<string> {
 // ---------- Observation des changements du DOM ----------
 
 const SKIP = '.lv-clock, textarea, input, .mo-ghost, .mo-pane-ghost, .md, .cm-editor, canvas, pre';
+const LIVE = '.sl-feed';
 let queued = false;
 let added: Element[] = [];
 let removedNodes = new Set<Node>();
@@ -158,10 +159,12 @@ let obs: MutationObserver | null = null;
 
 function onMutations(recs: MutationRecord[]): void {
   for (const r of recs) {
-    if (r.type === 'attributes') { slideDirty = true; continue; }
     const t = r.target as Element;
+    // Un fil qui vit (.sl-feed : hauteur bornée, défile seul) ne déplace aucun indicateur : pas de relecture des positions.
+    const live = !!t.closest?.(LIVE);
+    if (r.type === 'attributes') { if (!live) slideDirty = true; continue; }
     if (t.closest?.(SKIP)) continue;
-    slideDirty = true;
+    if (!live) slideDirty = true;
     if (t instanceof HTMLElement && t.dataset.mo === 'count') counts.add(t);
     r.removedNodes.forEach(n => { if (n.nodeType === 1 && removedNodes.size < 400) removedNodes.add(n); });
     r.addedNodes.forEach(n => { if (n.nodeType === 1 && added.length < 400 && !(n as Element).matches('.mo-ghost, .mo-pane-ghost')) added.push(n as Element); });
@@ -490,7 +493,13 @@ export function init(): void {
   document.addEventListener('toggle', onToggle, true);
   document.addEventListener('submit', onSubmit, true);
   document.addEventListener('change', () => { slideDirty = true; schedule(); }, true);
-  document.addEventListener('scroll', () => { slideDirty = true; schedule(); }, { capture: true, passive: true });
+  // Défilement : relire les positions seulement si la zone défilée porte un indicateur (sinon un querySelectorAll et des getBoundingClientRect à chaque image).
+  const tracked = GROUPS.map(g => g.sel).join(', ');
+  document.addEventListener('scroll', e => {
+    const t = e.target;
+    if (t instanceof Element && !t.querySelector(tracked)) return;
+    slideDirty = true; schedule();
+  }, { capture: true, passive: true });
   addEventListener('resize', () => { slideDirty = true; schedule(); }, { passive: true });
   document.addEventListener('visibilitychange', () => { if (!document.hidden) { slideDirty = true; schedule(); } });
   obs = new MutationObserver(onMutations);

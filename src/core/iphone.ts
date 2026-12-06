@@ -24,7 +24,7 @@ function set(r: Info): void {
   info = r;
   subs.forEach(f => f());
   // Pendant la compilation, on suit le journal toutes les 2 s.
-  if (running() && !timer) timer = window.setInterval(() => { void refresh(); }, 2000);
+  if (running() && !timer) timer = window.setInterval(() => { if (!document.hidden) void refresh(); }, 2000);
   if (!running() && timer) { clearInterval(timer); timer = 0; }
 }
 

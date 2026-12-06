@@ -1338,9 +1338,17 @@ function render() {
   motion.view(need('#main'), ui.view.type, ui.view.type === 'projets' ? (ui.view.project ?? '') : '');
 }
 
+// Sauvegardes en rafale (import, frappe, synchro) : une seule reconstruction de la barre et de la liste par image.
+let sideQueued = false;
+const sideSoon = (): void => {
+  if (sideQueued) return;
+  sideQueued = true;
+  requestAnimationFrame(() => { sideQueued = false; renderSidebar(); renderList(); });
+};
+
 store.onChange((kind, id, remote) => {
   if (ui.id && !store.notes.has(ui.id)) { ui.id = null; saveUI(); }
-  renderSidebar(); renderList();
+  sideSoon();
   if (ui.view.type === 'home' && !topLayer() && !need('#main').contains(document.activeElement)) return renderMain();
   if (ui.view.type === 'tasks') return todo.refresh();
   if (ui.view.type === 'projets') return projectsPage.refresh();
