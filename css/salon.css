@@ -75,7 +75,8 @@ body.no-side .sl-sidegrip { display: none; }
 .sl-codex code { font-size: .95em; }
 .sl-dot { flex: none; width: 8px; height: 8px; border-radius: 50%; background: var(--border-2); }
 .sl-dot.work { background: var(--c-amber); animation: sl-live 1.8s var(--mo-in-out) infinite; }
-@keyframes sl-live { 0% { box-shadow: 0 0 0 0 color-mix(in srgb, var(--c-amber) 55%, transparent); } 70%, 100% { box-shadow: 0 0 0 5px transparent; } }
+/* Pulsation en opacité seule (composée par le GPU) : plus de box-shadow animé à l'infini, qui repeignait la liste à chaque image. */
+@keyframes sl-live { 50% { opacity: .4; } }
 .sl-dot.mine { background: var(--c-orange); }
 .sl-more { margin: 2px 8px; padding: 2px 0; border: 0; background: none; color: var(--text-3); font: var(--t-1) var(--font); }
 .sl-more:hover { color: var(--text); }
@@ -160,6 +161,13 @@ button.sl-av:focus-visible, .sl-who:focus-visible, .sl-to:focus-visible, .sl-mem
 .sl-msg.sent .sl-tag .ic { animation: sl-pop var(--mo-d3) var(--mo-spring); }
 /* « Moka écrit… » : trois points qui rebondissent. */
 .sl-typing { display: flex; align-items: center; gap: 10px; color: var(--text-3); font-size: var(--t-1); }
+.sl-typing-b { min-width: 0; display: grid; gap: 3px; }
+/* Où en est l'équipe : une ligne par sous-agent ou par étape récente, la plus ancienne la plus pâle. */
+.sl-trail { list-style: none; margin: 0; padding: 0 0 0 8px; border-left: 2px solid var(--border-2); display: grid; gap: 1px; font-size: 11px; }
+.sl-trail li { display: flex; gap: 6px; min-width: 0; }
+.sl-trail.past li:nth-child(2) { opacity: .8; } .sl-trail.past li:nth-child(n+3) { opacity: .62; }
+.sl-trail b { flex: none; font-weight: 600; color: color-mix(in srgb, var(--c, var(--text-2)) 60%, var(--text)); }
+.sl-trail span { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .sl-typing .sl-stack > .sl-av { width: 30px; height: 30px; margin-left: -9px; }
 .sl-typing .sl-stack > .sl-av:first-child { margin-left: 0; }
 .sl-dots { display: inline-flex; gap: 4px; padding: 10px 12px; border-radius: 4px 12px 12px 12px; background: var(--hover); }
@@ -217,7 +225,7 @@ button.sl-av:focus-visible, .sl-who:focus-visible, .sl-to:focus-visible, .sl-mem
 .sl-note > summary:hover { color: var(--text-2); }
 .sl-note b { font-weight: 600; color: var(--text-2); }
 .sl-note .sl-nm { color: color-mix(in srgb, var(--c, var(--text-2)) 70%, var(--text)); }
-.sl-note time { margin-left: 6px; }
+.sl-note time { margin-left: 6px; white-space: nowrap; }
 .sl-brief { margin: 6px auto 0; max-width: 64ch; padding: 8px 12px; border-radius: 8px; background: var(--hover); color: var(--text-2); text-align: left; white-space: pre-wrap; overflow-wrap: anywhere; }
 .sl-wait { align-self: center; display: flex; align-items: center; gap: 8px; margin: 0; font-size: var(--t-2); color: var(--text-3); }
 
@@ -386,7 +394,11 @@ button.sl-pub-chip:hover { color: var(--text); background: var(--hover); }
 .sl-keys > span { display: inline-flex; align-items: center; gap: 3px; }
 .sl-keys kbd { min-width: 16px; height: 16px; padding: 0 3px; display: inline-grid; place-items: center; border: 1px solid var(--border-2); border-bottom-width: 2px; border-radius: 4px; background: var(--bg-list); font: 10px/1 var(--font); color: var(--text-2); }
 .sl-hint:empty { display: none; }
-.sl-hint:not(:empty) + .sl-keys { display: none; }
+/* Agent au travail : la ligne « En file… » ne paraît que si un message attend (tapé : sl-ready, déjà en file : sl-queued). */
+.sl-comp:not(.sl-ready, .sl-queued) .sl-hint { display: none; }
+.sl-comp:is(.sl-ready, .sl-queued) .sl-hint:not(:empty) + .sl-keys { display: none; }
+/* « Forcer » : seulement quand il y a un message à forcer (texte tapé pendant que l'agent travaille). */
+.sl-comp:not(.sl-ready) .sl-force { display: none; }
 /* Dépôt d'images : un voile en pointillés couvre le champ pendant le glissement (classe at-drop posée par attach.ts). */
 .sl-drop { position: absolute; inset: 4px; z-index: 2; display: flex; align-items: center; justify-content: center; gap: 8px; border: 1.5px dashed var(--accent); border-radius: 11px; background: color-mix(in srgb, var(--accent) 7%, var(--bg)); color: var(--accent); font-size: var(--t-2); font-weight: 500; opacity: 0; scale: .98; pointer-events: none; transition: opacity var(--mo-d2), scale var(--mo-d3) var(--mo-spring); }
 .sl-drop .ic { width: 16px; height: 16px; }
@@ -395,8 +407,10 @@ button.sl-pub-chip:hover { color: var(--text); background: var(--hover); }
 .sl-fly { position: absolute; z-index: 4; max-height: 4.5em; overflow: hidden; padding: 0 2px; color: var(--text); font: var(--t-3)/1.5 var(--font); white-space: pre-wrap; pointer-events: none; transform-origin: right bottom; }
 .sl-comp-row { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; margin-top: 6px; }
 .sl-comp-row .btn { margin-left: auto; height: 30px; flex: none; }
-.sl-comp-row > select { flex: none; max-width: 150px; height: 26px; padding: 0 6px; border: 1px solid var(--border); border-radius: 6px; background: var(--bg); color: var(--text-2); font: var(--t-1) var(--font); }
-.sl-comp-row > select:hover { border-color: var(--border-2); color: var(--text); }
+/* Modèle, effort, machine : des puces discrètes sans cadre, qui ne prennent un fond qu'au survol ou au focus clavier. */
+.sl-comp-row > select { flex: none; max-width: 140px; field-sizing: content; height: 24px; padding: 0 4px; border: 0; border-radius: 6px; background: none; color: var(--text-3); font: var(--t-1) var(--font); cursor: default; transition: background var(--mo-d1), color var(--mo-d1); }
+.sl-comp-row > select:hover { background: var(--hover); color: var(--text); }
+.sl-comp-row > select:focus-visible { outline: none; color: var(--text); box-shadow: 0 0 0 2px var(--accent-soft); }
 .sl-auto { flex: none; padding: 0 7px; border-radius: 8px; background: var(--hover); color: var(--text-3); font-size: 11px; line-height: 18px; white-space: nowrap; }
 .sl-auto[hidden] { display: none; }
 .sl-hint { flex: 1 1 140px; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: var(--t-1); color: var(--text-3); }
@@ -647,7 +661,7 @@ button.sl-pub-chip:hover { color: var(--text); background: var(--hover); }
 .sl-seg .ic { width: 14px; height: 14px; }
 /* Filet sous la barre : un reflet le parcourt tant que l'équipe travaille. */
 .sl-live { display: block; flex: none; position: relative; height: 1px; overflow: hidden; background: var(--border); }
-.sl-live.on::after { content: ""; position: absolute; top: 0; bottom: 0; left: 0; width: 22%; background: linear-gradient(90deg, transparent, var(--c-amber), transparent); animation: sl-sweep 1.6s var(--mo-in-out) infinite; }
+.sl-live.on::after { content: ""; position: absolute; top: 0; bottom: 0; left: 0; width: 22%; background: var(--c-amber); opacity: .6; animation: sl-sweep 1.6s var(--mo-in-out) infinite; }
 @keyframes sl-sweep { from { translate: -100% 0; } to { translate: 480% 0; } }
 
 /* ---- Liste des fils : titre, « Nouveau fil », lignes sur deux niveaux, consommation en pied ---- */
@@ -928,7 +942,10 @@ button.sl-auto:active { scale: var(--mo-press); }
 .sl-row-s b { font-weight: 600; color: var(--text-2); }
 .sl-row[style*="--pj"] .sl-dot { box-shadow: 0 0 0 2px color-mix(in srgb, var(--pj) 35%, transparent); }
 /* Modes du centre : un fil, côte à côte, grille, Auto. */
-.sl-modes { display: inline-flex; flex: none; gap: 2px; padding: 2px; border-radius: 8px; background: var(--hover); }
+.sl-modes { display: inline-flex; flex: none; }
+/* Bouton « Affichage » : icône seule en mode un fil, icône et nom du mode sinon (2, 4, Auto). */
+.sl-viewbtn { display: inline-flex; align-items: center; gap: 5px; height: 28px; min-width: 30px; padding: 0 7px; justify-content: center; font: 500 var(--t-1) var(--font); }
+.sl-viewbtn .ic { width: 15px; height: 15px; }
 .sl-mode-b { min-width: 28px; height: 26px; padding: 0 8px; border-radius: 6px; font: 600 var(--t-1) var(--font); color: var(--text-2); transition: background var(--mo-d1), color var(--mo-d1); }
 .sl-mode-b:hover { color: var(--text); }
 .sl-mode-b.on { background: var(--bg); color: var(--text); box-shadow: 0 1px 2px rgb(0 0 0 / .12); }
@@ -948,7 +965,8 @@ button.sl-auto:active { scale: var(--mo-press); }
 }
 @media (max-width: 480px) { .sl-mode-b { min-width: 24px; padding: 0 6px; } }
 /* « Forcer » : coupe le tour en cours, visible seulement quand l'agent du fil travaille. */
-.sl-force { display: inline-flex; align-items: center; gap: 5px; padding-inline: 9px 11px; border-radius: 9px; }
+.sl-force { display: inline-flex; align-items: center; gap: 5px; padding-inline: 8px 10px; border-color: transparent; border-radius: 9px; background: none; color: var(--text-2); }
+.sl-force:hover { background: var(--hover); color: var(--text); }
 .sl-force .ic { width: 13px; height: 13px; }
 
 /* Onglet Serveur de la colonne : monitoring en direct (monitor.ts). */
@@ -985,6 +1003,20 @@ button.sl-auto:active { scale: var(--mo-press); }
 .sl-vps-t { display: flex; flex-direction: column; min-width: 0; flex: 1; line-height: 1.25; }
 .sl-vps-t b { font-weight: 500; }
 .sl-vps-t em { font-style: normal; font-size: 11.5px; color: var(--text-3); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+/* Pied replié de la colonne des fils : « Plus » ouvre rangement, VPS et consommation du fil (fermé par défaut). */
+.sl-side-x { flex: none; display: block; max-height: 55%; margin: 0 6px; border-top: 1px solid var(--border); }
+.sl-side-x[open] { overflow: hidden auto; }
+.sl-side-x > summary { display: flex; align-items: center; gap: 8px; height: 30px; margin: 4px 0; padding: 0 8px; border-radius: 7px; list-style: none; color: var(--text-3); font: var(--t-1) var(--font); cursor: default; transition: background var(--mo-d1), color var(--mo-d1); }
+.sl-side-x > summary::-webkit-details-marker { display: none; }
+.sl-side-x > summary .ic { width: 14px; height: 14px; }
+.sl-side-x > summary:hover, .sl-side-x[open] > summary { background: var(--hover); color: var(--text); }
+.sl-side-x > summary:focus-visible { outline: none; box-shadow: 0 0 0 2px var(--accent-soft); }
+.sl-side-tools { display: flex; flex-direction: column; align-items: flex-start; gap: 2px; padding: 0 2px; }
+.sl-side-tools:empty { display: none; }
+.sl-side-tools .sl-more { display: inline-flex; align-items: center; gap: 6px; }
+.sl-side-tools .ic { width: 13px; height: 13px; }
+.sl-side-x .sl-vps { margin: 2px 0; }
+.sl-side-x .sl-side-cons { margin: 0; }
 .sl-vps-def { flex: none; padding: 1px 6px; border-radius: 6px; font-size: 10.5px; color: var(--c-green); background: color-mix(in srgb, var(--c-green) 14%, transparent); }
 .sv-vpsm { width: min(640px, calc(100vw - 32px)); }
 .sv-vpsm .sv-form { max-width: none; }

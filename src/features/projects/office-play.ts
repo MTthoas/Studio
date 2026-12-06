@@ -12,7 +12,7 @@
 import * as office from './office.ts';
 import { fmt } from '../../integrations/usage.ts';
 import { esc } from '../../lib/markdown.ts';
-import { icon, paintIfChanged, target } from '../../ui/kit.ts';
+import { icon, paintIfChanged, target, toast } from '../../ui/kit.ts';
 
 export type PlayTone = 'read' | 'edit' | 'run' | 'test' | 'team' | 'web' | 'done' | 'door';
 /** Une étape d'un agent : « Modifie » + « css/app.css », à telle heure (ms). */
@@ -26,20 +26,20 @@ export interface PlayMember {
 }
 export interface PlayQuota { label: string; pct: number | null; value: string; reset: string }
 export interface PlayThread { id: string; pid: string; title: string; project: string; group: 'work' | 'mine' | 'recent'; cur: boolean }
-/** Ce que le Salon sait du fil ouvert (`id` vide : fil à créer). `plan` est du HTML déjà échappé ; `door` : ce que le portier a transmis ; `last` : dernier message de l'agent, en clair. */
-export interface PlayIn { id: string; title: string; state: office.OfficeState; members: PlayMember[]; threads: PlayThread[]; door: PlayStep[]; plan: string; quotas: PlayQuota[]; working: boolean; ask: boolean; last: string; quick: string[] }
+/** Ce que le Salon sait du fil ouvert (`id` vide : fil à créer). `plan` est du HTML déjà échappé ; `door` : ce que le portier a transmis ; `last` : dernier message de l'agent, en clair ; `chat` : la discussion du fil, HTML déjà échappé (messages du Salon). */
+export interface PlayIn { id: string; title: string; state: office.OfficeState; members: PlayMember[]; threads: PlayThread[]; door: PlayStep[]; plan: string; quotas: PlayQuota[]; working: boolean; ask: boolean; last: string; quick: string[]; chat: string }
 /** `send` : `free` = consigne tapée (notes citées et modèle comme dans la discussion) ; rend faux si rien n'est parti. */
 export interface PlayOut { send: (text: string, free: boolean) => boolean; select: (pid: string, id: string) => void; closed: () => void }
 
-type Side = '' | 'feed' | 'agent' | 'plan' | 'cost';
-const SIDES: [Exclude<Side, ''>, string, string, string][] = [['feed', 'Activité', 'activity', 'J'], ['agent', 'Agent', 'bot', 'I'], ['plan', 'Plan', 'list', 'P'], ['cost', 'Conso', 'bolt', 'C']];
+type Side = '' | 'chat' | 'feed' | 'agent' | 'plan' | 'cost';
+const SIDES: [Exclude<Side, ''>, string, string, string][] = [['chat', 'Discussion', 'chat', 'D'], ['feed', 'Activité', 'activity', 'J'], ['agent', 'Agent', 'bot', 'I'], ['plan', 'Plan', 'list', 'P'], ['cost', 'Conso', 'bolt', 'C']];
 const TONES: [PlayTone, string][] = [['read', 'Lectures'], ['edit', 'Écritures'], ['run', 'Commandes'], ['test', 'Tests'], ['team', 'Délégations'], ['web', 'Web']];
 const WORD: Record<office.OfficeAgent['state'], string> = { type: 'écrit', read: 'lit', test: 'teste', handoff: 'délègue', wait: 'attend', idle: 'au repos', done: 'a fini' };
 const BUSY = new Set<office.OfficeAgent['state']>(['type', 'read', 'test', 'handoff']);
 const KEYS: [string, string][] = [
   ['Clic', 'choisir un chat, lui adresser la consigne'], ['Double-clic', 'suivre un chat de près'], ['Molette', 'zoomer'], ['Glisser', 'déplacer la caméra'],
   ['1 … 9', 'choisir un membre de l’équipe'], ['← →', 'membre précédent ou suivant'], ['Entrée', 'écrire une consigne'], ['F', 'suivre le chat choisi'],
-  ['+ − 0', 'zoomer, dézoomer, recadrer'], ['J', 'activité de l’équipe'], ['I', 'fiche de l’agent choisi'], ['P', 'plan'], ['C', 'consommation'], ['T', 'changer de fil'], ['Échap', 'désélectionner, puis quitter'],
+  ['+ − 0', 'zoomer, dézoomer, recadrer'], ['D', 'discussion du fil'], ['J', 'activité de l’équipe'], ['I', 'fiche de l’agent choisi'], ['P', 'plan'], ['C', 'consommation'], ['T', 'changer de fil'], ['Échap', 'désélectionner, puis quitter'],
 ];
 
 let el: HTMLElement | null = null, out: PlayOut | null = null, cur: PlayIn | null = null;
@@ -47,7 +47,7 @@ let off: (() => void) | null = null, api: office.OfficeApi | null = null, back: 
 let sel = '', side: Side = '', menu = false, help = false, sent: { text: string; at: number; ko?: boolean } | null = null, sentTimer = 0;
 let pad: [number, number, number, number] = [0, 0, 0, 0];
 // Historique par agent, accumulé d'un rendu à l'autre (clé : fil ouvert) ; `clock` : minuterie des chronos.
-const hist = new Map<string, PlayStep[]>(), KEEP = 160;
+const hist = new Map<string, PlayStep[]>(), KEEP = 216;
 let histOf = '', clock = 0, sideKey = '';
 
 export const isOpen = (): boolean => !!el;
@@ -113,7 +113,7 @@ function feedHTML(c: PlayIn): string {
   if (!rows.length) return none('Rien pour l’instant : chaque étape des agents s’affiche ici, en direct.');
   const all = rows.flatMap(r => r.m && r.s.tone !== 'done' ? [r.s] : []);
   const head = all.length ? `<div class="op-card"><div class="op-h"><b>Dernières minutes</b><span>${all.length} étapes suivies</span></div>${spark(all, c.working ? Date.now() : all[0]?.at ?? Date.now(), 30)}${mix(all)}</div>` : '';
-  return `${head}<ol class="op-feed">${rows.slice(0, 90).map(r => stepLi(r.s, r.m?.name ?? 'Portier', r.m?.id ?? '', r.m?.hue ?? 'amber')).join('')}</ol>`;
+  return `${head}<ol class="op-feed">${rows.slice(0, 122).map(r => stepLi(r.s, r.m?.name ?? 'Portier', r.m?.id ?? '', r.m?.hue ?? 'amber')).join('')}</ol>`;
 }
 /** Fiche d'un agent : qui, sur quel modèle, depuis quand, combien de tokens, ce qu'on lui a confié, ce qu'il a fait et rendu. */
 function agentHTML(c: PlayIn, m: PlayMember): string {
@@ -131,7 +131,7 @@ ${m.mission ? `<details class="op-mis"><summary>${main ? 'Ta consigne' : 'Sa mis
 ${m.report ? `<details class="op-mis" open><summary>Compte rendu</summary><p>${esc(m.report)}</p></details>` : ''}
 ${files ? `<div class="op-h"><b>Fichiers touchés</b><span>${m.files.length}</span></div><ul class="op-files">${files}${m.files.length > 16 ? `<li><small>+${m.files.length - 16}</small></li>` : ''}</ul>` : ''}
 <div class="op-h"><b>Ses étapes</b><span>${h.length ? 'les plus récentes en tête' : ''}</span></div>
-${h.length ? `<ol class="op-feed">${h.slice(-40).reverse().map(s => stepLi(s)).join('')}</ol>` : none(m.on ? 'Il réfléchit : ses étapes arrivent ici dès qu’il touche un fichier ou lance une commande.' : 'Aucune étape suivie pour cet agent.')}
+${h.length ? `<ol class="op-feed">${h.slice(-54).reverse().map(s => stepLi(s)).join('')}</ol>` : none(m.on ? 'Il réfléchit : ses étapes arrivent ici dès qu’il touche un fichier ou lance une commande.' : 'Aucune étape suivie pour cet agent.')}
 <div class="op-ag-a"><button type="button" class="btn" data-op="write">Lui écrire</button><button type="button" class="btn btn-ghost" data-op="follow">Suivre dans la pièce</button></div></div>`;
 }
 /** Consommation : tokens par agent (barres comparées au plus gourmand), total du fil, limites de l'abonnement. */
@@ -150,7 +150,7 @@ function costHTML(c: PlayIn): string {
 export function open(first: PlayIn, o: PlayOut): void {
   if (el) return;
   back = document.activeElement instanceof HTMLElement ? document.activeElement : null;
-  out = o; cur = first; sel = ''; side = wide() ? 'feed' : ''; menu = false; help = false; sent = null; sideKey = '';
+  out = o; cur = first; sel = ''; side = wide() ? 'chat' : ''; menu = false; help = false; sent = null; sideKey = '';
   learn(first);
   el = document.createElement('div'); el.className = 'op'; el.tabIndex = -1;
   el.setAttribute('role', 'dialog'); el.setAttribute('aria-modal', 'true'); el.setAttribute('aria-label', 'Bureau en plein écran');
@@ -164,7 +164,7 @@ export function open(first: PlayIn, o: PlayOut): void {
     <button type="button" class="op-tool op-txt" data-op="zoom-in" title="Zoomer (+)" aria-label="Zoomer">+</button>
     ${tool('reset', 'focus', 'Recadrer la pièce', '0')}
     <i class="op-sep" aria-hidden="true"></i>
-    ${tool('feed', 'activity', 'Activité de l’équipe', 'J')}${tool('agent', 'bot', 'Fiche de l’agent', 'I')}${tool('plan', 'list', 'Plan de l’équipe', 'P')}${tool('cost', 'bolt', 'Consommation', 'C')}${tool('help', 'keyboard', 'Raccourcis', '?')}
+    ${tool('chat', 'chat', 'Discussion du fil', 'D')}${tool('feed', 'activity', 'Activité de l’équipe', 'J')}${tool('agent', 'bot', 'Fiche de l’agent', 'I')}${tool('plan', 'list', 'Plan de l’équipe', 'P')}${tool('cost', 'bolt', 'Consommation', 'C')}${tool('help', 'keyboard', 'Raccourcis', '?')}
     <button type="button" class="op-quit" data-op="quit" title="Revenir à la discussion (Échap)">${icon('x')}<span>Quitter</span></button>
   </div>
 </header>
@@ -254,18 +254,21 @@ ${on ? `<div class="op-mem-a"><button type="button" class="btn btn-ghost" data-o
   // Le corps défile seul : son contenu change à chaque étape, sa position de lecture reste.
   sd.hidden = !side;
   const shown = m ?? c.members[0];
-  const body = side === 'plan' ? c.plan || none('Pas encore de plan : il apparaît quand l’équipe se répartit le travail.') : side === 'feed' ? feedHTML(c) : side === 'cost' ? costHTML(c) : side === 'agent' && shown ? agentHTML(c, shown) : '';
+  const body = side === 'chat' ? (c.chat ? `<div class="op-chat">${c.chat}</div>` : none('Rien n’a encore été dit : écris une consigne en bas, la discussion s’affiche ici.')) : side === 'plan' ? c.plan || none('Pas encore de plan : il apparaît quand l’équipe se répartit le travail.') : side === 'feed' ? feedHTML(c) : side === 'cost' ? costHTML(c) : side === 'agent' && shown ? agentHTML(c, shown) : '';
   paintIfChanged(sh, side ? `<div class="op-tabs" role="tablist">${SIDES.map(([k, label]) => `<button type="button" role="tab" aria-selected="${side === k}" data-op="${k}">${label}</button>`).join('')}</div><button type="button" class="op-tool" data-op="side-off" title="Fermer le panneau" aria-label="Fermer le panneau">${icon('x')}</button>` : '');
   // Une <details> ouverte ou refermée à la main le reste d'un rendu à l'autre.
-  const opened = [...sb.querySelectorAll('details')].map(x => x.open);
-  if (paintIfChanged(sb, body)) sb.querySelectorAll('details').forEach((x, i) => { if (opened[i] !== undefined && sideKey === `${side}:${shown?.id ?? ''}`) x.open = opened[i] ?? x.open; });
-  if (sideKey !== `${side}:${side === 'agent' ? shown?.id ?? '' : ''}`) { sideKey = `${side}:${side === 'agent' ? shown?.id ?? '' : ''}`; sb.scrollTop = 0; }
+  // Discussion : collée en bas tant qu'on y est, comme une messagerie ; remontée à la main, elle ne bouge plus.
+  const opened = [...sb.querySelectorAll('details')].map(x => x.open), stick = side === 'chat' && sb.scrollHeight - sb.scrollTop - sb.clientHeight < 48;
+  const key = `${side}:${side === 'agent' ? shown?.id ?? '' : ''}`;
+  if (paintIfChanged(sb, body)) sb.querySelectorAll('details').forEach((x, i) => { if (opened[i] !== undefined && sideKey === key) x.open = opened[i] ?? x.open; });
+  if (sideKey !== key) { sideKey = key; sb.scrollTop = side === 'chat' ? sb.scrollHeight : 0; }
+  else if (stick) sb.scrollTop = sb.scrollHeight;
   for (const [k] of SIDES) el.querySelector(`.op-tools [data-op="${k}"]`)?.setAttribute('aria-pressed', String(side === k));
   // Au-dessus du champ : ce qu'on vient d'envoyer, la question de l'agent, ou son dernier message.
   const fresh = sent && Date.now() - sent.at < 6000 ? sent : null;
   paintIfChanged(ask, fresh ? (fresh.ko ? `<p class="op-sent ko"><span>Pas encore parti : l’équipe démarre, réessaie dans un instant.</span></p>` : `<p class="op-sent">${icon('check')}<span>Envoyé : ${esc(fresh.text)}</span></p>`)
     : c.ask ? `<div class="op-q"><p>${esc(c.last)}</p><span class="op-quick">${c.quick.map(x => `<button type="button" class="btn" data-op="quick" data-text="${esc(x)}">${esc(x)}</button>`).join('')}<button type="button" class="btn btn-ghost" data-op="quit">Lire la discussion</button></span></div>`
-    : c.last && !c.working ? `<p class="op-last"><b>${esc(c.members[0]?.name ?? '')}</b><span>${esc(c.last)}</span></p>` : '');
+    : c.last && !c.working && side !== 'chat' ? `<p class="op-last"><b>${esc(c.members[0]?.name ?? '')}</b><span>${esc(c.last)}</span></p>` : '');
   ask.classList.toggle('on', c.ask && !fresh);
   paintIfChanged(to, m && m.id !== 'main' ? `<button type="button" class="op-chip" data-op="unpick" style="--c:var(--c-${esc(m.hue)})" title="Écrire à toute l’équipe">@${esc(m.name)}${icon('x')}</button>` : '<span class="op-chip all">Équipe</span>');
   const ta = input(); if (ta) ta.placeholder = m && m.id !== 'main' ? `Écrire à ${m.name}…` : c.threads.some(t => t.cur) ? 'Écrire à l’équipe…' : 'Nouveau fil : que doit faire l’équipe ?';
@@ -295,7 +298,7 @@ function write(text = ''): void {
 /** Un agent vient d'être choisi (ou lâché) : sa fiche prend le panneau s'il est ouvert, ou s'il y a la place de l'ouvrir. */
 function chosen(): void {
   if (sel && (side || wide())) side = 'agent';
-  else if (!sel && side === 'agent') side = 'feed';
+  else if (!sel && side === 'agent') side = 'chat';
 }
 function pick(id: string, near: boolean): void {
   sel = id && (near || sel !== id) ? id : '';
@@ -335,6 +338,16 @@ function newThread(): void {
   if (pid) out?.select(pid, ''); else render();
   write();
 }
+function chatAct(g: HTMLElement): void {
+  const act = g.dataset.sl;
+  if (act === 'choice') { write(g.dataset.text ?? ''); return; }
+  if (act !== 'copy' && act !== 'quote') return;
+  const bd = g.closest('.sl-msg')?.querySelector('.sl-bd');
+  const text = bd ? [...bd.querySelectorAll<HTMLElement>(':scope > .sl-bub, :scope > .sl-plain, :scope > .sl-fold .sl-bub, :scope > .sl-fold > .md')].map(x => x.innerText.trim()).filter(Boolean).join('\n\n') : '';
+  if (!text) return;
+  if (act === 'copy') void navigator.clipboard?.writeText(text).then(() => toast('Message copié'), () => toast('Copie impossible.'));
+  else { const ta = input(); if (!ta) return; ta.value = `> ${text.replace(/\s+/g, ' ').slice(0, 240)}\n\n${ta.value}`; grow(); write(); }
+}
 function onClick(e: MouseEvent): void {
   const t = target(e);
   if (menu && !t.closest('[data-op-thread]')) { menu = false; render(); }
@@ -342,13 +355,16 @@ function onClick(e: MouseEvent): void {
   // Dans le plan et le journal, les avatars du Salon désignent un agent : ici ils le choisissent.
   const w = t.closest<HTMLElement>('.op-side [data-who]');
   if (w) { e.preventDefault(); const id = w.dataset.who ?? ''; if (who(id)) pick(id, true); return; }
+  // Discussion : les gestes d'un message du Salon (copier, citer, choisir une réponse) agissent ici sur le champ du plein écran.
+  const g = t.closest<HTMLElement>('.op-chat [data-sl]');
+  if (g) { chatAct(g); return; }
   const b = t.closest<HTMLElement>('[data-op]'); if (!b) return;
   const act = b.dataset.op;
   if (act === 'quit') close();
   else if (act === 'zoom-in') api?.zoom(1.35);
   else if (act === 'zoom-out') api?.zoom(1 / 1.35);
   else if (act === 'reset') api?.reset();
-  else if (act === 'feed' || act === 'agent' || act === 'plan' || act === 'cost') setSide(act);
+  else if (act === 'chat' || act === 'feed' || act === 'agent' || act === 'plan' || act === 'cost') setSide(act);
   else if (act === 'sheet') { side = 'agent'; render(); }
   else if (act === 'prev') step(-1);
   else if (act === 'next') step(1);
@@ -395,7 +411,7 @@ function onKey(e: KeyboardEvent): void {
   if (k === '-' || k === '−') { done(); api?.zoom(1 / 1.35); return; }
   if (dg === 0) { done(); api?.reset(); return; }
   const l = k.toLowerCase();
-  if (l === 'j') { done(); setSide('feed'); } else if (l === 'p') { done(); setSide('plan'); } else if (l === 'i') { done(); setSide('agent'); } else if (l === 'c') { done(); setSide('cost'); }
+  if (l === 'd') { done(); setSide('chat'); } else if (l === 'j') { done(); setSide('feed'); } else if (l === 'p') { done(); setSide('plan'); } else if (l === 'i') { done(); setSide('agent'); } else if (l === 'c') { done(); setSide('cost'); }
   else if (l === 'f') { done(); if (sel) api?.follow(sel, true); }
   else if (l === 't') { done(); menu = !menu; render(); if (menu) q<HTMLElement>('.op-menu .op-row')?.focus(); }
   else if (k === '?') { done(); help = !help; render(); }

@@ -92,15 +92,25 @@ body.op-on { overflow: hidden; }
 .op-mem-a .btn:hover { background: var(--btn-hover); }
 
 /* ---------- Activité, fiche d'agent, plan, consommation (droite) ---------- */
-.op-side { position: absolute; top: 64px; right: 12px; bottom: 96px; z-index: 2; width: min(380px, calc(100vw - 24px)); display: flex; flex-direction: column; border-radius: 12px; overflow: hidden; }
+.op-side { position: absolute; top: 64px; right: 12px; bottom: 96px; z-index: 2; width: min(420px, calc(100vw - 24px)); display: flex; flex-direction: column; border-radius: 12px; overflow: hidden; }
 .op-side[hidden] { display: none; }
 .op-side > header { flex: none; display: flex; align-items: center; justify-content: space-between; gap: 8px; padding: 6px 6px 6px 8px; border-bottom: 1px solid var(--border); }
 .op-tabs { display: flex; gap: 2px; }
 .op-tabs button { height: 28px; padding: 0 10px; border: 0; border-radius: 6px; background: none; color: var(--text-3); font: 500 var(--t-2)/1 var(--font); }
 .op-tabs button:hover { color: var(--text); }
 .op-tabs button[aria-selected="true"] { background: var(--sel); color: var(--text); }
-.op-side-b { flex: 1; min-height: 0; overflow: auto; padding: 10px; }
+.op-side-b { flex: 1; min-height: 0; min-width: 0; overflow: hidden auto; overflow-wrap: anywhere; padding: 10px; }
+/* Pistes de grille bornées : un verbe, une commande ou un chemin long ne doit jamais élargir le panneau. */
+.op-side-b :is(.op-feed, .op-ag, .op-card, .op-files, .op-cost, .op-mix, .op-chat) { grid-template-columns: minmax(0, 1fr); }
+.op-side-b :is(pre, table) { max-width: 100%; overflow-x: auto; }
+.op-side-b .op-vb { flex: 0 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .op-side-b .sl-plan { width: 100%; margin: 0; border: 0; background: none; }
+/* Discussion : les messages du Salon, resserrés à la largeur du panneau. */
+.op-chat { display: grid; gap: 12px; align-content: end; min-height: 100%; }
+.op-chat .sl-msg { min-width: 0; }
+.op-chat .sl-msg > div { min-width: 0; }
+/* Gestes du Salon sans effet ici (garder en note, valider plusieurs réponses…) : seuls copier, citer, choisir et les noms restent. */
+.op-chat button[data-sl]:not([data-sl="copy"], [data-sl="quote"], [data-sl="choice"], [data-sl="who"]), .op-chat .sl-ask-ft { display: none; }
 .op-none { margin: 24px 8px; text-align: center; color: var(--text-3); font-size: var(--t-2); line-height: 1.5; }
 .op-h { display: flex; align-items: baseline; justify-content: space-between; gap: 8px; margin: 14px 2px 6px; font-size: var(--t-1); }
 .op-h b { font-weight: 600; }

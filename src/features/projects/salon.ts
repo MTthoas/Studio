@@ -431,8 +431,15 @@ export type Mode = '1' | '2' | '4' | 'auto';
 const MODE = 'studio.salon.mode';
 let mode: Mode = ((): Mode => { try { const v = localStorage.getItem(MODE); return v === '2' || v === '4' || v === 'auto' ? v : '1'; } catch { return '1'; } })();
 let gridKey = '';
-const MODES: [Mode, string, string][] = [['1', '1', 'Un fil (⌥⌘1)'], ['2', '2', 'Côte à côte (⌥⌘2)'], ['4', '4', 'Grille de quatre (⌥⌘4)'], ['auto', 'Auto', 'Ouvre d’office les agents qui travaillent']];
-const modesHTML = (): string => MODES.map(([k, l, t]) => `<button type="button" class="sl-mode-b${k === mode ? ' on' : ''}" data-sl="mode" data-m="${k}" aria-pressed="${k === mode}" title="${esc(t)}">${l}</button>`).join('');
+const MODES: [Mode, string, string][] = [['1', 'Un fil', 'Un fil (⌥⌘1)'], ['2', 'Côte à côte', 'Côte à côte (⌥⌘2)'], ['4', 'Grille', 'Grille de quatre (⌥⌘4)'], ['auto', 'Auto', 'Ouvre d’office les agents qui travaillent']];
+/** Un seul bouton « Affichage » dans la barre (les modes et la vue technique sont dans son menu, `viewMenu`). Hors mode « un fil », il en montre le nom. */
+const modesHTML = (): string => `<button type="button" class="btn btn-ghost sl-viewbtn" data-sl="view" aria-haspopup="menu" title="Affichage : un fil, côte à côte, grille, vue technique" aria-label="Affichage">${icon('split')}${mode === '1' ? '' : `<span>${esc(MODES.find(x => x[0] === mode)?.[1] ?? '')}</span>`}</button>`;
+/** Fil dont la vue technique est proposée dans le menu « Affichage » (posé par `paint` ; vide pour un nouveau fil, un lancement ou Codex). */
+let techId = '';
+function viewMenu(at: Element): void {
+  menu(at, [{ label: 'Affichage' }, ...MODES.map(([k, , t]) => ({ label: k === 'auto' ? 'Auto (agents au travail)' : t, checked: k === mode, run: () => setMode(k) })),
+    ...(techId ? ['-' as const, { label: 'Vue technique : les étapes, une par une', icon: 'terminal', run: () => openTech(techId) }] : [])]);
+}
 function setMode(m: Mode, repaint = true): void {
   mode = m; try { localStorage.setItem(MODE, m); } catch { /* stockage bloqué */ }
   if (repaint && root?.isConnected) paint();
@@ -660,9 +667,9 @@ function itemsOf(d: Detail, crew: Crew, board: BoardMsg[]): { items: Item[]; ask
   for (const s of d.subagents ?? []) {
     const w = crew.subs.get(s.id); if (s.live || !s.report || !w) continue;
     spoken.push(norm(s.report));
-    const at = ms(s.updated), long = s.report.length > 280 || s.report.split('\n').length > 6;
+    const at = ms(s.updated), long = s.report.length > 378 || s.report.split('\n').length > 8;
     add(at, 'report', msgHTML(w, at, long
-      ? `<div class="sl-bub"><p class="sl-gist">${mention(crew.main)} ${esc(oneLine(s.report, 120))}</p></div><details class="sl-fold"><summary>Lire le compte rendu${icon('chevron')}</summary>${md(s.report)}</details>`
+      ? `<div class="sl-bub"><p class="sl-gist">${mention(crew.main)} ${esc(oneLine(s.report, 162))}</p></div><details class="sl-fold"><summary>Lire le compte rendu${icon('chevron')}</summary>${md(s.report)}</details>`
       : withTo(talk(s.report), crew.main), { mood: 'done' }), s.id, s.id); // clé : le sous-agent, pas sa date (qui peut bouger)
   }
   // Tableau d'équipe : seulement l'utilisateur, l'agent principal et les sous-agents de CE fil.
@@ -738,7 +745,16 @@ function typing(crew: Crew, d: Detail | undefined): string {
   // Combien d'actions depuis le dernier message de l'agent : le silence se voit comme du travail, pas comme un blocage.
   let n = 0; for (let i = acts.length - 1; i >= 0 && acts[i].kind.startsWith('tool:'); i--) n++;
   const line = who ? `${esc(who)}…` : `${esc(crew.main.name)} <span>${esc(now || 'écrit')}</span>${n > 2 ? ` <span>· ${n} actions</span>` : ''}…`;
-  return `<div class="sl-typing cf-live"><span class="sl-stack">${(cats.length ? cats : [crew.main]).map(w => avatar(w, false, 'work')).join('')}</span><span class="sl-dots" aria-hidden="true"><i></i><i></i><i></i></span><small>${line}</small></div>`;
+  // Où en est chacun : sous-agents au travail (ce qu'ils font ou disent à l'instant), sinon les étapes d'avant de l'agent principal, la plus récente en tête.
+  const going = (d?.subagents ?? []).filter(s => s.live), trail: string[] = [];
+  if (going.length) for (const s of going.slice(0, 4)) { const w = crew.subs.get(s.id); if (w) trail.push(`<li style="--c:var(--c-${esc(w.hue)})"><b>${esc(w.name)}</b><span>${esc(subNow(s))}</span></li>`); }
+  else for (const a of acts.slice(acts.length - n, -1).reverse()) { const x = doing(a.kind, a.text); if (x) trail.push(`<li><span>${esc(x)}</span></li>`); if (trail.length >= 3) break; }
+  return `<div class="sl-typing cf-live"><span class="sl-stack">${(cats.length ? cats : [crew.main]).map(w => avatar(w, false, 'work')).join('')}</span><span class="sl-dots" aria-hidden="true"><i></i><i></i><i></i></span><div class="sl-typing-b"><small>${line}</small>${trail.length ? `<ol class="sl-trail${going.length ? '' : ' past'}">${trail.join('')}</ol>` : ''}</div></div>`;
+}
+/** Ce que fait un sous-agent au travail : son outil du moment, sinon le début de ce qu'il vient d'écrire, sinon « réfléchit ». */
+function subNow(s: SubAgent): string {
+  const l = s.last;
+  return (l?.kind.startsWith('tool:') ? doing(l.kind, l.text) : l?.kind === 'text' ? oneLine(l.text, 120) : '') || 'réfléchit';
 }
 /** Plan de l'équipe, dans le fil : une ligne par sous-agent (ce qu'on lui a confié, ce qu'il fait, combien de temps), une
  *  jauge de ce qui est fini. Remplace la colonne de droite, masquée par défaut ; un clic ouvre la fiche de l'agent.
@@ -748,8 +764,8 @@ function planHTML(t: Thread, d: Detail, crew: Crew): string {
   const done = subs.filter(x => !x.live).length;
   const rows = subs.map(x => {
     const w = crew.subs.get(x.id); if (!w) return '';
-    const act = x.live ? (x.last?.kind.startsWith('tool:') ? doing(x.last.kind, x.last.text) : '') || 'réfléchit' : x.files?.length ? `${x.files.length} fichier${x.files.length > 1 ? 's' : ''} touché${x.files.length > 1 ? 's' : ''}` : 'a fini';
-    return `<button type="button" class="sl-step${x.live ? ' on' : ''}" data-sl="who" data-who="${esc(x.id)}" title="Voir la fiche de ${esc(w.name)}"><i class="sl-step-i" aria-hidden="true">${x.live ? '<i class="spin"></i>' : icon('check')}</i><span class="sl-step-b"><span class="sl-step-t">${esc(oneLine(x.title || x.prompt || w.role, 90))}</span><small>${esc(act)}</small></span><span class="sl-step-w">${face(w, x.live ? 'work' : 'done', 'mini')}<span>${esc(w.name)}</span></span>${x.live ? '' : `<time>${esc(subTook(x))}</time>`}</button>`;
+    const act = x.live ? subNow(x) : x.files?.length ? `${x.files.length} fichier${x.files.length > 1 ? 's' : ''} touché${x.files.length > 1 ? 's' : ''}` : 'a fini';
+    return `<button type="button" class="sl-step${x.live ? ' on' : ''}" data-sl="who" data-who="${esc(x.id)}" title="Voir la fiche de ${esc(w.name)}"><i class="sl-step-i" aria-hidden="true">${x.live ? '<i class="spin"></i>' : icon('check')}</i><span class="sl-step-b"><span class="sl-step-t">${esc(oneLine(x.title || x.prompt || w.role, 122))}</span><small>${esc(act)}</small></span><span class="sl-step-w">${face(w, x.live ? 'work' : 'done', 'mini')}<span>${esc(w.name)}</span></span>${x.live ? '' : `<time>${esc(subTook(x))}</time>`}</button>`;
   }).join('');
   return `<section class="sl-plan${t.group === 'work' && done < subs.length ? ' on' : ''}" aria-label="Plan de l’équipe"><header><b>Plan de l’équipe</b><span>${done} / ${subs.length}</span></header><i class="sl-prog" aria-hidden="true"><i style="width:${Math.round(done / subs.length * 100)}%"></i></i>${rows}</section>`;
 }
@@ -921,15 +937,16 @@ function subLine(t: Thread, lane: Lane): string {
 function listHTML(th: Thread[], id: string): string {
   if (!th.length && !(scope ? S.loaded : projs().some(x => stFor(x.id).loaded))) return '<p class="sl-empty-s"><span class="spin"></span>Lecture des fils…</p>';
   const arch = filt === 'arch';
-  const row = (t: Thread): string => { const lane = laneOf(t), sub = subLine(t, lane), on = t.pid === S.pid && t.id === id, pj = scope ? '' : model.byId(t.pid)?.name ?? ''; return `<div class="sl-row${on ? ' cur' : ''}${sub || pj ? ' two' : ''}"${pj ? ` style="--pj:${pjColor(t.pid)}"` : ''} data-id="${esc(t.id)}" data-pid="${esc(t.pid)}" data-k="${esc(t.pid)}/${esc(t.id)}"><button type="button" class="sl-pick" data-sl="pick" data-id="${esc(t.id)}" data-pid="${esc(t.pid)}"${on ? ' aria-current="true"' : ''} title="${esc(nameOf(t.s))}"><i class="sl-dot ${lane}" aria-hidden="true"></i><span class="sl-row-b"><span class="sl-row-t">${esc(nameOf(t.s))}</span>${sub || pj ? `<small class="sl-row-s">${pj ? `<i class="sl-pjdot" style="--pj:${pjColor(t.pid)}" aria-hidden="true"></i><b>${esc(pj)}</b>${sub ? ' · ' : ''}` : ''}${esc(sub)}</small>` : ''}</span>${isCodex(t) ? `<span class="sl-tag" title="${esc(`Codex · ${t.s.sub ?? ''}`)}">Codex</span>` : ''}<time>${esc(rel(t.act))}</time></button>${t.group === 'work' || t.id.startsWith('run:') ? '' : arch
+  // Le nom du projet sous chaque fil ne sert que si la liste mêle plusieurs projets.
+  const multi = !scope && new Set(th.map(t => t.pid)).size > 1;
+  const row = (t: Thread): string => { const lane = laneOf(t), sub = subLine(t, lane), on = t.pid === S.pid && t.id === id, pj = multi ? model.byId(t.pid)?.name ?? '' : ''; return `<div class="sl-row${on ? ' cur' : ''}${sub || pj ? ' two' : ''}"${pj ? ` style="--pj:${pjColor(t.pid)}"` : ''} data-id="${esc(t.id)}" data-pid="${esc(t.pid)}" data-k="${esc(t.pid)}/${esc(t.id)}"><button type="button" class="sl-pick" data-sl="pick" data-id="${esc(t.id)}" data-pid="${esc(t.pid)}"${on ? ' aria-current="true"' : ''} title="${esc(nameOf(t.s))}"><i class="sl-dot ${lane}" aria-hidden="true"></i><span class="sl-row-b"><span class="sl-row-t">${esc(nameOf(t.s))}</span>${sub || pj ? `<small class="sl-row-s">${pj ? `<i class="sl-pjdot" style="--pj:${pjColor(t.pid)}" aria-hidden="true"></i><b>${esc(pj)}</b>${sub ? ' · ' : ''}` : ''}${esc(sub)}</small>` : ''}</span>${isCodex(t) ? `<span class="sl-tag" title="${esc(`Codex · ${t.s.sub ?? ''}`)}">Codex</span>` : ''}<time>${esc(rel(t.act))}</time></button>${t.group === 'work' || t.id.startsWith('run:') ? '' : arch
     ? `<button type="button" class="sl-x" data-sl="unarch" data-id="${esc(t.id)}" data-pid="${esc(t.pid)}" title="Remettre dans la liste" aria-label="Remettre dans la liste">${icon('restore')}</button>`
     : `<button type="button" class="sl-x" data-sl="arch" data-id="${esc(t.id)}" data-pid="${esc(t.pid)}" title="Archiver (rien n’est effacé)" aria-label="Archiver ce fil">${icon('inbox')}</button>`}</div>`; };
   const grp = (title: string, list: Thread[], extra = ''): string => list.length ? `<section class="sl-grp"><h4>${title}<span>${list.length}</span></h4>${list.map(row).join('')}${extra}</section>` : '';
   const q = fold(query.trim()), f = FILTS.find(x => x[0] === filt)?.[2] ?? FILTS[0][2], shownTh = th.filter(t => f(t) && matches(t, q));
-  const old = oldOnes(th).length;
-  const foot = arch ? (shownTh.length > 1 ? `<div class="sl-foot"><button type="button" class="sl-more" data-sl="unarch-all">Tout remettre dans la liste</button></div>` : '')
-    : `<div class="sl-foot">${old && !q ? `<button type="button" class="sl-more" data-sl="tidy" title="Les fils terminés depuis plus de ${OLD_DAYS} jours passent dans « Archivés »">${icon('inbox')}<span>Archiver les fils de plus de ${OLD_DAYS} jours (${old})</span></button>` : ''}${scope ? `<button type="button" class="sl-more" data-sl="clean" title="Choisir des conversations terminées à supprimer pour de bon">${icon('trash')}<span>Supprimer des fils…</span></button>` : ''}</div>`;
-  if (!shownTh.length) return `<p class="sl-empty-s">${q ? 'Aucun fil ne correspond.' : arch ? 'Aucun fil archivé.' : 'Aucun fil pour l’instant.'}</p>${q || arch ? '' : foot}`;
+  // Ranger et supprimer sont dans le pied replié de la colonne (`sideToolsHTML`) ; seul « Tout remettre » reste ici, propre au filtre Archivés.
+  const foot = arch && shownTh.length > 1 ? `<div class="sl-foot"><button type="button" class="sl-more" data-sl="unarch-all">Tout remettre dans la liste</button></div>` : '';
+  if (!shownTh.length) return `<p class="sl-empty-s">${q ? 'Aucun fil ne correspond.' : arch ? 'Aucun fil archivé.' : 'Aucun fil pour l’instant.'}</p>`;
   // Codex : un groupe par sous-projet (dépôt ou sous-dossier où le fil a tourné), comme dans l'app Codex.
   if (filt === 'codex' && !q) { const subs = [...new Set(shownTh.map(t => t.s.sub || 'Projet'))]; return subs.map(n => grp(esc(n), shownTh.filter(t => (t.s.sub || 'Projet') === n))).join('') + foot; }
   // Recherche ou filtre : une liste à plat, du plus récent au plus ancien.
@@ -938,6 +955,11 @@ function listHTML(th: Thread[], id: string): string {
   const more = rec.length > MORE ? `<button type="button" class="sl-more" data-sl="more">${moreOpen ? 'Moins' : `${rec.length - MORE} de plus`}</button>` : '';
   // Par urgence (28 nov. 2026) : ce qui t'attend d'abord, puis ce qui travaille, ce qui est prêt, ce qui est fini.
   return grp('À toi', lane('ask')) + grp('Au travail', lane('work')) + grp('Prêts à publier', lane('ready')) + grp('Récents', moreOpen ? rec : rec.slice(0, MORE), more) + foot;
+}
+/** Rangement de la liste (archiver les vieux fils, supprimer des fils) : dans le pied replié de la colonne, avec le VPS et la consommation. */
+function sideToolsHTML(th: Thread[]): string {
+  const old = filt === 'arch' || query.trim() ? 0 : oldOnes(th).length;
+  return `${old ? `<button type="button" class="sl-more" data-sl="tidy" title="Les fils terminés depuis plus de ${OLD_DAYS} jours passent dans « Archivés »">${icon('inbox')}<span>Archiver les fils de plus de ${OLD_DAYS} jours (${old})</span></button>` : ''}${scope ? `<button type="button" class="sl-more" data-sl="clean" title="Choisir des conversations terminées à supprimer pour de bon">${icon('trash')}<span>Supprimer des fils…</span></button>` : ''}`;
 }
 type Mood = 'work' | 'ask' | 'ready' | 'done';
 const MOOD: Record<Mood, [string, string]> = { work: ['au travail', 'amber'], ask: ['attend ta réponse', 'orange'], ready: ['prêt à publier', 'green'], done: ['terminé', 'gray'] };
@@ -958,7 +980,7 @@ function headHTML(t: Thread | undefined, crew: Crew | null, ask: boolean): strin
   const far = S.runs.find(r => (r.session === t.id || `run:${r.run}` === t.id) && r.machine === 'server');
   const title = `<h2 title="${esc(nameOf(t.s))}">${dot}<span>${esc(nameOf(t.s))}</span></h2>${far ? `<span class="sl-srv" title="Ce fil travaille sur un serveur du projet">${icon('server')}<span>${esc(far.host || 'serveur')}</span></span>` : ''}`;
   if (isCodex(t)) return `${title}<i class="sl-grow"></i><button type="button" class="btn" data-sl="codex" data-app="terminal" data-id="${esc(t.id)}" title="Ouvre le Terminal dans le dossier du fil et lance codex resume">${icon('terminal')}<span>Reprendre dans le Terminal</span></button><button type="button" class="btn btn-ghost" data-sl="codex" data-app="app" data-id="${esc(t.id)}" title="Ouvrir l’app Codex">${icon('share')}<span>App Codex</span></button>${toolsHTML()}`;
-  return `${title}<i class="sl-grow"></i>${run ? `<button type="button" class="btn btn-ghost" data-sl="stop" data-run="${esc(run.run)}" title="Arrêter l’équipe">${icon('stop')}<span>Arrêter</span></button>` : ''}<button type="button" class="btn btn-ghost sl-nowbtn" data-sl="now" aria-pressed="false" title="Afficher ou masquer l’équipe" aria-label="Afficher ou masquer l’équipe"><span class="sl-stack">${faces}</span></button>${t.id.startsWith('run:') ? '' : `<button type="button" class="btn btn-ghost sl-ic" data-sl="tech" data-id="${esc(t.id)}" title="Vue technique : les étapes, une par une" aria-label="Vue technique">${icon('terminal')}</button>`}${toolsHTML()}`;
+  return `${title}<i class="sl-grow"></i>${run ? `<button type="button" class="btn btn-ghost" data-sl="stop" data-run="${esc(run.run)}" title="Arrêter l’équipe">${icon('stop')}<span>Arrêter</span></button>` : ''}<button type="button" class="btn btn-ghost sl-nowbtn" data-sl="now" aria-pressed="false" title="Afficher ou masquer l’équipe" aria-label="Afficher ou masquer l’équipe"><span class="sl-stack">${faces}</span></button>${toolsHTML()}`;
 }
 // ---------- Consommation de tokens du fil ----------
 // Le journal de la session ne compte que l'agent principal ; chaque sous-agent a le sien (`tok`, app Mac récente,
@@ -1062,6 +1084,16 @@ const toneOf = (kind: string, text: string): play.PlayTone => {
 };
 const stepOf = (a: { at: string; kind: string; text: string }): play.PlayStep => ({ at: ms(a.at), verb: TOOL_VERB[a.kind.slice(5)] ?? a.kind.slice(5).replace(/^mcp__/, '').replace(/__/g, ' · '), target: targetOf(a.kind, a.text), tone: toneOf(a.kind, a.text) });
 const clip = (x: string | undefined, n = 1400): string => { const v = (x ?? '').trim(); return v.length > n ? `${v.slice(0, n)}…` : v; };
+/** Discussion du plein écran : les mêmes messages que la colonne du Salon (les 60 derniers), plus « en train d'écrire » pendant un tour.
+ *  Détail et tableau sont remplacés à chaque relecture, jamais modifiés en place : tant que ce sont les mêmes objets, le HTML ne change pas. */
+let chatMemo: { d: Detail; b: BoardMsg[]; work: boolean; html: string } | null = null;
+function chatOf(d: Detail, crew: Crew, work: boolean): string {
+  const b = d.worktree ? S.board.get(d.worktree) ?? [] : [];
+  if (chatMemo?.d === d && chatMemo.b === b && chatMemo.work === work) return chatMemo.html;
+  const html = itemsOf(d, crew, b).items.slice(-60).map(i => i.html).join('') + (work ? typing(crew, d) : '');
+  chatMemo = { d, b, work, html };
+  return html;
+}
 /** Bureau en plein écran (office-play.ts) : tout ce que le module montre du fil ouvert, ou d'un fil à créer (`t` absent). */
 let playGet: (() => play.PlayIn) | null = null;
 function playOf(t: Thread | undefined, d: Detail | undefined, crew: Crew, ask: boolean, all: Thread[]): play.PlayIn {
@@ -1075,13 +1107,13 @@ function playOf(t: Thread | undefined, d: Detail | undefined, crew: Crew, ask: b
   const tools = (d?.actions ?? []).filter(a => a.kind.startsWith('tool:')), mt = t ? mainTok(t, d) : NO_TOK, ml = d?.lines ?? t?.s.lines;
   const counted = t ? Object.values(t.s.tools).reduce((n, v) => n + v, 0) : 0;
   const lead: More = { model: crew.main.model ?? '', on: work, t0: t ? ms(t.s.started) : 0, t1: t && !work ? ms(t.s.updated) : 0, out: mt.output, read: read(mt), steps: Math.max(counted, tools.length),
-    files: (d?.files ?? t?.s.files ?? []).map(path => ({ path, add: 0, del: 0 })), add: ml?.add ?? 0, del: ml?.del ?? 0, mission: clip(t?.s.firstPrompt), report: '', trail: tools.slice(-120).map(stepOf) };
+    files: (d?.files ?? t?.s.files ?? []).map(path => ({ path, add: 0, del: 0 })), add: ml?.add ?? 0, del: ml?.del ?? 0, mission: clip(t?.s.firstPrompt), report: '', trail: tools.slice(-162).map(stepOf) };
   const subOf = (id: string): More => {
     const x = d?.subagents?.find(v => v.id === id), k = x ? subTok(x) : NO_TOK;
     return { model: x ? subModel(x) : '', on: !!x?.live, t0: x ? ms(x.started) : 0, t1: x && !x.live ? ms(x.updated) : 0, out: k.output, read: read(k), steps: x?.steps ?? 0,
       files: x?.files ?? [], add: x?.lines?.add ?? 0, del: x?.lines?.del ?? 0, mission: clip(x?.prompt), report: x && !x.live ? clip(x.report, 2400) : '', trail: x?.last?.kind.startsWith('tool:') ? [stepOf(x.last)] : [] };
   };
-  const door = t ? porter.routedFor(t.s.id).filter(r => r.summary).map((r): play.PlayStep => ({ at: ms(r.at), verb: r.to ? `→ ${r.to === 'principal' ? crew.main.name : r.to}` : 'Garde pour la fin du tour', target: oneLine(r.summary, 120), tone: 'door' })) : [];
+  const door = t ? porter.routedFor(t.s.id).filter(r => r.summary).map((r): play.PlayStep => ({ at: ms(r.at), verb: r.to ? `→ ${r.to === 'principal' ? crew.main.name : r.to}` : 'Garde pour la fin du tour', target: oneLine(r.summary, 162), tone: 'door' })) : [];
   return {
     id: t ? `${t.pid}:${t.id}` : '', title: t ? nameOf(t.s) : 'Nouveau fil', state: st,
     members: [mem(crew.main, st.lead, lead), ...st.subs.flatMap(a => { const w = crew.subs.get(a.id); return w ? [mem(w, a, subOf(a.id))] : []; })],
@@ -1089,6 +1121,7 @@ function playOf(t: Thread | undefined, d: Detail | undefined, crew: Crew, ask: b
     door, plan: t && d ? planHTML(t, d, crew) : '',
     quotas: (quota.sources().find(x => x.id === 'claudecode')?.meters ?? []).map(m => ({ label: m.label, pct: m.pct, value: m.value ?? '', reset: resetIn(m.resetsAt) })),
     working: work, ask: ask && !work, last: said ? oneLine(choices.parse(said.text).text, 280) : '', quick: QUICK,
+    chat: t && d ? chatOf(d, crew, work) : '',
   };
 }
 function openPlay(): void {
@@ -1118,7 +1151,7 @@ function nowHTML(t: Thread, d: Detail | undefined, crew: Crew, ask: boolean): st
   const subs = [...(d?.subagents ?? [])].sort((a, b) => Number(b.live) - Number(a.live) || ms(b.updated) - ms(a.updated));
   const rows = [mem(crew.main, work ? 'travaille' : ask ? 'attend ta réponse' : 'a fini', work ? 'on' : ask ? 'ask' : '', line, work ? 'work' : ask ? 'ask' : 'done'), ...subs.map(s => {
     const w = crew.subs.get(s.id); if (!w) return '';
-    const l = s.live ? (s.last?.kind.startsWith('tool:') ? doing(s.last.kind, s.last.text) || 'réfléchit' : 'réfléchit') : s.files?.length ? `${s.files.length} fichier${s.files.length > 1 ? 's' : ''} touché${s.files.length > 1 ? 's' : ''}` : '';
+    const l = s.live ? subNow(s) : s.files?.length ? `${s.files.length} fichier${s.files.length > 1 ? 's' : ''} touché${s.files.length > 1 ? 's' : ''}` : '';
     return mem(w, s.live ? 'travaille' : 'a fini', s.live ? 'on' : '', l, s.live ? 'work' : 'sleep');
   })].join('');
   // Codex : les réglages de sous-agents sont ceux des agents Studio (Claude Code), sans effet sur un fil Codex.
@@ -1291,6 +1324,10 @@ function glide(list: HTMLElement, tops: Map<string, number>): void {
 }
 /** Fin du dernier défilement doux vers le bas du fil (performance.now()). */
 let glideEnd = 0;
+/** Ancrage en bas après une bascule de fil (critique d'OpenBot : le fil s'ouvrait haut puis descendait) : jusqu'à `snapUntil`,
+ *  ou tant que le fil n'est pas lu (`snapWait`), ce qui arrive se pose en bas d'un coup, sans défilement doux ni entrée animée. */
+const SNAP_MS = 1200;
+let snapUntil = 0, snapWait = false;
 /** État de la carte de résultat au dernier rendu (voir `paint`) : son apparition ou son changement d'état la fait défiler à l'écran. */
 let resSig = '';
 function paint(): void {
@@ -1311,11 +1348,14 @@ function paint(): void {
     const m = sel('mode'); if (m && ta.value) m.value = drafts.mode(key);
     // Le fil entier entre d'un bloc (pas message par message : ce n'est pas du neuf).
     feed.classList.remove('sl-enter'); void feed.offsetWidth; feed.classList.add('sl-enter');
+    snapUntil = performance.now() + SNAP_MS; snapWait = !!id && !d;
   }
+  techId = cur && !cur.id.startsWith('run:') && !isCodex(cur) ? cur.id : '';
   const list = need('[data-sl-list]', root), tops = rowTops(list);
   // Mise à jour sur place : une heure relative qui change ne recrée pas la liste (pastilles « au travail » qui repartiraient de zéro).
   if (morphIfChanged(list, listHTML(all, id))) glide(list, tops);
   morphIfChanged(need('[data-sl-filt]', root), filtHTML(all));
+  const tools = sideToolsHTML(all); morphIfChanged(need('[data-sl-tools]', root), tools);
   for (const b of root.querySelectorAll<HTMLElement>('[data-sl-projbtn]')) paintIfChanged(b, b.classList.contains('sl-proj-mini') ? projIcons.tile(p) : scope ? `${projIcons.tile(p)}<span>${esc(p.name)}</span>${icon('chevron')}` : `<i class="sl-all" aria-hidden="true">${icon('star')}</i><span>Tous les projets</span>${icon('chevron')}`);
   const nb = need('[data-sl-n]', root), nt = String(all.filter(t => !isArch(t)).length); if (nb.textContent !== nt) nb.textContent = nt;
   let ask = false, crew: Crew | null = null, blocks: Block[];
@@ -1333,11 +1373,15 @@ function paint(): void {
   // Un message « envoi… » remplacé par sa version écrite par le Mac n'est pas du neuf : il ne rejoue pas son entrée.
   const now = new Set(Array.from(feed.children, x => (x as HTMLElement).dataset.k));
   let fresh = 0, confirmed = before ? [...before].filter(k => k?.startsWith('me|p|') && !now.has(k)).length : 0;
-  if (before) for (const x of Array.from(feed.children) as HTMLElement[]) if (!before.has(x.dataset.k)) {
+  // Juste après la bascule, l'historique qui arrive (fil lu du disque) n'est pas du neuf : ni entrée animée, ni défilement doux.
+  const snap = !switched && performance.now() < snapUntil + (snapWait ? 8000 : 0);
+  // Fil pas encore lu à la bascule : la fenêtre court jusqu'à son arrivée, plus un court délai (images, cartes qui se posent).
+  if (snapWait && d) { snapWait = false; snapUntil = Math.max(snapUntil, performance.now() + 400); }
+  if (before && !snap) for (const x of Array.from(feed.children) as HTMLElement[]) if (!before.has(x.dataset.k)) {
     if (confirmed && x.classList.contains('me')) { confirmed--; continue; }
     x.classList.add('sl-new', 'cf-hop'); fresh++;
   }
-  if (switched) feed.scrollTop = feed.scrollHeight;
+  if (switched || (snap && changed && end)) feed.scrollTop = feed.scrollHeight;
   else if (changed && end) { feed.scrollTo({ top: feed.scrollHeight, behavior: calm() ? 'auto' : 'smooth' }); glideEnd = performance.now() + 700; }
   else if (fresh && !end) need('[data-sl-down]', root).hidden = false;
   if (switched) need('[data-sl-down]', root).hidden = true;
@@ -1345,7 +1389,7 @@ function paint(): void {
   // le fil n'était pas tout en bas, sans quoi elle reste sous le champ, comme cachée derrière.
   const rk = feed.querySelector<HTMLElement>('[data-k="result"]');
   const sig = rk ? `${key}|${rk.querySelector('.sl-pill')?.textContent ?? ''}|${rk.querySelector('.sl-pub') ? 1 : 0}` : '';
-  if (rk && sig !== resSig && !switched) { rk.scrollIntoView({ block: 'nearest', behavior: calm() ? 'auto' : 'smooth' }); glideEnd = performance.now() + 700; need('[data-sl-down]', root).hidden = true; }
+  if (rk && sig !== resSig && !switched) { rk.scrollIntoView({ block: 'nearest', behavior: calm() || snap ? 'auto' : 'smooth' }); glideEnd = performance.now() + 700; need('[data-sl-down]', root).hidden = true; }
   resSig = sig;
   // Captures citées dans le fil (messages de l'agent principal et comptes rendus) : la matière de la vue Design.
   const shots = shotsOf(d, crew);
@@ -1354,7 +1398,8 @@ function paint(): void {
   head.querySelector('[data-sl="now"]')?.setAttribute('aria-pressed', String(teamShown(root)));
   // Un filet court sous la barre tant que l'équipe travaille ; la vue Design remplace la discussion sans la démonter.
   need('[data-sl-live]', root).classList.toggle('on', cur?.group === 'work');
-  morphIfChanged(need('[data-sl-cons]', root), cur && crew ? consHTML(cur, d, crew) : '');
+  const consH = cur && crew ? consHTML(cur, d, crew) : '';
+  morphIfChanged(need('[data-sl-cons]', root), consH);
   // Colonne de droite : Équipe puis Technique. Squelette tant que le fil démarre ; quand le vrai contenu
   // remplace le squelette, il entre une fois en fondu (pas à chaque mise à jour).
   // Onglets Code et Aperçu : la vue design.ts, dessinée seulement colonne visible (le cadre du site n'est jamais rechargé).
@@ -1389,6 +1434,9 @@ function paint(): void {
   // Où travailler : proposé pour un nouveau fil quand le projet a un serveur (les mêmes choix que l'onglet Claude Code).
   const mc = sel('machine');
   paintVps();
+  // Pied replié de la colonne : caché quand il n'a rien à offrir (ni rangement, ni VPS, ni consommation).
+  const sx = need<HTMLElement>('[data-sl-x]', root), sxOff = !tools && !consH && !!root.querySelector<HTMLElement>('[data-sl-vps]')?.hidden;
+  if (sx.hidden !== sxOff) sx.hidden = sxOff;
   if (bridge.local() && !infra.knownServers(p.id).length && !listed.has(p.id)) { listed.add(p.id); const q = p; void infra.list(q).then(r => { if (r.servers.length && root?.isConnected && p === q) paint(); }).catch(() => undefined); }
   if (mc) {
     const html = machineOptions(p);
@@ -1400,8 +1448,14 @@ function paint(): void {
   showAuto(); ready();
   const busyNow = !isNew && cur?.group === 'work' && !isCodex(cur) && !cur.id.startsWith('run:'), fb = root.querySelector<HTMLElement>('[data-sl-force]');
   if (fb && fb.hidden === busyNow) fb.hidden = !busyNow;
-  const hint = need('[data-sl-hint]', root), ht = busyNow ? 'Ton message attend la fin de son tour. « Forcer » (⇧⌘↵) : le portier le lui glisse pendant son tour, sans le couper.' : '';
+  // Agent au travail : la ligne courte ne paraît que si un message attend (tapé, ou déjà en file) — classes sl-ready / sl-queued, css/salon.css.
+  // L'explication longue passe en infobulle.
+  const nq = busyNow ? S.queued.filter(x => x.session === id).length : 0, cf = need<HTMLFormElement>('.sl-comp', root);
+  if (cf.classList.contains('sl-queued') !== nq > 0) cf.classList.toggle('sl-queued', nq > 0);
+  const hint = need('[data-sl-hint]', root), ht = !busyNow ? '' : nq > 1 ? `${nq} en file, partent à la fin du tour · ⇧⌘↵ pour forcer` : 'En file, part à la fin du tour · ⇧⌘↵ pour forcer';
   if (hint.textContent !== tr(ht)) hint.textContent = ht;
+  const htt = busyNow ? 'Ton message attend la fin de son tour. « Forcer » (⇧⌘↵) : le portier le lui glisse pendant son tour, sans le couper.' : '';
+  if (hint.title !== tr(htt)) hint.title = htt;
 }
 
 // ---------- Modèle et effort ----------
@@ -1579,6 +1633,7 @@ function bind(r: HTMLElement): void {
     }
     if (act === 'unprof') { closeProf(); return; }
     if (act === 'routes') { routesMenu(t); return; }
+    if (act === 'view') { viewMenu(t); return; }
     if (act === 'force') { void send('', true); return; }
     // Onglets de la colonne de droite ; « agrandir » la pose par-dessus la discussion.
     if (act === 'ctab') { const v = t.dataset.v; colTab = asTab(v); keepTab(); if (colTab === 'team') wide = false; showCol(r); paint(); return; }
@@ -1633,7 +1688,6 @@ function bind(r: HTMLElement): void {
     if (act === 'pick') select(fp, t.dataset.id ?? '');
     else if (act === 'new') newThread(t);
     else if (act === 'scope') setScopeLive(t.dataset.p ?? '');
-    else if (act === 'mode') { setMode((t.dataset.m ?? '1') as Mode); }
     else if (act === 'more') { moreOpen = !moreOpen; paint(); }
     else if (act === 'filt') { filt = (t.dataset.f ?? 'all') as Filt; moreOpen = false; paint(); }
     else if (act === 'arch' || act === 'unarch') {
@@ -1836,12 +1890,12 @@ export function mount(box: HTMLElement, proj: Project, o: { openTech: (session: 
   proj = start0; p = proj; root = box; openTech = o.openTech; openNote = o.openNote ?? (() => undefined); openSkills = o.openSkills ?? (() => undefined); shown = '';
   // Serveurs du projet : lus une fois par montage (sur ce Mac), pour proposer « Où travailler » à un nouveau fil.
   if (bridge.local() && !infra.knownServers(proj.id).length) void infra.list(proj).then(() => { if (root === box && box.isConnected) paint(); }).catch(() => undefined);
-  box.innerHTML = `<aside class="sl-side" aria-label="Fils du projet"><div class="sl-side-h"><button type="button" class="sl-proj" data-pj="proj-menu" data-sl-projbtn aria-haspopup="menu" title="Changer de projet">${projIcons.tile(proj)}<span>${esc(proj.name)}</span>${icon('chevron')}</button><span class="sl-n" data-sl-n title="Fils"></span></div><button type="button" class="sl-add" data-sl="new" title="Nouveau fil (⌥N)"><i aria-hidden="true">${icon('plus')}</i><span>Nouveau fil</span></button><label class="sl-q">${icon('search')}<input type="search" data-sl-q placeholder="Chercher un fil…" aria-label="Chercher un fil" value="${esc(query)}"><kbd aria-hidden="true">/</kbd></label><div class="sl-filt" data-sl-filt role="toolbar" aria-label="Filtrer les fils"></div><div class="sl-list" data-sl-list></div><button type="button" class="sl-vps" data-sl="vps" data-sl-vps hidden></button><div class="sl-side-cons" data-sl-cons></div></aside>
-    <section class="sl-center"><header class="sl-top">${o.bar ?? ''}<button type="button" class="sl-proj sl-proj-mini" data-pj="proj-menu" data-sl-projbtn aria-haspopup="menu" title="Changer de projet" aria-label="Changer de projet">${projIcons.tile(proj)}</button><div class="sl-head" data-sl-head></div><div class="sl-modes" data-sl-modes role="group" aria-label="Affichage"></div></header><i class="sl-live" data-sl-live aria-hidden="true"></i><div class="sl-feed" data-sl-feed role="log" aria-live="polite" aria-label="Discussion"></div><button type="button" class="sl-down" data-sl="down" data-sl-down hidden>Nouveaux messages ${icon('chevron')}</button>
+  box.innerHTML = `<aside class="sl-side" aria-label="Fils du projet"><div class="sl-side-h"><button type="button" class="sl-proj" data-pj="proj-menu" data-sl-projbtn aria-haspopup="menu" title="Changer de projet">${projIcons.tile(proj)}<span>${esc(proj.name)}</span>${icon('chevron')}</button><span class="sl-n" data-sl-n title="Fils"></span></div><button type="button" class="sl-add" data-sl="new" title="Nouveau fil (⌥N)"><i aria-hidden="true">${icon('plus')}</i><span>Nouveau fil</span></button><label class="sl-q">${icon('search')}<input type="search" data-sl-q placeholder="Chercher un fil…" aria-label="Chercher un fil" value="${esc(query)}"><kbd aria-hidden="true">/</kbd></label><div class="sl-filt" data-sl-filt role="toolbar" aria-label="Filtrer les fils"></div><div class="sl-list" data-sl-list></div><details class="sl-side-x" data-sl-x hidden><summary title="Ranger les fils, VPS, consommation du fil">${icon('more')}<span>Plus</span></summary><div class="sl-side-tools" data-sl-tools></div><button type="button" class="sl-vps" data-sl="vps" data-sl-vps hidden></button><div class="sl-side-cons" data-sl-cons></div></details></aside>
+    <section class="sl-center"><header class="sl-top">${o.bar ?? ''}<button type="button" class="sl-proj sl-proj-mini" data-pj="proj-menu" data-sl-projbtn aria-haspopup="menu" title="Changer de projet" aria-label="Changer de projet">${projIcons.tile(proj)}</button><div class="sl-head" data-sl-head></div><div class="sl-modes" data-sl-modes></div></header><i class="sl-live" data-sl-live aria-hidden="true"></i><div class="sl-feed" data-sl-feed role="log" aria-live="polite" aria-label="Discussion"></div><button type="button" class="sl-down" data-sl="down" data-sl-down hidden>Nouveaux messages ${icon('chevron')}</button>
       <form class="sl-comp" autocomplete="off"><div class="sl-drop" aria-hidden="true">${icon('upload')}<span>Dépose tes images ici</span></div><textarea rows="1" aria-label="Ton message" placeholder="Dis à l’équipe ce que tu veux faire…"></textarea>${attach.stripHTML()}
-        <div class="sl-comp-row"><label class="sl-mode" data-sl-mode hidden><select name="mode" aria-label="Mode"><option value="edit">Modifier</option><option value="read">Analyser</option></select></label><select name="machine" class="sl-machine" aria-label="Où travailler" title="Où l’équipe travaille : sur ce Mac, ou sur un serveur du projet, dans une copie isolée du dépôt distant" hidden></select><select name="model" aria-label="Modèle" title="Modèle de l’agent principal. Auto : le plus économe qui suffit au message">${models(tuneFor('').model)}</select><select name="effort" aria-label="Niveau d’effort" title="Plus l’effort est élevé, plus l’agent réfléchit, et plus il consomme">${EFFORTS.map(([v, l]) => `<option value="${v}">${esc(l)}</option>`).join('')}</select><button type="button" class="sl-auto" data-sl="routes" data-sl-auto hidden></button><span class="sl-hint" data-sl-hint></span><span class="sl-keys" aria-hidden="true"><span><kbd>↵</kbd> <span>envoyer</span></span><span><kbd>@</kbd> <span>agent</span></span><span><kbd>[[</kbd> <span>note</span></span><span><kbd>/</kbd> <span>commande</span></span></span>${attach.buttonHTML()}<button type="button" class="btn sl-force" data-sl="force" data-sl-force hidden title="Couper le tour en cours : le portier remet ton message à l’agent tout de suite (⇧⌘↵)">${icon('bolt')}<span>Forcer</span></button><button type="submit" class="btn btn-primary sl-send" data-sl-send><svg class="ic" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 19V5M6 11l6-6 6 6"/></svg><span>Envoyer</span></button></div></form><p class="sl-codex" data-sl-codex hidden>${icon('terminal')}<span>Conversation Codex : reprends-la dans le Terminal ou dans l’app Codex.</span></p></section>
+        <div class="sl-comp-row"><label class="sl-mode" data-sl-mode hidden><select name="mode" aria-label="Mode"><option value="edit">Modifier</option><option value="read">Analyser</option></select></label><select name="machine" class="sl-machine" aria-label="Où travailler" title="Où l’équipe travaille : sur ce Mac, ou sur un serveur du projet, dans une copie isolée du dépôt distant" hidden></select><select name="model" aria-label="Modèle" title="Modèle de l’agent principal. Auto : le plus économe qui suffit au message">${models(tuneFor('').model)}</select><select name="effort" aria-label="Niveau d’effort" title="Plus l’effort est élevé, plus l’agent réfléchit, et plus il consomme">${EFFORTS.map(([v, l]) => `<option value="${v}">${esc(l)}</option>`).join('')}</select><button type="button" class="sl-auto" data-sl="routes" data-sl-auto hidden></button><span class="sl-hint" data-sl-hint></span><span class="sl-keys" aria-hidden="true"><span><kbd>↵</kbd> <span>envoyer</span></span><span><kbd>@</kbd> <span>agent</span></span><span><kbd>[[</kbd> <span>note</span></span><span><kbd>/</kbd> <span>commande</span></span></span>${attach.buttonHTML()}<button type="button" class="btn sl-force" data-sl="force" data-sl-force hidden title="Le portier remet ton message à l’agent pendant son tour, sans le couper (⇧⌘↵)">${icon('bolt')}<span>Forcer</span></button><button type="submit" class="btn btn-primary sl-send" data-sl-send><svg class="ic" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 19V5M6 11l6-6 6 6"/></svg><span>Envoyer</span></button></div></form><p class="sl-codex" data-sl-codex hidden>${icon('terminal')}<span>Conversation Codex : reprends-la dans le Terminal ou dans l’app Codex.</span></p></section>
     <aside class="sl-now" data-sl-now aria-label="En ce moment"><div class="sl-colgrip" data-sl-colgrip role="separator" aria-orientation="vertical" aria-label="Largeur de la colonne" title="Glisser pour régler la largeur · double-clic : par défaut" tabindex="0"></div><nav class="sl-ctabs" data-sl-ctabs></nav><div class="sl-ccol" data-sl-ccol><div class="sl-office" data-sl-office hidden></div><div class="sl-cteam" data-sl-team></div></div><div class="sl-design" data-sl-design hidden></div><div class="sl-mon" data-sl-mon hidden></div></aside><div class="sl-prof" data-sl-prof role="dialog" aria-label="Fiche de l’agent" hidden></div>
-    <section class="sl-grid" data-sl-grid><header class="sl-top">${o.bar ?? ''}<div class="sl-head"><b>Salon</b></div><div class="sl-modes" data-sl-modes role="group" aria-label="Affichage"></div></header><div class="sl-gridbox" data-sl-gridbox></div></section>`;
+    <section class="sl-grid" data-sl-grid><header class="sl-top">${o.bar ?? ''}<div class="sl-head"><b>Salon</b></div><div class="sl-modes" data-sl-modes></div></header><div class="sl-gridbox" data-sl-gridbox></div></section>`;
   box.classList.add('sl-box', 'sl-solo');
   sizes(box);
   // Colonne Équipe masquée tant qu'on ne l'a pas demandée (28 nov. 2026) : le plan de l'équipe est dans le fil. '' = ancien « affichée ».

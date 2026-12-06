@@ -43,6 +43,7 @@ Colonnes et onglets du Salon : salon.md. Goûts de l'utilisateur : voir aussi ag
 - (suite) transform-origin: 100% 0` sur `.toolbar`.
 - **Icônes** : table en tête de `src/ui/kit.ts` (`icon('nom')`).
 - **Rendus périodiques** (barre latérale, liste, `#plug-side`, listes d'agents, notifications) : `paintIfChanged(el, html)` (`kit.ts`) n'écrit que si le HTML change (focus, survol, défilement gardés) ; un `innerHTML` direct force simplement le rendu suivant.
+- **Fluidité** (`motion.ts`) : le scroll ne relit les indicateurs que si la zone défilée en contient un (`tracked`) ; les mutations dans `.sl-feed` (`LIVE`) ne marquent pas `slideDirty`. `store.onChange` repeint barre et liste une fois par image (`sideSoon`, `app.ts`).
 - Toute relecture en boucle saute ses appels au Mac quand `document.hidden` (sauf Linear et GitHub, qui nourrissent automatisations et notifications).
 - Éditeur : aperçu différé en mode Écrire (`schedulePreview(délai)`), sous-notes et rétroliens refaits seulement quand l'index change (`linksCache`, `app.ts`).
 - **Schémas** : `src/lib/diagram.ts` (`fence(lang, code)` → `<figure class="dg">` SVG ou `null`, `css/diagram.css`) rend ```mermaid/```mmd (flowchart, sequence, state) sans dépendance ; fence par défaut de `renderMarkdown` (rien à brancher dans `answerHTML`), aussi par `hub.fenceFor` (notes).
