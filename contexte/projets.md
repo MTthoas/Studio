@@ -78,3 +78,5 @@ Agents et copies : agents.md. Salon : salon.md.
 - Choix de machine d'un agent (« Où travailler ») : `machineHTML`/`fillMachines`/`showMachine` (`sessions.ts`), rempli pour tout formulaire de `bindComposer` depuis `infra.list` (`infra.knownServers`), dernier choix par projet dans `studio.cc.machine` ;
 - (suite) `[data-mac-only]` (Commandes, abonnement) masqué sur serveur.
 - Le dossier distant est obligatoire à l'enregistrement (`Servers.draft`) : un serveur enregistré est toujours lançable côté config.
+- VPS partagé (Salon, bouton `data-sl="vps"` → `infra.openVps`) : UserDefaults `studio.vps`, ops `vps-get/set/forget` ; apparaît dans chaque `list` sous l’id `vps` (`projet~vps` → `Servers.vpsFor`, dossier `<racine>/<nom du dépôt>`). `vpsSetup` clone le dépôt au premier run (Agents.swift).
+- (suite) Défaut « Sur le VPS » : localStorage `studio.vps.default` (lu par `lastMachine`). Captures : `globalThis.__fakeVps` dans scripts/shot-pont.js. `Servers.set` refuse l’id `vps`.

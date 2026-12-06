@@ -23,11 +23,13 @@ const EXTS: Record<Ext, { label: string; icon: string; hint: string }> = {
 };
 
 // Un projet peut avoir plusieurs serveurs : `chosen[projet]` est celui affiché ("" : le premier), envoyé à chaque appel.
-export interface ServerItem { id: string; name: string; host: string; dest: string; path: string }
+/** `shared` : le VPS partagé du Salon (id `vps`), vu par chaque projet avec son dossier `<racine>/<dépôt>`. */
+export interface ServerItem { id: string; name: string; host: string; dest: string; path: string; shared?: boolean }
 const chosen: Record<string, string> = {};
 /** Choisit le serveur affiché du projet (et visé par les appels de ce module). */
 export function use(p: Project, id: string): void { if (chosen[p.id] === id) return; chosen[p.id] = id; changed(); }
-export const current = (p: Project): string => chosen[p.id] ?? '';
+/** Sans choix : le premier de la liste connue (le VPS partagé quand le projet n'a pas de serveur à lui). */
+export const current = (p: Project): string => chosen[p.id] ?? known[p.id]?.[0]?.id ?? '';
 
 // Dernière liste lue pour chaque projet : la barre latérale l'affiche sous « Serveur » sans attendre l'onglet.
 const known: Record<string, ServerItem[]> = {};
@@ -117,15 +119,15 @@ function fields(f: HTMLElement): { host: string; user: string; path: string; por
 }
 
 /** Résultat du test de connexion, sous le formulaire. */
-function testHTML(r: native.Reply, d: ServerConf): string {
+function testHTML(r: native.Reply, d: ServerConf, vpsForm = false): string {
   if (!r.ok) return `<p class="sv-err">${icon('shield')}${esc(r.message ?? 'Test impossible.')}</p>`;
   if (!r.online) return `<p class="sv-err">${icon('shield')}Connexion impossible : ${esc(String(r.error || 'la connexion SSH a échoué.'))}</p>${offlineHTML({ ...d, dest: String(r.dest ?? d.host), hostKey: r.hostKey as ServerConf['hostKey'], denied: !!r.denied, error: String(r.error ?? '') })}`;
   const item = (ok: boolean, yes: string, no: string) => `<li class="${ok ? 'ok' : 'warn'}">${icon(ok ? 'check' : 'shield')}${ok ? yes : no}</li>`;
   return `<div class="sv-test-ok"><p>${icon('check')}<strong>Connexion réussie</strong> · ${esc(String(r.dest ?? ''))} · ${Number(r.ms) || 0} ms${r.os ? ` · ${esc(String(r.os))}` : ''}</p>
-    <ul>${item(!!r.dir, `Dossier <code>${esc(d.path ?? '')}</code> trouvé`, `Dossier <code>${esc(d.path ?? '')}</code> introuvable : crée-le ou corrige le chemin`)}${item(!!r.git, 'Git installé', 'Git introuvable')}${item(!!r.claude, 'Claude Code installé', 'Claude Code absent (facultatif, pour lancer des agents sur le serveur)')}</ul></div>`;
+    <ul>${item(!!r.dir, `Dossier <code>${esc(d.path ?? '')}</code> trouvé`, vpsForm ? `Dossier <code>${esc(d.path ?? '')}</code> pas encore créé : Studio le créera au premier agent` : `Dossier <code>${esc(d.path ?? '')}</code> introuvable : crée-le ou corrige le chemin`)}${item(!!r.git, 'Git installé', 'Git introuvable')}${item(!!r.claude, 'Claude Code installé', vpsForm ? 'Claude Code absent : installe-le sur le VPS pour y lancer tes agents' : 'Claude Code absent (facultatif, pour lancer des agents sur le serveur)')}</ul></div>`;
 }
 
-async function test(f: HTMLFormElement, p: Project): Promise<void> {
+async function test(f: HTMLFormElement, p: Project | null): Promise<void> {
   const out = need('.sv-test', f), d = fields(f);
   if (!d.host || !d.path) { out.innerHTML = `<p class="sv-err">${icon('shield')}Indique au moins l’hôte et le dossier du projet.</p>`; return; }
   const btn = need<HTMLButtonElement>('[data-sx=test]', f), label = btn.innerHTML;
@@ -133,7 +135,7 @@ async function test(f: HTMLFormElement, p: Project): Promise<void> {
   const r = await call('test', p, d, 30000);
   btn.disabled = false; btn.innerHTML = label;
   if (!f.isConnected) return;
-  out.innerHTML = testHTML(r, { ...d, port: Number(d.port) || undefined, key: keys.find(k => k.id === d.key) });
+  out.innerHTML = testHTML(r, { ...d, port: Number(d.port) || undefined, key: keys.find(k => k.id === d.key) }, f.dataset.vps !== undefined);
 }
 
 async function loadKeys(): Promise<void> {
@@ -225,7 +227,7 @@ export function offlineHTML(st: ServerConf): string {
 }
 
 /** `draft` : champs d'un formulaire pas encore enregistré (empreinte vue pendant le test de connexion). */
-async function trust(p: Project, reload: () => void, draft: Record<string, unknown> = {}): Promise<void> {
+async function trust(p: Project | null, reload: () => void, draft: Record<string, unknown> = {}): Promise<void> {
   const r = await call('hostkeys', p, draft, 30000);
   if (!r.ok) { toast(r.message ?? 'Empreinte illisible.'); return; }
   const list = (r.keys as { fingerprint: string; type: string }[]) ?? [];
@@ -337,7 +339,7 @@ async function logs(p: Project, ext: Ext, name: string, ns: string): Promise<voi
 // ---------- Clics ----------
 
 /** Clics de l'onglet Serveur propres à ce module (`data-sx`) ; vrai si le clic est traité. */
-export async function click(t: HTMLElement, p: Project, reload: () => void): Promise<boolean> {
+export async function click(t: HTMLElement, p: Project | null, reload: () => void): Promise<boolean> {
   const b = t.closest<HTMLElement>('[data-sx]'); if (!b) return false;
   const act = b.dataset.sx, form = b.closest<HTMLElement>('.sv-form');
   if (act === 'copy-install' || act === 'copy-pub') {
@@ -347,14 +349,14 @@ export async function click(t: HTMLElement, p: Project, reload: () => void): Pro
     return true;
   }
   if (act === 'key-new') {
-    const name = await ask('Nouvelle clé SSH', 'Nom de la clé', 'vps-prod', 'Créer la clé', p.name);
+    const name = await ask('Nouvelle clé SSH', 'Nom de la clé', 'vps-prod', 'Créer la clé', p?.name ?? 'vps');
     if (!name) return true;
     const r = await call('key-new', null, { name }, 15000);
     if (!r.ok) { toast(r.message ?? 'Création impossible.'); return true; }
     toast('Clé Ed25519 créée et rangée dans le trousseau'); await refreshSelect(form, (r.key as SshKey).id); return true;
   }
   if (act === 'key-import') {
-    const name = await ask('Importer une clé SSH', 'Nom de la clé', 'vps-prod', 'Choisir le fichier…', p.name);
+    const name = await ask('Importer une clé SSH', 'Nom de la clé', 'vps-prod', 'Choisir le fichier…', p?.name ?? 'vps');
     if (!name) return true;
     const r = await call('key-import', null, { name }, 600000);
     if (r.cancelled) return true;
@@ -365,7 +367,9 @@ export async function click(t: HTMLElement, p: Project, reload: () => void): Pro
   if (act === 'test' && form) { await test(form as HTMLFormElement, p); return true; }
   // Pendant le test : l'empreinte est celle du serveur saisi, et la confiance relance le test plutôt que la page.
   if (act === 'hostkeys') { if (form) await trust(p, () => void test(form as HTMLFormElement, p), fields(form)); else await trust(p, reload); return true; }
-  if (act === 'forget') {
+  if (act === 'forget' && form?.dataset.vps !== undefined) { await forgetVps(); return true; }
+  if (act === 'forget' && p && current(p) === VPS_ID) { toast('Le VPS partagé se règle depuis le Salon (bouton VPS).'); return true; }
+  if (act === 'forget' && p) {
     const name = need<HTMLInputElement>('[name=name]', form ?? document).value.trim() || need<HTMLInputElement>('[name=host]', form ?? document).value.trim();
     if (!await confirmBox({ title: `Retirer le serveur « ${name} » ?`, text: 'Studio oublie sa connexion pour ce projet. Rien n’est touché sur le serveur, et la clé SSH reste dans le trousseau.', ok: 'Retirer', danger: true })) return true;
     const r = await call('forget', p, {}, 10000);
@@ -373,7 +377,7 @@ export async function click(t: HTMLElement, p: Project, reload: () => void): Pro
     use(p, ''); toast('Serveur retiré'); reload(); return true;
   }
   const sec = b.closest<HTMLElement>('.sv-ext'), ext = sec?.dataset.ext as Ext | undefined;
-  if (!sec || !ext) return true;
+  if (!sec || !ext || !p) return true;
   if (act === 'ext-refresh') { need('.sv-ext-b', sec).innerHTML = '<div class="pj-skel"></div>'; void loadExt(sec, p); return true; }
   const name = b.dataset.name ?? '', ns = b.dataset.ns ?? '';
   if (act === 'ext-logs') { if (!bridge.local()) { toast('Les journaux se lisent depuis le Mac.'); return true; } await logs(p, ext, name, ns); return true; }
@@ -386,4 +390,89 @@ export async function click(t: HTMLElement, p: Project, reload: () => void): Pro
     toast(`${l[0]} : ${name}`); void loadExt(sec, p);
   }
   return true;
+}
+
+// ---------- VPS partagé (Salon) ----------
+// Un seul VPS pour tous les projets (Servers.swift, « VPS partagé ») : chaque projet le voit comme son serveur `vps`,
+// dossier `<racine>/<dépôt>` cloné au premier agent. « Agents sur le VPS par défaut » fait de lui le choix
+// « Où travailler » de tout projet qui n'en a pas retenu d'autre (lu par `machineOptions` de sessions.ts).
+
+export const VPS_ID = 'vps';
+const VPS_DEFAULT = 'studio.vps.default';
+export type VpsState = ServerConf & { configured: boolean };
+let vpsState: VpsState | null = null;
+const vpsListeners = new Set<() => void>();
+/** Dernier état connu du VPS partagé (null : pas encore lu). */
+export const vps = (): VpsState | null => vpsState;
+export function onVps(fn: () => void): () => void { vpsListeners.add(fn); return () => vpsListeners.delete(fn); }
+export function vpsDefault(): boolean { try { return localStorage.getItem(VPS_DEFAULT) === '1'; } catch { return false; } }
+function setVpsDefault(on: boolean): void {
+  try {
+    if (on) { localStorage.setItem(VPS_DEFAULT, '1'); localStorage.removeItem('studio.cc.machine'); } // les choix « Sur le Mac » retenus cèdent la place
+    else localStorage.removeItem(VPS_DEFAULT);
+  } catch { /* stockage refusé : réglage non retenu */ }
+}
+/** Relit le VPS partagé sur le Mac, puis les serveurs des projets déjà lus (le VPS y apparaît ou disparaît). */
+export async function loadVps(): Promise<VpsState | null> {
+  if (!bridge.local()) return null;
+  const r = await call('vps-get', null, {}, 10000).catch(() => null);
+  vpsState = r?.ok ? { ...(r as unknown as ServerConf), configured: !!r.configured } : null;
+  vpsListeners.forEach(f => f());
+  return vpsState;
+}
+async function vpsChanged(): Promise<void> {
+  await loadVps();
+  await Promise.all(Object.keys(known).map(pid => { const p = model.byId(pid); return p ? list(p).catch(() => undefined) : undefined; }));
+  changed();
+}
+
+function vpsFormHTML(hosts: SshHost[], cur: VpsState | null): string {
+  const key = cur?.key?.id ?? '', on = cur?.configured;
+  return `<form class="sv-form sv-vps" data-vps><div class="ag-empty sv-intro">${icon('server')}<h3>${on ? 'Ton VPS' : 'Relie ton VPS'}</h3><p>Un seul serveur pour tous tes projets : tes agents y travaillent au lieu de ce Mac, chacun dans une copie isolée du dépôt. Studio s’y connecte en SSH, par clé uniquement. Chaque projet y a son dossier, cloné au premier agent.</p></div>
+    <div class="sv-row"><label class="pj-field"><span>Hôte SSH</span><input class="field" name="host" list="sv-hosts" placeholder="203.0.113.10 ou un alias de ~/.ssh/config" value="${esc(cur?.host ?? '')}" required autocomplete="off" spellcheck="false" autofocus><datalist id="sv-hosts">${hosts.map(h => `<option value="${esc(h.alias)}">${esc(h.user ? `${h.user}@${h.hostname}` : h.hostname)}</option>`).join('')}</datalist></label>
+      <label class="pj-field sv-user"><span>Utilisateur</span><input class="field" name="user" placeholder="${esc(userHint(hosts, cur?.host ?? ''))}" value="${esc(cur?.user ?? '')}" autocomplete="off" spellcheck="false" autocapitalize="off"></label>
+      <label class="pj-field sv-port"><span>Port</span><input class="field" name="port" inputmode="numeric" placeholder="22" value="${cur?.port ? String(cur.port) : ''}" autocomplete="off"></label></div>
+    <label class="pj-field"><span>Dossier des projets sur le VPS</span><input class="field" name="path" placeholder="~/studio" value="${esc(cur?.path ?? '~/studio')}" required autocomplete="off" spellcheck="false"></label>
+    <div class="pj-field"><span>Clé SSH</span><div class="sv-keyrow"><select class="field" name="key"><option value="">Ma configuration SSH (~/.ssh, agent SSH)</option>${keys.map(k => `<option value="${esc(k.id)}"${k.id === key ? ' selected' : ''}>${esc(k.name)} · ${esc(k.type)}</option>`).join('')}</select>
+      <button type="button" class="btn" data-sx="key-new">${icon('plus')}Créer</button><button type="button" class="btn" data-sx="key-import">${icon('download')}Importer</button>${keys.length ? `<button type="button" class="icon-btn" data-sx="keys" title="Gérer les clés" aria-label="Gérer les clés SSH de Studio">${icon('gear')}</button>` : ''}</div>
+      <div class="sv-keyinfo">${keyPanel(keys.find(k => k.id === key))}</div></div>
+    <label class="ag-check sv-vps-def"><input type="checkbox" name="default"${!on || vpsDefault() ? ' checked' : ''}>Lancer mes agents sur le VPS par défaut, dans tous les projets</label>
+    <p class="modal-hint">${icon('shield')}Sur le VPS il faut Git et Claude Code connecté (<code>npm i -g @anthropic-ai/claude-code</code> puis <code>claude</code> une fois), et l’accès à tes dépôts (<code>gh auth login</code> ou une clé de déploiement).</p>
+    <div class="sv-test" aria-live="polite"></div>
+    <div class="modal-actions">${on ? `<button type="button" class="btn btn-ghost sv-forget" data-sx="forget">${icon('trash')}Oublier ce VPS</button>` : ''}<button type="button" class="btn" data-sv="cancel">Annuler</button><button type="button" class="btn" data-sx="test">${icon('refresh')}Tester la connexion</button><button class="btn btn-primary">${icon('check')}Enregistrer</button></div></form>`;
+}
+
+let vpsModal: { close: () => void } | null = null;
+async function forgetVps(): Promise<void> {
+  if (!await confirmBox({ title: 'Oublier ce VPS ?', text: 'Studio oublie sa connexion : les agents repassent sur ce Mac. Rien n’est touché sur le VPS (dossiers, copies), et la clé SSH reste dans le trousseau.', ok: 'Oublier', danger: true })) return;
+  const r = await call('vps-forget', null, {}, 10000);
+  if (!r.ok) { toast(r.message ?? 'Impossible d’oublier le VPS.'); return; }
+  setVpsDefault(false); vpsModal?.close(); toast('VPS oublié'); await vpsChanged();
+}
+
+/** Fenêtre de réglage du VPS partagé (bouton VPS du Salon). */
+export async function openVps(): Promise<void> {
+  if (!bridge.local()) { toast('Le VPS se relie depuis le Mac.'); return; }
+  const [h, cur] = await Promise.all([call('hosts', null, {}, 10000), loadVps(), loadKeys()]).then(([a, b]) => [a, b] as const);
+  const hosts = (h.hosts as SshHost[] | undefined) ?? [];
+  const m = modal({ title: 'VPS', cls: 'sv-vpsm', html: vpsFormHTML(hosts, cur), onClose: () => { vpsModal = null; } });
+  vpsModal = m;
+  const f = need<HTMLFormElement>('.sv-form', m.node), sel = need<HTMLSelectElement>('[name=key]', f);
+  const hostIn = need<HTMLInputElement>('[name=host]', f), userIn = need<HTMLInputElement>('[name=user]', f);
+  hostIn.addEventListener('input', () => { userIn.placeholder = userHint(hosts, hostIn.value.trim()); });
+  sel.addEventListener('change', () => { need('.sv-keyinfo', f).innerHTML = keyPanel(keys.find(k => k.id === sel.value)); });
+  f.addEventListener('click', e => {
+    const t = e.target as HTMLElement;
+    if (t.closest('[data-sv=cancel]')) { m.close(); return; }
+    if (t.closest('[data-sx]')) { e.preventDefault(); void click(t, null, () => void test(f, null)); }
+  });
+  f.addEventListener('submit', async e => {
+    e.preventDefault();
+    const d = fields(f);
+    if (!d.host || !d.path) { need('.sv-test', f).innerHTML = `<p class="sv-err">${icon('shield')}Indique au moins l’hôte et le dossier des projets.</p>`; return; }
+    const r = await call('vps-set', null, d, 10000);
+    if (!r.ok) { toast(r.message ?? 'Configuration refusée.'); return; }
+    setVpsDefault(need<HTMLInputElement>('[name=default]', f).checked);
+    m.close(); toast('VPS relié : tes projets le proposent dans « Où travailler »'); await vpsChanged();
+  });
 }

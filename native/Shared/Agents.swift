@@ -642,7 +642,9 @@ final class Agents {
                     + "git worktree add -q --no-track -b \(Servers.q("worktree-" + newWorktree)) \(Servers.q(wt)) \"$B\" && cd \(Servers.q(wt)) && "
             }
             // Première ligne du flux : le numéro du processus distant (exec le conserve), pour pouvoir l'arrêter.
-            let remote = "cd \(Servers.qPath(cwd)) && \(prep)echo \"{\\\"type\\\":\\\"studio_pid\\\",\\\"pid\\\":$$}\" && PATH=\"$HOME/.local/bin:$HOME/.claude/local:$PATH\" "
+            // VPS partagé : la racine est créée et le dépôt du projet cloné au premier agent (seulement pour le dossier du projet, pas une reprise en copie).
+            let setup = cwd == server.path ? Servers.shared.vpsSetup(server, pid: pid) : ""
+            let remote = "\(setup)cd \(Servers.qPath(cwd)) && \(prep)echo \"{\\\"type\\\":\\\"studio_pid\\\",\\\"pid\\\":$$}\" && PATH=\"$HOME/.local/bin:$HOME/.claude/local:$PATH\" "
                 + AgentTuning.env().merging(team?.env ?? [:]) { $1 }.merging(localEnv) { $1 }.sorted { $0.key < $1.key }.map { "\($0.key)=\(Servers.q($0.value)) " }.joined() + "exec claude " + args.map(Servers.q).joined(separator: " ")
             let l = Servers.shared.launch(server, remote, env: [:])
             if let e = l.error { return done(["ok": false, "message": e]) }

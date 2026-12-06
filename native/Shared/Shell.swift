@@ -425,6 +425,10 @@ final class ShellCoordinator: NSObject, WKNavigationDelegate, WKUIDelegate, WKDo
             switch body["op"] as? String ?? "" {
             case "hosts": bg { Servers.shared.hosts() }
             case "list": send(Servers.shared.list(pid))
+            // VPS partagé par tous les projets, réglé depuis le Salon (Servers.swift, « VPS partagé ») ; hors des appareils liés (link.ts).
+            case "vps-get": send(Servers.shared.vpsGet())
+            case "vps-set": bg { Servers.shared.vpsSet(host: body["host"] as? String ?? "", user: body["user"] as? String ?? "", path: body["path"] as? String ?? "", port: body["port"] as? String ?? "", key: body["key"] as? String ?? "") }
+            case "vps-forget": Servers.shared.vpsForget(); send(["ok": true])
             case "set": bg { Servers.shared.set(pid, server: sid, name: body["name"] as? String ?? "", host: body["host"] as? String ?? "", user: body["user"] as? String ?? "", path: body["path"] as? String ?? "", port: body["port"] as? String ?? "",
                                                 key: body["key"] as? String ?? "", ext: body["ext"] as? [String] ?? []) }
             case "test": bg { switch draft() { case .failure(let f): return ["ok": false, "message": f.message]; case .success(let c): return Servers.shared.test(c) } }

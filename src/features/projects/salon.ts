@@ -1378,6 +1378,8 @@ function paint(): void {
   need('[data-sl-mode]', root).hidden = !isNew;
   // Où travailler : proposé pour un nouveau fil quand le projet a un serveur (les mêmes choix que l'onglet Claude Code).
   const mc = sel('machine');
+  paintVps();
+  if (bridge.local() && !infra.knownServers(p.id).length && !listed.has(p.id)) { listed.add(p.id); const q = p; void infra.list(q).then(r => { if (r.servers.length && root?.isConnected && p === q) paint(); }).catch(() => undefined); }
   if (mc) {
     const html = machineOptions(p);
     if (mc.dataset.h !== html) { mc.innerHTML = html; mc.dataset.h = html; }
@@ -1601,6 +1603,7 @@ function bind(r: HTMLElement): void {
       msg?.scrollIntoView({ block: 'center', behavior: 'smooth' }); msg?.classList.add('sl-flash'); setTimeout(() => msg?.classList.remove('sl-flash'), 1200);
       return;
     }
+    if (act === 'vps') { void infra.openVps(); return; }
     if (act === 'team') { closeProf(); void subagents.edit(pid).then(ok => { if (ok && root?.isConnected) paint(); }); return; }
     if (act === 'quick') { void send(t.dataset.text ?? ''); return; }
     // Questions à choix de l'agent : seulement dans son dernier message, quand il attend la réponse.
@@ -1794,6 +1797,21 @@ export function showPreview(pid: string, url: string): boolean {
   return true;
 }
 
+// ---------- VPS partagé ----------
+// Bouton en pied de la colonne des fils : relier le VPS (un seul pour tous les projets, infra.openVps) ou voir lequel
+// est relié ; « par défaut » quand les nouveaux fils partent sur le VPS. Seulement sur le Mac (réglage hors appareils liés).
+let vpsHooked = false;
+const listed = new Set<string>();
+function paintVps(): void {
+  const b = root?.querySelector<HTMLButtonElement>('[data-sl-vps]'); if (!b) return;
+  const v = infra.vps(), on = !!v?.configured;
+  b.hidden = !bridge.local() || !v;
+  const html = on
+    ? `${icon('server')}<span class="sl-vps-t"><b>VPS</b><em>${esc(v?.dest || v?.host || '')}</em></span>${infra.vpsDefault() ? '<span class="sl-vps-def">par défaut</span>' : ''}`
+    : `${icon('server')}<span class="sl-vps-t"><b>Relier un VPS</b><em>tes agents sur ton serveur</em></span>`;
+  if (b.dataset.h !== html) { b.dataset.h = html; b.innerHTML = html; b.title = on ? 'VPS partagé par tous les projets : connexion, clé, agents par défaut' : 'Faire travailler tes agents sur ton VPS plutôt que sur ce Mac'; b.classList.toggle('on', on); }
+}
+
 /** Monte le Salon du projet `proj` dans `box`. `o.openTech` ouvre une conversation dans l'onglet Claude Code. */
 /** `o.bar` : boutons de la barre d'outils de l'app (afficher ou masquer la barre latérale), posés avant le titre du fil ;
  *  `o.openNote` ouvre une note (message gardé en note). Le Salon prend tout le contenu : sa liste de fils fait office de
@@ -1807,7 +1825,7 @@ export function mount(box: HTMLElement, proj: Project, o: { openTech: (session: 
   proj = start0; p = proj; root = box; openTech = o.openTech; openNote = o.openNote ?? (() => undefined); openSkills = o.openSkills ?? (() => undefined); shown = '';
   // Serveurs du projet : lus une fois par montage (sur ce Mac), pour proposer « Où travailler » à un nouveau fil.
   if (bridge.local() && !infra.knownServers(proj.id).length) void infra.list(proj).then(() => { if (root === box && box.isConnected) paint(); }).catch(() => undefined);
-  box.innerHTML = `<aside class="sl-side" aria-label="Fils du projet"><div class="sl-side-h"><button type="button" class="sl-proj" data-pj="proj-menu" data-sl-projbtn aria-haspopup="menu" title="Changer de projet">${projIcons.tile(proj)}<span>${esc(proj.name)}</span>${icon('chevron')}</button><span class="sl-n" data-sl-n title="Fils"></span></div><button type="button" class="sl-add" data-sl="new" title="Nouveau fil (⌥N)"><i aria-hidden="true">${icon('plus')}</i><span>Nouveau fil</span></button><label class="sl-q">${icon('search')}<input type="search" data-sl-q placeholder="Chercher un fil…" aria-label="Chercher un fil" value="${esc(query)}"><kbd aria-hidden="true">/</kbd></label><div class="sl-filt" data-sl-filt role="toolbar" aria-label="Filtrer les fils"></div><div class="sl-list" data-sl-list></div><div class="sl-side-cons" data-sl-cons></div></aside>
+  box.innerHTML = `<aside class="sl-side" aria-label="Fils du projet"><div class="sl-side-h"><button type="button" class="sl-proj" data-pj="proj-menu" data-sl-projbtn aria-haspopup="menu" title="Changer de projet">${projIcons.tile(proj)}<span>${esc(proj.name)}</span>${icon('chevron')}</button><span class="sl-n" data-sl-n title="Fils"></span></div><button type="button" class="sl-add" data-sl="new" title="Nouveau fil (⌥N)"><i aria-hidden="true">${icon('plus')}</i><span>Nouveau fil</span></button><label class="sl-q">${icon('search')}<input type="search" data-sl-q placeholder="Chercher un fil…" aria-label="Chercher un fil" value="${esc(query)}"><kbd aria-hidden="true">/</kbd></label><div class="sl-filt" data-sl-filt role="toolbar" aria-label="Filtrer les fils"></div><div class="sl-list" data-sl-list></div><button type="button" class="sl-vps" data-sl="vps" data-sl-vps hidden></button><div class="sl-side-cons" data-sl-cons></div></aside>
     <section class="sl-center"><header class="sl-top">${o.bar ?? ''}<button type="button" class="sl-proj sl-proj-mini" data-pj="proj-menu" data-sl-projbtn aria-haspopup="menu" title="Changer de projet" aria-label="Changer de projet">${projIcons.tile(proj)}</button><div class="sl-head" data-sl-head></div><div class="sl-modes" data-sl-modes role="group" aria-label="Affichage"></div></header><i class="sl-live" data-sl-live aria-hidden="true"></i><div class="sl-feed" data-sl-feed role="log" aria-live="polite" aria-label="Discussion"></div><button type="button" class="sl-down" data-sl="down" data-sl-down hidden>Nouveaux messages ${icon('chevron')}</button>
       <form class="sl-comp" autocomplete="off"><div class="sl-drop" aria-hidden="true">${icon('upload')}<span>Dépose tes images ici</span></div><textarea rows="1" aria-label="Ton message" placeholder="Dis à l’équipe ce que tu veux faire…"></textarea>${attach.stripHTML()}
         <div class="sl-comp-row"><label class="sl-mode" data-sl-mode hidden><select name="mode" aria-label="Mode"><option value="edit">Modifier</option><option value="read">Analyser</option></select></label><select name="machine" class="sl-machine" aria-label="Où travailler" title="Où l’équipe travaille : sur ce Mac, ou sur un serveur du projet, dans une copie isolée du dépôt distant" hidden></select><select name="model" aria-label="Modèle" title="Modèle de l’agent principal. Auto : le plus économe qui suffit au message">${models(tuneFor('').model)}</select><select name="effort" aria-label="Niveau d’effort" title="Plus l’effort est élevé, plus l’agent réfléchit, et plus il consomme">${EFFORTS.map(([v, l]) => `<option value="${v}">${esc(l)}</option>`).join('')}</select><button type="button" class="sl-auto" data-sl="routes" data-sl-auto hidden></button><span class="sl-hint" data-sl-hint></span><span class="sl-keys" aria-hidden="true"><span><kbd>↵</kbd> <span>envoyer</span></span><span><kbd>@</kbd> <span>agent</span></span><span><kbd>[[</kbd> <span>note</span></span><span><kbd>/</kbd> <span>commande</span></span></span>${attach.buttonHTML()}<button type="button" class="btn sl-force" data-sl="force" data-sl-force hidden title="Couper le tour en cours : le portier remet ton message à l’agent tout de suite (⇧⌘↵)">${icon('bolt')}<span>Forcer</span></button><button type="submit" class="btn btn-primary sl-send" data-sl-send><svg class="ic" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 19V5M6 11l6-6 6 6"/></svg><span>Envoyer</span></button></div></form><p class="sl-codex" data-sl-codex hidden>${icon('terminal')}<span>Conversation Codex : reprends-la dans le Terminal ou dans l’app Codex.</span></p></section>
@@ -1827,6 +1845,7 @@ export function mount(box: HTMLElement, proj: Project, o: { openTech: (session: 
   const ta = need<HTMLTextAreaElement>('.sl-comp textarea', box);
   compose.bind(need('.sl-comp', box), ta, composeSource, () => { grow(ta); drafts.set(shown, ta.value); ready(); showAuto(); });
   // La jauge se met à jour seule ; l'abonnement n'est pris qu'une fois (il repeint le Salon monté à ce moment-là).
+  if (!vpsHooked && bridge.local()) { vpsHooked = true; listed.clear(); infra.onVps(() => { listed.clear(); if (root?.isConnected) paint(); }); void infra.loadVps(); }
   if (!quotaHooked) { quotaHooked = true; quota.onChange(() => { if (root?.isConnected) paint(); }); archived.onChange(() => { if (root?.isConnected) paint(); }); }
   catface.init();
   paint(); start();
