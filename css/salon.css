@@ -976,3 +976,17 @@ button.sl-auto:active { scale: var(--mo-press); }
 .mn-proc th:first-child, .mn-proc td:first-child { text-align: left; width: 55%; max-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .mn-err { color: #d64545; font-size: 12px; margin: 0; }
 .mn-wait { color: var(--muted, #888); font-size: 12px; margin: 0; }
+
+/* ---- VPS partagé : bouton en pied de la colonne des fils (paintVps de salon.ts), fenêtre .sv-vpsm (infra.openVps) ---- */
+.sl-vps { display: flex; align-items: center; gap: 10px; flex: none; margin: 4px 6px 6px; padding: 7px 8px; border-radius: 8px; color: var(--text-2); text-align: left; font: 500 var(--t-1) var(--font); transition: background var(--mo-d2), color var(--mo-d2); }
+.sl-vps:hover { background: var(--hover); color: var(--text); }
+.sl-vps .ic { flex: none; width: 16px; height: 16px; color: var(--text-3); }
+.sl-vps.on .ic { color: var(--c-green); }
+.sl-vps-t { display: flex; flex-direction: column; min-width: 0; flex: 1; line-height: 1.25; }
+.sl-vps-t b { font-weight: 500; }
+.sl-vps-t em { font-style: normal; font-size: 11.5px; color: var(--text-3); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.sl-vps-def { flex: none; padding: 1px 6px; border-radius: 6px; font-size: 10.5px; color: var(--c-green); background: color-mix(in srgb, var(--c-green) 14%, transparent); }
+.sv-vpsm { width: min(640px, calc(100vw - 32px)); }
+.sv-vpsm .sv-form { max-width: none; }
+.sv-vpsm .sv-intro { padding-top: 4px; }
+.sv-vps-def { margin: 4px 0 12px; }

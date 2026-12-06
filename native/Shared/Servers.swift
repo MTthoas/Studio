@@ -29,6 +29,8 @@ final class Servers {
         let host: String, path: String, port: Int, key: String, ext: [String]
         /// Utilisateur SSH choisi dans Studio (passé par -l, prioritaire sur le `User` de ~/.ssh/config) ; vide : celui de la config.
         var user: String = ""
+        /// VPS partagé du Salon (`studio.vps`) vu depuis un projet : son dossier est `<racine>/<projet>`, cloné au premier agent.
+        var shared: Bool = false
         /// Ce qui s'affiche et sert d'adresse ssh:// : utilisateur@hôte quand l'utilisateur est fixé.
         var dest: String { user.isEmpty ? host : user + "@" + host }
     }
@@ -69,10 +71,12 @@ final class Servers {
             guard let c = config(r) else { return nil }
             return ["id": id, "name": all[r]?["name"] ?? "", "host": c.host, "dest": c.dest, "path": c.path]
         }
-        return ["ok": true, "servers": out]
+        let vps: [[String: Any]] = vpsFor(pid).map { [["id": Self.vpsId, "name": vpsName, "host": $0.host, "dest": $0.dest, "path": $0.path, "shared": true]] } ?? []
+        return ["ok": true, "servers": out + vps]
     }
 
     func config(_ pid: String) -> Server? {
+        if pid.hasSuffix("~" + Self.vpsId) { return vpsFor(Self.project(of: pid)) }
         guard let c = all[pid], let h = c["host"], let p = c["path"], Self.validHost(h), Self.validPath(p) else { return nil }
         let port = Int(c["port"] ?? "") ?? 0, key = c["key"] ?? ""
         return Server(host: h, path: p, port: (1...65535).contains(port) ? port : 0, key: SSHKeys.validId(key) ? key : "",
@@ -80,10 +84,81 @@ final class Servers {
                       user: Self.validUser(c["user"] ?? "") && !h.contains("@") ? c["user"] ?? "" : "")
     }
 
+    // MARK: VPS partagé (Salon)
+    // Un seul VPS pour tous les projets, réglé depuis le Salon et rangé à part (`studio.vps`) : hôte, utilisateur, port,
+    // clé et dossier racine. Chaque projet le voit comme son serveur `vps` (clé `projet~vps`), avec pour dossier
+    // `<racine>/<nom du dépôt>` : agents, terminal, monitoring et fiche machine marchent donc sans rien de plus.
+    // Le dossier est cloné au premier agent lancé (`vpsSetup`), depuis le remote du clone du Mac ou GitHub.
+
+    static let vpsId = "vps"
+    let vpsName = "VPS"
+    private let vpsKey = "studio.vps"
+    private var vps: [String: String] {
+        get { UserDefaults.standard.dictionary(forKey: vpsKey) as? [String: String] ?? [:] }
+        set { UserDefaults.standard.set(newValue, forKey: vpsKey) }
+    }
+    /// Le VPS tel qu'enregistré, dossier = la racine des projets.
+    private func vpsBase() -> Server? {
+        let c = vps
+        guard let h = c["host"], let root = c["path"] else { return nil }
+        switch draft(host: h, user: c["user"] ?? "", path: root, port: c["port"] ?? "", key: c["key"] ?? "") {
+        case .success(var s): s.shared = true; return s
+        case .failure: return nil
+        }
+    }
+    /// Nom du dossier d'un projet sur le VPS : le nom de son dépôt principal, sinon son identifiant.
+    static func vpsFolder(_ pid: String) -> String {
+        let repo = ProjectFolders.shared.repos(pid).first?.name.split(separator: "/").last.map(String.init) ?? ""
+        let clean = { (s: String) in String(s.filter { $0.isASCII && ($0.isLetter || $0.isNumber || "._-".contains($0)) }.drop { $0 == "." || $0 == "-" }.prefix(60)) }
+        let n = clean(repo)
+        return n.isEmpty ? clean(pid) : n
+    }
+    /// Le VPS vu depuis le projet `pid` (nil s'il n'est pas réglé).
+    func vpsFor(_ pid: String) -> Server? {
+        guard var s = vpsBase(), !pid.isEmpty else { return nil }
+        let dir = (s.path.hasSuffix("/") ? String(s.path.dropLast()) : s.path) + "/" + Self.vpsFolder(pid)
+        guard Self.validPath(dir) else { return nil }
+        s = Server(host: s.host, path: dir, port: s.port, key: s.key, ext: [], user: s.user, shared: true)
+        return s
+    }
+    /// Commande à poser avant le `cd` d'un agent sur le VPS : crée la racine et clone le dépôt du projet s'il manque.
+    func vpsSetup(_ c: Server, pid: String) -> String {
+        guard c.shared else { return "" }
+        let dir = Self.qPath(c.path), parent = Self.qPath((c.path as NSString).deletingLastPathComponent)
+        var url = ""
+        if let local = ProjectFolders.shared.path(pid) {
+            let r = Self.exec("/usr/bin/git", ["-C", local, "remote", "get-url", "origin"], timeout: 5)
+            if r.status == 0 { url = r.out.trimmingCharacters(in: .whitespacesAndNewlines) }
+        }
+        if url.isEmpty, let name = ProjectFolders.shared.repos(pid).first?.name { url = "https://github.com/\(name).git" }
+        // Une adresse locale (chemin du Mac) n'a pas de sens sur le VPS.
+        if url.contains("\n") || url.hasPrefix("/") || url.hasPrefix("file:") || url.count > 300 { url = "" }
+        let clone = url.isEmpty ? "mkdir -p \(dir)"
+            : "git clone -q -- \(Self.q(url)) \(dir) || { echo \(Self.q("Studio : clone de " + url + " impossible sur le VPS (accès au dépôt ? gh auth login ou clé de déploiement)")) >&2; exit 1; }"
+        return "mkdir -p \(parent) && { [ -d \(dir) ] || \(clone); } && "
+    }
+    /// État du réglage pour le Salon.
+    func vpsGet() -> [String: Any] {
+        guard let s = vpsBase() else { return ["ok": true, "configured": false] }
+        var out: [String: Any] = ["ok": true, "configured": true, "host": s.host, "user": s.user, "dest": s.dest, "path": s.path, "port": s.port]
+        if !s.key.isEmpty, let k = SSHKeys.shared.info(s.key) { out["key"] = k }
+        return out
+    }
+    func vpsSet(host: String, user: String, path: String, port: String, key: String) -> [String: Any] {
+        switch draft(host: host, user: user, path: path, port: port, key: key) {
+        case .failure(let f): return ["ok": false, "message": f.message]
+        case .success(let c):
+            vps = ["host": c.host, "user": c.user, "path": c.path, "port": c.port > 0 ? String(c.port) : "", "key": c.key]
+            return vpsGet()
+        }
+    }
+    func vpsForget() { UserDefaults.standard.removeObject(forKey: vpsKey) }
+
     /// Projets dont le serveur utilise chaque clé de Studio.
     func keyUsage() -> [String: [String]] {
         var out: [String: [String]] = [:]
         for (r, c) in all { if let k = c["key"], !k.isEmpty { let pid = Self.project(of: r); if !(out[k] ?? []).contains(pid) { out[k, default: []].append(pid) } } }
+        if let k = vps["key"], !k.isEmpty { out[k, default: []].append(vpsName) }
         return out
     }
 
@@ -125,6 +200,7 @@ final class Servers {
     /// Enregistre un serveur du projet. `server` : "" pour le premier, "new" pour en ajouter un, sinon l'identifiant d'un serveur existant.
     func set(_ pid: String, server: String = "", name: String = "", host: String, user: String = "", path: String, port: String, key: String, ext: [String]) -> [String: Any] {
         guard !pid.isEmpty, pid.count <= 64, !pid.contains("~") else { return ["ok": false, "message": "Projet invalide."] }
+        guard server != Self.vpsId else { return ["ok": false, "message": "Le VPS partagé se règle depuis le Salon (bouton VPS)."] }
         let c: Server
         switch draft(host: host, user: user, path: path, port: port, key: key) {
         case .failure(let f): return ["ok": false, "message": f.message]
@@ -140,6 +216,7 @@ final class Servers {
     }
     /// Retire un serveur (clé de rangement). Retirer le premier fait passer le suivant en tête.
     func forget(_ ref: String) {
+        if ref.hasSuffix("~" + Self.vpsId) { return }
         var a = all; a.removeValue(forKey: ref)
         if !ref.contains("~"), let next = ids(ref).first { a[ref] = a.removeValue(forKey: Self.ref(ref, next)) }
         all = a
@@ -147,7 +224,7 @@ final class Servers {
 
     /// Test de connexion d'un serveur pas encore enregistré : joignable, empreinte, clé acceptée, dossier, Git, Claude Code.
     func test(_ c: Server) -> [String: Any] {
-        let r = run(c, "echo @OK; cd \(Self.qPath(c.path)) 2>/dev/null && echo @DIR; command -v git >/dev/null 2>&1 && echo @GIT; command -v claude >/dev/null 2>&1 && echo @CLAUDE; uname -sr", timeout: 20)
+        let r = run(c, "echo @OK; cd \(Self.qPath(c.path)) 2>/dev/null && echo @DIR; command -v git >/dev/null 2>&1 && echo @GIT; (PATH=\"$HOME/.local/bin:$HOME/.claude/local:$PATH\"; command -v claude >/dev/null 2>&1) && echo @CLAUDE; uname -sr", timeout: 20)
         var out: [String: Any] = ["ok": true, "dest": c.dest, "ms": r.ms]
         guard !r.keyError, r.out.contains("@OK") else {
             out["online"] = false
@@ -238,7 +315,7 @@ final class Servers {
         let dir = Self.qPath(c.path)
         let cmd = "uptime; echo @@; df -hP \(dir) 2>/dev/null | tail -1; echo @@; (free -m 2>/dev/null | sed -n 2p) || true; echo @@; nproc 2>/dev/null || sysctl -n hw.ncpu 2>/dev/null; echo @@; cd \(dir) 2>/dev/null && git status -sb 2>/dev/null | head -1; echo @@; (command -v claude >/dev/null 2>&1 && claude --version 2>/dev/null | head -1) || true; echo @@; uname -sr"
         let r = run(c, cmd)
-        var base: [String: Any] = ["ok": true, "configured": true, "name": all[pid]?["name"] ?? "", "host": c.host, "user": c.user, "dest": c.dest, "path": c.path, "port": c.port, "ext": c.ext, "ms": r.ms]
+        var base: [String: Any] = ["ok": true, "configured": true, "name": c.shared ? vpsName : all[pid]?["name"] ?? "", "shared": c.shared, "host": c.host, "user": c.user, "dest": c.dest, "path": c.path, "port": c.port, "ext": c.ext, "ms": r.ms]
         if !c.key.isEmpty, let k = SSHKeys.shared.info(c.key) { base["key"] = k }
         guard r.status == 0 || r.out.contains("@@") else {
             base["online"] = false

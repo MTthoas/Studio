@@ -326,7 +326,11 @@
     if (action === 'commits') return { found: true, days: commits };
     if (action === 'daily') return { tokens, sessions: ses };
     if (action === 'run') { const r = runs.find((x) => x.run === msg.run); return r ? { ...r, actions } : { ok: false, message: 'Agent introuvable.' }; }
-    if (action === 'server') return msg.op === 'list' ? { servers: globalThis.__fakeServer ? [{ id: 's1', name: 'Production', host: 'atelier.example.com', dest: 'deploy@atelier.example.com', path: '/srv/atelier' }] : [] } : msg.op === 'hosts' || msg.op === 'keys' ? { hosts: [], keys: [] } : { ok: false, message: 'Aucun serveur relié.' };
+    // VPS partagé du Salon : `globalThis.__fakeVps = 1` le dit relié (bouton du pied de colonne, « Sur le VPS »).
+    const vps = globalThis.__fakeVps ? { configured: true, host: '203.0.113.10', user: 'studio', dest: 'studio@203.0.113.10', path: '~/studio', port: 0 } : { configured: false };
+    if (action === 'server' && msg.op === 'vps-get') return vps;
+    if (action === 'server' && msg.op === 'test') return { online: true, dest: 'studio@203.0.113.10', ms: 38, os: 'Linux 6.8.0-49-generic', dir: false, git: true, claude: true };
+    if (action === 'server') return msg.op === 'list' ? { servers: [...(globalThis.__fakeServer ? [{ id: 's1', name: 'Production', host: 'atelier.example.com', dest: 'deploy@atelier.example.com', path: '/srv/atelier' }] : []), ...(vps.configured ? [{ id: 'vps', name: 'VPS', host: vps.host, dest: vps.dest, path: '~/studio/atelier-lumiere', shared: true }] : [])] } : msg.op === 'hosts' || msg.op === 'keys' ? { hosts: [], keys: [] } : { ok: false, message: 'Aucun serveur relié.' };
     if (action === 'stop' || action === 'unqueue' || action === 'itemsDone') return {};
     if (action === 'pushcheck') return { ok: false, message: 'Rien à vérifier.' };
     return undefined;
