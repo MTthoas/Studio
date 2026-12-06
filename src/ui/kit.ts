@@ -21,12 +21,16 @@ export function el<T extends HTMLElement = HTMLElement>(html: string): T {
 /** Dernier HTML écrit par `paintIfChanged`, par élément (oublié avec l'élément), avec le premier nœud et le nombre
  *  d'enfants obtenus : une écriture faite à côté (innerHTML direct) remplace ces nœuds et force le prochain rendu. */
 const painted = new WeakMap<Element, { html: string; first: ChildNode | null; count: number }>();
+/** Le HTML tel qu'on le compare d'un rendu à l'autre : les chats (`catface.face`) portent des identifiants SVG neufs à
+ *  chaque rendu (dégradé, masque), qui ne changent rien à l'image. Sans ça, tout bloc qui montre un chat serait redessiné
+ *  à chaque relecture : pli « Lire la suite » refermé, sélection perdue. */
+export const drawKey = (html: string): string => html.includes('cf') ? html.replace(/(id="|url\(#)cf[0-9a-z]+(?=[glhm]["\)])/g, '$1cf') : html;
 /** Écrit `html` dans `node` seulement s'il diffère de la dernière écriture : un rendu périodique identique ne coûte
  *  ni analyse HTML, ni mise en page, et garde survol, focus et sélection. Vrai si le contenu a été remplacé. */
 export function paintIfChanged(node: Element, html: string): boolean {
-  const p = painted.get(node);
-  if (p && p.html === html && p.first === node.firstChild && p.count === node.childNodes.length) return false;
-  node.innerHTML = html; painted.set(node, { html, first: node.firstChild, count: node.childNodes.length });
+  const p = painted.get(node), key = drawKey(html);
+  if (p && p.html === key && p.first === node.firstChild && p.count === node.childNodes.length) return false;
+  node.innerHTML = html; painted.set(node, { html: key, first: node.firstChild, count: node.childNodes.length });
   return true;
 }
 /** Aligne les enfants de `a` sur ceux de `b` en gardant les nœuds existants (clé : `data-who`, `data-k`) : un élément
@@ -54,13 +58,13 @@ function morph(a: Element, b: Element): void {
 /** Comme `paintIfChanged`, mais met le DOM à jour sur place au lieu de le remplacer : pour les zones qui changent
  *  souvent et portent des animations ou un défilement (colonne Équipe du Salon). */
 export function morphIfChanged(node: Element, html: string): boolean {
-  const p = painted.get(node);
-  if (p && p.html === html && p.first === node.firstChild && p.count === node.childNodes.length) return false;
+  const p = painted.get(node), key = drawKey(html);
+  if (p && p.html === key && p.first === node.firstChild && p.count === node.childNodes.length) return false;
   const t = document.createElement('template'); t.innerHTML = html;
   const box = document.createElement(node.localName);
   box.append(t.content);
   morph(node, box);
-  painted.set(node, { html, first: node.firstChild, count: node.childNodes.length });
+  painted.set(node, { html: key, first: node.firstChild, count: node.childNodes.length });
   return true;
 }
 export const target = (e: Event): HTMLElement => (e.target instanceof Element ? e.target : document.body) as HTMLElement;

@@ -76,3 +76,4 @@ Lignes ≤ 300 car., mots-clés en tête. Champ, routage, fils, cache, bulles : 
 - Barre d'onglets de la colonne : `.sl-ctabs-row` défile seule, `.sl-cfaces` (visages) masqués sur `team` et sous 380 px (requête de conteneur).
 - Bureau sans carte : `.of-box` n'a ni bordure ni fond ; la scène logique `W=390,H=268` (marges `OX`/`OY` serrées) remplit la largeur de la colonne. Agrandir les marges = pièce qui paraît « cloisonnée ».
 - Modes du Salon : ⌥⌘1/2/4 (⌘1…⌘9 sont pris par la barre de projets).
+- Fond du Salon plus sombre que l'app (6 déc. 2026) : variables `--frame`, `--bg`, `--surface`, `--border` redéfinies sous `:root[data-theme="dark"] body.lounge` (`css/salon.css`), thème sombre seulement.

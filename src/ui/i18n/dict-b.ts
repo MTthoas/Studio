@@ -404,6 +404,8 @@ export default {
   'Avant de cloner un dépôt ou de récupérer quoi que ce soit sur internet, l’agent en fait un audit de sécurité et le poste dans le Salon, avec un verdict. Vide : pas d’audit.': 'Before cloning a repository or fetching anything from the internet, the agent runs a security audit and posts it in the Lounge, with a verdict. Empty: no audit.',
   'Avec les commandes': 'With commands',
   'Ajouté seulement quand « Commandes » est coché, suivi de la liste des commandes permises (Réglages → Autorisations). Omis quand l’équipe a un testeur : lui seul lance les tests.': 'Added only when “Commands” is ticked, followed by the list of allowed commands (Settings → Permissions). Left out when the team has a tester: only the tester runs tests.',
+  'Méthode et vérification': 'Method and verification',
+  'Comprendre avant de modifier, remonter à la cause d’un bug, traiter toutes les parties d’une demande, prouver que ça marche avant de rendre. Vide : pas de consigne de méthode.': 'Understand before editing, trace a bug to its cause, handle every part of a request, prove it works before reporting. Empty: no method instructions.',
   'Façon de travailler': 'Way of working',
   'Quand agir seul, quand discuter, et la forme du compte rendu.': 'When to act alone, when to discuss, and the shape of the report.',
   'Tes consignes': 'Your instructions',
