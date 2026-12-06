@@ -73,3 +73,4 @@ Suivi en direct (pulse), activité, suppression groupée : salon.md. Ollama : in
 - (suite) `auto.chat` et `ctx.chat` dans `tuning.ts` ; `ai.run({ chat: true })`.
 - Page Claude : n'y lit que les notes jointes : `attached` (par conversation, `''` avant création), pastilles `.cl-ctx` (`ctxPaint`), passées en `notes` à `ai.run` ; `startIn(projet, notes)` arrive avec des notes déjà jointes.
 - Consigne `rigor` (« Méthode et vérification », 6 déc. 2026) : clé d'`AgentTuning` posée avant `behavior` ; toute clé nouvelle va aussi dans `textKeys`, `AGENT_ITEMS`/`AGENT_PROMPT` (`src/features/tuning.ts`) et le dictionnaire. Sous-agents : `AgentTeam.craftLine` avant `boardLine`.
+- **privateReads, copie bloquée** (« Bash/Read refusés, tout le dossier interdit ») : les refus `Read(//autre projet/**)` l'emportent sur tout ; `privateReads` compare donc chemins réels (liens résolus) et sans casse, sinon le dossier d'un autre projet qui contient la copie la fermait.

@@ -1195,6 +1195,7 @@ export default {
   'Conversation Codex': 'Codex conversation',
   'Envoyer mes choix': 'Send my choices',
   'Autre réponse…': 'Another answer…',
+  '{0}/{1} réponses': '{0}/{1} answered',
   'Mise en forme': 'Formatting',
   'Police des notes': 'Note font',
   'Police par défaut': 'Default font',

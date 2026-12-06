@@ -10,7 +10,7 @@ import * as github from '../../integrations/github/api.ts';
 import { esc, renderMarkdown } from '../../lib/markdown.ts';
 import { plainText } from '../../lib/diagram.ts';
 import { fold } from '../../lib/fuzzy.ts';
-import { icon, rel, modal, menu, need, toast, confirmBox, errMsg, $, paintIfChanged, drawKey } from '../../ui/kit.ts';
+import { icon, rel, modal, menu, need, toast, confirmBox, errMsg, $, paintIfChanged, drawKey, morphInto } from '../../ui/kit.ts';
 import * as review from './review.ts';
 import * as store from '../../core/store.ts';
 import * as model from './model.ts';
@@ -1029,9 +1029,19 @@ export function syncFeed(feed: HTMLElement, blocks: Block[]): boolean {
   let landing = [...old.keys()].some(k => k.startsWith('echo|') && !wanted.has(k));
   const fresh: HTMLElement[] = [];
   let changed = false;
+  // Les blocs qui sortent du fil partent d'abord : laissés en place, ils décaleraient les suivants, que la boucle
+  // déplacerait un à un (un nœud déplacé rejoue ses animations : clignotement).
+  for (const [k, el] of old) if (!wanted.has(k)) { el.remove(); old.delete(k); changed = true; }
   blocks.forEach((b, i) => {
     const prev = old.get(b.key), key = drawKey(b.html);
     let el = prev;
+    // Fil du Salon : un bloc qui change (heure, enchaînement, état) est mis à jour sur place. Le recréer relancerait
+    // toutes ses animations (chat, pastille, visage) à chaque relecture : le fil clignotait de partout.
+    if (prev && drawn.get(prev) !== key && feed.classList.contains('sl-feed')) {
+      const t = document.createElement('template'); t.innerHTML = b.html.trim();
+      const next = t.content.firstElementChild as HTMLElement | null;
+      if (next && next.localName === prev.localName) { next.dataset.k = b.key; morphInto(prev, next, c => c === 'sl-new' || c === 'cf-hop' || c.startsWith('fx-')); drawn.set(prev, key); changed = true; }
+    }
     if (!prev || drawn.get(prev) !== key) {
       const t = document.createElement('template'); t.innerHTML = b.html.trim();
       el = t.content.firstElementChild as HTMLElement;

@@ -48,12 +48,23 @@ function morph(a: Element, b: Element): void {
     if (hit !== cur) a.insertBefore(hit, cur);
     cur = hit.nextSibling;
     if (w instanceof Element && hit instanceof Element) {
-      for (const at of Array.from(hit.attributes)) if (!w.hasAttribute(at.name)) hit.removeAttribute(at.name);
+      // Un pli ouvert par l'utilisateur (« Lire la suite », compte rendu) le reste : `open` est son état, pas celui du rendu.
+      for (const at of Array.from(hit.attributes)) if (!w.hasAttribute(at.name) && !(at.name === 'open' && hit.localName === 'details')) hit.removeAttribute(at.name);
       for (const at of Array.from(w.attributes)) if (hit.getAttribute(at.name) !== at.value) hit.setAttribute(at.name, at.value);
       morph(hit, w);
     } else if (hit.nodeValue !== w.nodeValue) hit.nodeValue = w.nodeValue;
   }
   while (cur) { const n = cur.nextSibling; cur.remove(); cur = n; }
+}
+/** Met l'élément `el` à l'image de `next` sur place (attributs, puis enfants) au lieu de le remplacer : ses animations
+ *  CSS (chat, pastille, visage) continuent sans repartir de zéro. Les classes que `keep` retient (posées après le rendu,
+ *  comme une entrée en cours) restent. */
+export function morphInto(el: Element, next: Element, keep: (cls: string) => boolean = () => false): void {
+  const kept = Array.from(el.classList).filter(keep);
+  for (const at of Array.from(el.attributes)) if (!next.hasAttribute(at.name) && !(at.name === 'open' && el.localName === 'details')) el.removeAttribute(at.name);
+  for (const at of Array.from(next.attributes)) if (el.getAttribute(at.name) !== at.value) el.setAttribute(at.name, at.value);
+  for (const c of kept) el.classList.add(c);
+  morph(el, next);
 }
 /** Comme `paintIfChanged`, mais met le DOM à jour sur place au lieu de le remplacer : pour les zones qui changent
  *  souvent et portent des animations ou un défilement (colonne Équipe du Salon). */
