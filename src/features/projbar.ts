@@ -9,6 +9,8 @@ import type { MenuItem } from '../ui/kit.ts';
 import * as model from './projects/model.ts';
 import * as page from './projects/page.ts';
 import * as projIcons from '../ui/projicons.ts';
+import * as sysmon from '../integrations/sysmon.ts';
+import { t } from '../ui/i18n.ts';
 
 type Project = ReturnType<typeof model.projects>[number];
 /** Ce que l'app fournit : le projet affiché, comment en ouvrir un « ici », la palette, et (option) le nombre de fils « À toi ». */
@@ -66,13 +68,34 @@ function track(pid: string): void {
   st.recent = st.recent.slice(0, 40); save();
 }
 
+// ---------- Charge de la machine (CPU, GPU), à droite ----------
+// Emplacement toujours vide dans le HTML de la barre (elle ne se redessine donc pas à chaque mesure) ; `paintSys` le remplit
+// puis ne change que les chiffres et la largeur des jauges, sans recréer de nœud.
+const SYS = '<span class="pb-sys" data-no-i18n hidden></span>';
+const meter = (k: 'cpu' | 'gpu', label: string): string => `<span class="pb-meter" data-sys="${k}"><span class="pb-m-l">${label}</span><i class="pb-m-bar" aria-hidden="true"><i></i></i><b></b></span>`;
+function paintSys(): void {
+  const el = host?.querySelector<HTMLElement>('.pb-sys'); if (!el) return;
+  const s = sysmon.current();
+  if (!s) { el.hidden = true; return; }
+  if (!el.firstChild) { el.innerHTML = meter('cpu', 'CPU') + meter('gpu', 'GPU'); el.title = t('Charge de la machine qui exécute les agents'); }
+  for (const k of ['cpu', 'gpu'] as const) {
+    const m = el.querySelector<HTMLElement>(`[data-sys="${k}"]`), v = s[k]; if (!m) continue;
+    m.hidden = v === null; if (v === null) continue;
+    const txt = `${v}\u00a0%`, b = m.querySelector('b'), bar = m.querySelector<HTMLElement>('.pb-m-bar > i');
+    if (b && b.textContent !== txt) b.textContent = txt;
+    if (bar) bar.style.width = `${v}%`;
+    m.classList.toggle('hot', v >= 85);
+  }
+  el.hidden = false;
+}
+
 function build(): string {
   if (!deps) return `<div class="pb-scroll"><div class="pb-tabs" aria-busy="true" aria-label="Projets ouverts">${'<span class="pb-skel"></span>'.repeat(3)}</div></div>`;
   const cur = deps.current();
   if (cur.pid !== lastPid) { lastPid = cur.pid; if (cur.pid) track(cur.pid); } // seulement au changement : « Fermer de la barre » tient
   const list = tabs(), sel = cur.all ? '' : cur.pid, claude = page.claudeAvailable();
   if (claude) list.forEach(p => page.preloadSessions(p));
-  const open = `<button type="button" class="pb-open" data-pb-act="palette" title="Chercher un projet, un fil ou une note (${keys('mod+k')})" aria-label="Ouvrir un projet ou un fil">${icon('plus')}<span>Ouvrir</span>${kbd('mod+k')}</button>`;
+  const open = `<button type="button" class="pb-open" data-pb-act="palette" title="Chercher un projet, un fil ou une note (${keys('mod+k')})" aria-label="Ouvrir un projet ou un fil">${icon('plus')}<span>Ouvrir</span>${kbd('mod+k')}</button>${SYS}`;
   if (!list.length) return `<div class="pb-scroll"><p class="pb-empty">Aucun projet pour l’instant</p><button type="button" class="pb-create" data-act="pj-create">Nouveau projet</button></div>${open}`;
   const focusable = list.some(p => p.id === sel) ? sel : list[0]?.id;
   const tab = (p: Project, i: number): string => {
@@ -104,6 +127,7 @@ export function refresh(): void {
   }
   const sel = host.querySelector<HTMLElement>('.pb-tab.sel')?.dataset.pb ?? '';
   if (sel !== lastSel) { lastSel = sel; reveal(); }
+  paintSys();
   fades();
 }
 
@@ -203,6 +227,7 @@ export function mount(h: HTMLElement): void {
   if (host === h) { refresh(); return; }
   host = h;
   document.body.classList.add('pb-on');
+  sysmon.watch(paintSys);
   h.addEventListener('click', e => {
     const t = target(e), act = t.closest<HTMLElement>('[data-pb-act]')?.dataset.pbAct;
     if (act === 'palette') { openPalette(); return; }

@@ -1,0 +1,66 @@
+<!doctype html>
+<html lang="fr">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="referrer" content="no-referrer">
+<meta name="robots" content="noindex">
+<meta name="color-scheme" content="light dark">
+<title data-t="docTitle">Appairer cet appareil · Studio</title>
+<link rel="preload" href="/fonts/inter.woff2" as="font" type="font/woff2" crossorigin>
+<link rel="stylesheet" href="/pair.css">
+<script src="/pair.js" defer></script>
+</head>
+<body data-hello="loading">
+<main class="pair">
+  <div class="pair-card">
+    <p class="pair-brand"><span class="pair-mark" aria-hidden="true"></span>Studio</p>
+
+    <h1 class="pair-title" data-t="title">Appairer cet appareil</h1>
+    <p class="pair-server" id="pair-server">
+      <span data-t="serverLabel">Serveur</span>
+      <span class="pair-server-name" id="pair-server-name" data-t="serverLoading">connexion…</span>
+    </p>
+
+    <p class="pair-where">
+      <span data-t="where1">Saisissez le code affiché dans le terminal du serveur, ou par la commande</span>
+      <code>studio serveur code</code><span data-t="where2">.</span>
+    </p>
+
+    <form class="pair-form" id="pair-form" data-state="idle" novalidate>
+      <div class="pair-row">
+        <label class="pair-label" for="pair-code" data-t="codeLabel">Code d'appairage</label>
+        <input class="pair-input pair-code" id="pair-code" name="code" type="text"
+          autocomplete="one-time-code" autocapitalize="characters" autocorrect="off"
+          spellcheck="false" inputmode="text" enterkeyhint="go"
+          placeholder="XXXXX-XXXXX-XXXXX-XXXXX" aria-describedby="pair-code-hint" required>
+        <p class="pair-hint" id="pair-code-hint" data-count="0">0 / 20</p>
+      </div>
+
+      <div class="pair-row">
+        <label class="pair-label" for="pair-device" data-t="deviceLabel">Nom de cet appareil</label>
+        <input class="pair-input" id="pair-device" name="name" type="text" maxlength="64"
+          autocomplete="off" autocapitalize="words" spellcheck="false" enterkeyhint="go"
+          aria-describedby="pair-device-hint">
+        <p class="pair-hint" id="pair-device-hint" data-t="deviceHint">Pour le reconnaître dans la liste du serveur.</p>
+      </div>
+
+      <p class="pair-error" id="pair-error" aria-live="polite"></p>
+
+      <button class="btn btn-primary pair-submit" id="pair-submit" type="submit" disabled>
+        <span class="pair-spin" aria-hidden="true"></span>
+        <span id="pair-submit-label" data-t="submit">Appairer</span>
+      </button>
+    </form>
+
+    <noscript><p class="pair-error">Cette page a besoin de JavaScript. / This page requires JavaScript.</p></noscript>
+
+    <ul class="pair-notes">
+      <li data-t="note1">Cette page n'est joignable que par votre réseau privé.</li>
+      <li data-t="note2">Le code ne sert qu'une fois et expire au bout de 15 minutes.</li>
+      <li data-t="note3">Cet appareil peut être révoqué à tout moment depuis le serveur.</li>
+    </ul>
+  </div>
+</main>
+</body>
+</html>

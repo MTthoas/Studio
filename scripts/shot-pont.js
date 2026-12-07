@@ -335,6 +335,7 @@
     if (action === 'pushcheck') return { ok: false, message: 'Rien à vérifier.' };
     return undefined;
   }
+  if (type === 'system' && action === 'stats') return { cpu: 42, gpu: 70 };
   if (type === 'claude') {
     if (action === 'limits') return { enabled: false };
     if (action === 'status') return { installed: true, loggedIn: true, version: '2.1.0', plan: 'max' };

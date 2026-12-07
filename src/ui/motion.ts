@@ -186,7 +186,22 @@ function flush(visible: boolean): void {
   try { feeds(nodes, moved, go); } catch { /* jamais bloquant */ }
   try { rolls(nodes, cs, go); } catch { /* idem */ }
   try { if (slideDirty || nodes.length) trackers(go); } catch { /* idem */ }
+  try { if (go) inPhase(nodes); } catch { /* idem */ }
   slideDirty = false;
+}
+
+/** Pastilles qui battent et roues qui tournent : un bloc redessiné relançait leur animation à zéro, d'où un à-coup visible
+ *  à chaque repeint. Les animations CSS sans fin des nœuds neufs sont calées sur l'horloge du document : même phase qu'avant. */
+function inPhase(nodes: Element[]): void {
+  let n = 0;
+  for (const el of nodes) {
+    if (!el.isConnected) continue;
+    if (n > 60) break;
+    for (const a of el.getAnimations({ subtree: true })) {
+      if (!(a instanceof CSSAnimation) || a.playState !== 'running' || a.effect?.getComputedTiming().iterations !== Infinity) continue;
+      a.startTime = 0; if (++n > 60) break;
+    }
+  }
 }
 
 /** Nouveaux venus d'un fil ou d'une liste : seules les clés jamais vues dans leur conteneur entrent. */
@@ -248,6 +263,7 @@ function rolls(nodes: Element[], cs: Set<HTMLElement>, go: boolean): void {
 interface Mem { key: string; x: number; y: number; w: number; h: number; i: number; cy: number; el?: Element; a?: Animation; fr?: Keyframe[]; o?: KeyframeAnimationOptions }
 interface Group { name: string; sel: string; box: string; pseudo: '::before' | '::after'; line?: boolean; single?: boolean; main?: boolean; panel?: string }
 const GROUPS: Group[] = [
+  { name: 'rail', sel: '#rail .rail-btn.sel', box: '#rail', pseudo: '::before', single: true },
   { name: 'side', sel: '#sidebar .side-item.sel', box: '#sidebar', pseudo: '::before', single: true },
   { name: 'pj', sel: '.pj-tabs button.sel', box: '.pj-tabs', pseudo: '::after', line: true, single: true, main: true, panel: '.pj-body' },
   { name: 'lv', sel: '.lv-tabs:not(.pj-tabs) button.sel', box: '.lv-tabs', pseudo: '::after', line: true, main: true },

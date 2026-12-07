@@ -10,7 +10,7 @@ import * as board from './board.ts';
 import * as projectsModel from './projects/model.ts';
 import type { Project } from './projects/model.ts';
 import { grouped, prio, day as issueDay } from '../integrations/linear/render.ts';
-import { $, $$, icon, toast, menu, need, target, errMsg, num, avatar } from '../ui/kit.ts';
+import { $, $$, icon, toast, menu, need, target, errMsg, num, avatar, paintIfChanged } from '../ui/kit.ts';
 import type { Note, TaskStatus } from '../types.ts';
 import type { Issue } from '../integrations/linear/api.ts';
 
@@ -382,8 +382,8 @@ export function refresh(): void {
   const typed = box.querySelector<HTMLInputElement>('.td-subinput'), keep = typed?.value || '', had = typed && document.activeElement === typed;
   paintChrome();
   if (prefs.source !== 'local' && !prefs.source.startsWith('projet:')) { void paintLinear(box); return; }
-  if (prefs.layout === 'board') { box.innerHTML = localBoard(); queueMicrotask(() => loadTickets(collect().doing.flatMap(t => t.ticket ? [t.ticket] : []))); }
-  else box.innerHTML = body();
+  if (prefs.layout === 'board') { if (paintIfChanged(box, localBoard())) queueMicrotask(() => loadTickets(collect().doing.flatMap(t => t.ticket ? [t.ticket] : []))); }
+  else if (!paintIfChanged(box, body())) return; // rien n'a changé : la liste reste telle quelle (pas de clignotement)
   const si = box.querySelector<HTMLInputElement>('.td-subinput'); if (si) { si.value = keep; if (had || subFocus) si.focus(); subFocus = false; }
   const d = $<HTMLDetailsElement>('.td-donesec', box); if (d) { d.open = doneOpen; d.ontoggle = () => { doneOpen = d.open; }; }
   const c = collect(scope()), late = c.late.length;

@@ -12,7 +12,7 @@ import * as onboarding from './onboarding.ts';
 import * as docker from './projects/docker.ts';
 import * as shop from './commerce/shop.ts';
 import { esc } from '../lib/markdown.ts';
-import { $, icon, rel, need, target } from '../ui/kit.ts';
+import { $, icon, rel, need, target, paintIfChanged } from '../ui/kit.ts';
 import type { AppShell, Note } from '../types.ts';
 
 let app!: AppShell;
@@ -58,6 +58,9 @@ function firstSteps(): string {
     <p class="hm-help">Perdu ? <button class="link-btn" data-view="help">L’aide explique tout en cinq minutes</button>.</p></section>`;
 }
 
+/** Dernier rendu des sections chargées après coup (Docker, boutiques), par emplacement. */
+const slots = new Map<string, string>();
+
 export function mount(main: HTMLElement): void {
   const now = new Date(), h = now.getHours(), sum = summary();
   const hello = h < 5 ? 'Bonne nuit' : h < 12 ? 'Bonjour' : h < 18 ? 'Bon après-midi' : 'Bonsoir';
@@ -70,7 +73,8 @@ export function mount(main: HTMLElement): void {
     docker.supported() ? '<div data-hm-docker></div><div data-hm-shop></div>' : '',
     intro || devs.length ? section('Connexions', connections(), { meta: devs.length ? `<button class="hm-link" data-home="sync">Synchroniser</button>` : '' }) : '',
   ].join('');
-  main.innerHTML = `<header class="toolbar">${app.tbLeft()}${app.crumb('Accueil')}<div class="tb-side tb-right"><button class="btn btn-ghost" data-ask-home title="Demander à l’IA">${icon('sparkle')}<span>Demander</span></button></div></header>
+  // Rendu rejoué à chaque changement du carnet ou d'un agent : identique, il ne touche à rien (pas de clignotement, sections chargées gardées).
+  const page = `<header class="toolbar">${app.tbLeft()}${app.crumb('Accueil')}<div class="tb-side tb-right"><button class="btn btn-ghost" data-ask-home title="Demander à l’IA">${icon('sparkle')}<span>Demander</span></button></div></header>
   <div class="home"><div class="home-in">
     <p class="hm-date">${esc(now.toLocaleDateString('fr-FR', { weekday: 'long', day: 'numeric', month: 'long' }))}</p>
     <h1 class="hm-hello">${hello}.</h1>
@@ -87,7 +91,22 @@ export function mount(main: HTMLElement): void {
     </div>
   </div></div>`;
   // Colonne de droite restée vide une fois Docker et les boutiques relus : la première prend toute la largeur.
-  const fit = () => { const g = $('.hm-grid', main); g?.classList.toggle('hm-one', !g.lastElementChild?.children.length); };
+  const fit = (): void => { const g = $('.hm-grid', main); g?.classList.toggle('hm-one', !Array.from(g.lastElementChild?.children ?? []).some(c => !(c as HTMLElement).hidden)); };
+  const fresh = paintIfChanged(main, page);
+  // Docker et boutiques : relus à chaque passage, écrits seulement s'ils diffèrent ; un repeint de la page les remet tout de suite tels qu'on les avait.
+  const slot = (key: 'shop' | 'docker', html: string): void => {
+    const box = $(`[data-hm-${key}]`, main); if (!box?.isConnected) return;
+    const next = html ? html.replace('<section ', `<section data-hm-${key} `) : `<div data-hm-${key} hidden></div>`;
+    if (!fresh && slots.get(key) === next) return;
+    slots.set(key, next); box.outerHTML = next; fit();
+  };
+  const refill = (): void => {
+    void shop.homeHTML().then(h => slot('shop', h ? section('Boutiques', h, { view: 'commerce' }) : '')).catch(() => {});
+    void docker.status().then(st => { const h = docker.homeHTML(st); slot('docker', h ? section('Docker', h.body, { meta: h.meta }) : ''); });
+  };
+  if (!fresh) { refill(); return; }
+  for (const [key, html] of slots) { const box = $(`[data-hm-${key}]`, main); if (box) box.outerHTML = html; }
+  fit();
   need('.hm-capture', main).onsubmit = async e => { e.preventDefault(); const i = need<HTMLInputElement>('input', target(e)); if (!i.value.trim()) return; await app.capture(i.value); i.value = ''; };
   need('[data-ask-home]', main).onclick = () => hub.askAI();
   $('[data-ob-dismiss]', main)?.addEventListener('click', () => { onboarding.dismiss(); mount(main); });
@@ -96,8 +115,6 @@ export function mount(main: HTMLElement): void {
     const s = target(e).closest('[data-sh-project]'); if (s) void app.setView({ type: 'projets', project: s.dataset.shProject ?? null, tab: 'boutique' });
     const d = target(e).closest('[data-dk-project]'); if (d) void app.setView({ type: 'projets', project: d.dataset.dkProject ?? null, tab: 'docker' });
   });
-  // Boutiques Shopify (app Mac) : ventes du jour et commandes à expédier ; rien sans boutique reliée.
-  void shop.homeHTML().then(h => { const box = $('[data-hm-shop]', main); if (box?.isConnected) box.outerHTML = h ? section('Boutiques', h, { view: 'commerce' }) : ''; fit(); }).catch(() => {});
-  // Docker (app Mac) : les conteneurs en cours, avec leur projet ; rien si Docker n'est pas là.
-  void docker.status().then(st => { const box = $('[data-hm-docker]', main), h = docker.homeHTML(st); if (box?.isConnected) box.outerHTML = h ? section('Docker', h.body, { meta: h.meta }) : ''; fit(); });
+  // Boutiques Shopify (ventes du jour, commandes à expédier) et conteneurs Docker en cours (app Mac) ; rien sans boutique ni Docker.
+  refill();
 }

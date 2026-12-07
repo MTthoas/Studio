@@ -9,6 +9,8 @@
 @import "./team.css";
 @import "./noteseal.css";
 @import "./news.css";
+@import "./dashboard.css";
+@import "./usagepage.css";
 @import "./pulse.css";
 @import "./activity.css";
 @import "./mobile.css";
@@ -1864,7 +1866,7 @@ a.fx-pr:hover { text-decoration: underline; text-decoration-color: var(--border-
 .pub-type .ag-seg span { font-family: var(--mono); }
 .ag-compose + .ag-zone { margin-top: 16px; }
 .cx-remote { display: flex; align-items: center; gap: 7px; margin-top: 6px; color: var(--text-2); font-size: var(--t-1); }
-.ag-remote { display: flex; align-items: center; gap: 8px; margin: 0 0 12px; padding: 8px 12px; border-radius: 8px; background: color-mix(in srgb, var(--c-blue) 8%, var(--bg)); border: 1px solid color-mix(in srgb, var(--c-blue) 25%, var(--border)); color: var(--text-2); font-size: var(--t-1); }
+.ag-remote { display: flex; flex-wrap: wrap; align-items: center; gap: 2px 6px; margin: 0 0 12px; padding: 8px 12px; border-radius: 8px; background: color-mix(in srgb, var(--c-blue) 8%, var(--bg)); border: 1px solid color-mix(in srgb, var(--c-blue) 25%, var(--border)); color: var(--text-2); font-size: var(--t-1); }
 .ag-remote .ic { width: 14px; height: 14px; color: var(--c-blue); }
 .ag-remote strong { color: var(--text); font-weight: 500; }
 .ag-onmac { font-style: normal; color: var(--text-3); font-size: var(--t-1); }

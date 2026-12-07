@@ -96,6 +96,8 @@ const I: Record<string, string> = {
   inbox: '<path d="M3.5 13.5l3-8.5h11l3 8.5v5.5h-17z"/><path d="M3.5 13.5h5l1 2.5h5l1-2.5h5"/>',
   hourglass: '<path d="M7 3.5h10M7 20.5h10M8.5 3.5v3.5L12 12l3.5-5V3.5M8.5 20.5V17L12 12l3.5 5v3.5"/>',
   trash: '<path d="M4.5 7h15M10 11v6M14 11v6M6.5 7l1 13h9l1-13M9.5 7V4.5h5V7"/>',
+  dash: '<rect x="3.5" y="3.5" width="7" height="9" rx="1.8"/><rect x="13.5" y="3.5" width="7" height="5" rx="1.8"/><rect x="13.5" y="11.5" width="7" height="9" rx="1.8"/><rect x="3.5" y="15.5" width="7" height="5" rx="1.8"/>',
+  chart: '<path d="M4 4v14a2 2 0 002 2h14"/><path d="M8 15.5v-4M12 15.5V8M16 15.5v-6"/>',
   activity: '<path d="M3.5 12.5h3.8l2.4-6.5 4.4 12 2.6-5.5h3.8"/>',
   chat: '<path d="M5 5.5h14a1.5 1.5 0 0 1 1.5 1.5v8.5a1.5 1.5 0 0 1-1.5 1.5h-9l-4.5 3.5V17H5a1.5 1.5 0 0 1-1.5-1.5V7A1.5 1.5 0 0 1 5 5.5z"/>',
   graph: '<circle cx="6" cy="7" r="2.3"/><circle cx="18" cy="9" r="2.3"/><circle cx="11" cy="18" r="2.3"/><path d="M8.3 7.4l7.4 1.2M7 9.1l3 6.8M16.5 10.8l-4 5.4"/>',
@@ -182,6 +184,24 @@ const I: Record<string, string> = {
 // Marque : un cercle vermillon, un signet incliné découpé en creux (reprend l'icône de l'application).
 export const logo = () => `<svg class="logo" viewBox="0 0 20 20" aria-hidden="true"><circle cx="4.2" cy="10" r="2.7" fill="currentColor"/><rect x="10" y="1" width="2.4" height="18" rx="1.2" fill="#F04A23"/></svg>`;
 export const icon = (name: string): string => `<svg class="ic" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">${I[name] || ''}</svg>`;
+/** Icône de la page Agents : une tête d'agent en volume (face éclairée, tranche sombre, visière, reflets, ombre au sol nette),
+ *  en aplats et dégradés courts tirés d'une seule teinte (`--ag-c`, couleur courante par défaut ; tons et survol : css/rail.css,
+ *  préfixe agi-). `key` rend les identifiants de dégradés uniques par emplacement ET stables d'un rendu à l'autre
+ *  (`paintIfChanged` ne redessine pas un rail identique) : une clé par endroit affiché en même temps (« rail », « side »…). */
+export const agentIcon = (key: string): string => {
+  const id = `agi-${key.replace(/[^\w-]/g, '')}`;
+  return `<svg class="ic agi" viewBox="0 0 24 24" aria-hidden="true"><defs>`
+    + `<linearGradient id="${id}-f" x1="0" y1="0" x2="0" y2="1"><stop class="agi-s1" offset="0"/><stop class="agi-s2" offset=".7"/></linearGradient>`
+    + `<linearGradient id="${id}-v" x1="0" y1="0" x2="1" y2="1"><stop class="agi-s3" offset="0"/><stop class="agi-s4" offset="1"/></linearGradient></defs>`
+    + '<ellipse class="agi-floor" cx="12" cy="21.8" rx="6.8" ry="1.15"/><g class="agi-body">'
+    + '<rect class="agi-lo" x="11.25" y="3.4" width="1.5" height="3.6" rx=".75"/><circle class="agi-hi" cx="12" cy="3.1" r="1.75"/><circle class="agi-gloss" cx="11.4" cy="2.55" r=".55"/>'
+    + '<rect class="agi-lo" x="2.3" y="10.4" width="2.7" height="5.2" rx="1.1"/><rect class="agi-lo" x="19" y="10.4" width="2.7" height="5.2" rx="1.1"/>'
+    + '<rect class="agi-lo" x="4" y="7.7" width="16" height="12.3" rx="4"/>'
+    + `<rect x="4" y="6.2" width="16" height="12.3" rx="4" fill="url(#${id}-f)"/><rect class="agi-gloss" x="6.6" y="7.1" width="5.6" height="1" rx=".5"/>`
+    + `<rect x="6.2" y="9.3" width="11.6" height="6.7" rx="3.1" fill="url(#${id}-v)"/>`
+    + '<rect class="agi-eye" x="8.5" y="11" width="2.1" height="3.2" rx="1.05"/><rect class="agi-eye" x="13.4" y="11" width="2.1" height="3.2" rx="1.05"/>'
+    + '<rect class="agi-gloss agi-glint" x="7.7" y="10.05" width="2.6" height=".65" rx=".33"/></g></svg>';
+};
 
 // Raccourcis : 'mod+shift+k' -> ⇧⌘K sur Mac, Ctrl+Shift+K ailleurs.
 export function keys(combo?: string): string {

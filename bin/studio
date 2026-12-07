@@ -5,6 +5,8 @@
 #   studio update          récupère la dernière version de main sur GitHub, reconstruit l'app Mac et la réinstalle
 #   studio update --local  reconstruit depuis les sources telles qu'elles sont, sans rien récupérer
 #   studio version         compare l'app installée, les sources locales et GitHub
+#   studio serveur         service autonome pour un VPS : l'app web et ses agents, sur le tailnet (server/studio-server.ts)
+#   studio serveur code    nouveau code d'appairage (aussi : devices, revoke <id>)
 #   studio help            cette aide
 set -eu
 
@@ -130,8 +132,20 @@ case "${1:-open}" in
   version)
     show_version
     ;;
+  serveur|server)
+    shift
+    cd "$ROOT"
+    # Les commandes d'administration (code, devices, revoke) n'ont pas besoin de l'app construite.
+    case "${1:-}" in
+      code|devices|revoke) ;;
+      *) [ -f dist/index.html ] || { [ -d node_modules ] || npm ci --ignore-scripts; npm run build; } ;;
+    esac
+    node -e 'const [a,b]=process.versions.node.split(".").map(Number);process.exit(a>22||(a===22&&b>=18)?0:1)' 2>/dev/null \
+      || { echo "Node 22.18 ou plus récent est requis (ici : $(node --version 2>/dev/null || echo absent))." >&2; exit 1; }
+    exec node "$ROOT/server/studio-server.ts" "$@"
+    ;;
   help|-h|--help)
-    sed -n '2,8p' "$0" | sed 's/^# \{0,1\}//'
+    sed -n '2,10p' "$0" | sed 's/^# \{0,1\}//'
     ;;
   *)
     echo "Commande inconnue : $1 (voir « studio help »)" >&2

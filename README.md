@@ -123,6 +123,7 @@ studio           # ouvre l'app Mac (la construit et l'installe si elle manque)
 studio web       # version web en local, reconstruite à chaque modification
 studio update    # récupère la dernière version de main sur GitHub, reconstruit l'app Mac et la réinstalle
 studio version   # compare l'app installée, le dossier local et GitHub
+studio serveur   # service autonome sur un serveur Linux : app web et agents, sans Mac (voir « Service autonome »)
 studio help      # aide
 ```
 
@@ -191,7 +192,7 @@ Une note ou une tâche y appartient avec le tag `#projet/studio` — posé par l
 
 **Icône et couleur** : chaque projet a une icône dessinée (vingt-six au choix : code, app, fusée, appareil photo, vidéo, boutique, café, chat…) qui joue un petit geste au survol. Elle est devinée du nom du projet ; un clic sur l'icône, en tête de la page du projet, ouvre le choix de l'icône et de la couleur, écrits dans le bloc (`icône: camera`, `couleur: violet`).
 
-**Projets de réseaux sociaux** (`type: social`, et facultativement `tiktok: @compte`) : choisis « Réseaux sociaux » à la création. Ces projets n'ont ni dépôt ni dossier ; leurs onglets sont **Recos photo**, Salon, Tâches et Notes.
+**Projets de réseaux sociaux** (`type: social`, et facultativement `tiktok: @compte`) : choisis « Réseaux sociaux » à la création. Ces projets n'ont ni dépôt ni dossier ; leurs onglets sont **Recos photo**, Agents, Tâches et Notes.
 
 - **Recos photo** (app Mac pour Claude Code ; Claude, OpenAI ou un modèle local qui lit les images ailleurs) : glisse jusqu'à 8 photos (ou ⌘V), dis pour quoi elles sont, et Praline, la stratège du projet, les classe pour TikTok. Chaque photo est notée de 0 à 100 sur quatre signaux (accroche dans la première seconde, lisibilité en 9:16, sujet clair, originalité), avec ses pièges (texte sous les boutons, sujet trop petit). Pour la photo choisie : un aperçu 9:16 avec les zones que cachent les boutons et la légende de TikTok (un glisser recadre la photo), le texte à l'écran, la légende et 3 à 5 hashtags, le genre de son à choisir, le moment de publication et un plan pour chaque format (vidéo faite des photos, carrousel, photo seule). On lui pose ensuite des questions dans le même fil. L'onglet **Publier** télécharge l'image 9:16 recadrée (texte écrit dessus ou non), copie le plan, ou l'enregistre en note du projet. Les notes sont des estimations relatives aux photos envoyées, jamais des prévisions de vues ; sans statistiques du compte, le moment de publication est un repère général. Rien n'est publié sur TikTok depuis Studio.
 - Les photos sont réduites à 1 280 px avant l'envoi et gardées avec leur séance dans la base locale (chiffrée avec le reste quand le coffre est ouvert). Avec Claude Code, elles partent dans le message lui-même : Claude Code reste sans aucun outil et ne lit aucun fichier.
@@ -213,7 +214,7 @@ Dans l'onglet **Claude Code** d'un projet, tu écris une consigne, Claude Code t
 - **À voix haute** : le bouton micro, à côté de **Lancer** ou de **Envoyer**, dicte la consigne ou la réponse dans le champ (à la suite du texte déjà écrit) ; un second clic termine, tu relis et tu envoies. La transcription est faite sur l'appareil (app Mac ou iPhone).
 - **Notes et tâches** : joins des notes du projet à une consigne (« Joindre des notes » : une fenêtre avec filtre et « Tout cocher »), ou confie directement une note (bouton **Claude Code** de l'éditeur, onglet Notes) ou une tâche (onglet Tâches). Dans l'onglet **Notes** du projet, coche plusieurs notes puis envoie-les d'un clic à Claude Code (une consigne, ou un agent par note) ou à la page Claude, qui ne lit que les notes jointes.
 - **Branche mère et sous-branches** : quand plusieurs agents partent ensemble en mode Modifier (« 3× … », un par note ou un par ligne), Studio crée une **branche mère** et chaque agent travaille sur sa **sous-branche**, partie de la mère. Dans « Copies des agents », le groupe s'affiche ensemble : compare les agents (Revue, VS Code), puis **Fusionner dans la mère** commite le travail retenu et le fusionne dans la mère (en cas de conflit, rien n'est fusionné et les fichiers en cause sont indiqués). On publie ensuite la mère, en une seule PR. Chaque agent sait qu'il travaille en parallèle d'autres sur la même demande.
-- **Plusieurs agents d'un coup** : commence la consigne par **« 3× »** (ou « x3 », « 3 agents : ») pour confier le même travail à 3 agents, aussi depuis la grille du Salon ; ou la liste « Un agent » du formulaire répartit la consigne en **un agent par note** jointe ou **un agent par ligne** ; Studio demande confirmation, puis les lance en parallèle, chacun dans sa copie isolée (huit à la fois au plus). Ce qui n'a pas pu partir reste dans la consigne.
+- **Plusieurs agents d'un coup** : commence la consigne par **« 3× »** (ou « x3 », « 3 agents : ») pour confier le même travail à 3 agents, aussi depuis la grille des Agents ; ou la liste « Un agent » du formulaire répartit la consigne en **un agent par note** jointe ou **un agent par ligne** ; Studio demande confirmation, puis les lance en parallèle, chacun dans sa copie isolée (huit à la fois au plus). Ce qui n'a pas pu partir reste dans la consigne.
 - **Sessions** : toutes les sessions Claude Code du projet, y compris celles lancées hors de Studio, avec leur fil, les fichiers touchés et les tokens ; chacune peut être **reprise**, ou **supprimée** depuis la liste (corbeille de la ligne, ou **Faire le ménage** pour en supprimer plusieurs d'un coup ; les journaux partent dans la corbeille du Mac). Les cartes des agents terminés se retirent d'une croix.
 - **Sous-agents automatiques** : pour une même consigne, Claude Code confie de lui-même des parties du travail à des sous-agents (exploration du code, parties indépendantes, relecture), qui tournent en parallèle et lui rendent un résumé. Le bouton **Sous-agents** de la consigne ouvre le réglage, propre à chaque projet : les couper, laisser Studio **créer les spécialistes utiles selon la consigne** (explorateur pour une demande large, relecteur dès qu'elle a plusieurs parties, testeur, rédacteur, intégrateur ; ils restent dans l'équipe du projet, modifiables), combien tournent ensemble (4 par défaut), leur modèle par défaut, et tes **spécialistes** (nom, rôle, consigne, modèle, lecture seule ou outils de l'agent ; des modèles prêts : explorateur, relecteur, testeur, rédacteur). Un sous-agent a les droits de l'agent, pas plus : même copie, mêmes outils, même bulle ; il ne délègue pas à son tour.
 - **Fils des sous-agents** : les tâches que Claude délègue pendant une conversation apparaissent dans son en-tête. Un clic ouvre le fil du sous-agent (lecture seule), le fil d'Ariane suit (… › conversation › sous-agent), on passe d'un sous-agent à l'autre, et **Épingler** le garde dans la barre latérale, sous sa conversation.
@@ -246,12 +247,12 @@ Si l'agent ne parvient pas à résoudre, la publication s'arrête et te donne la
 
 Ces réglages restent sur le Mac. Un appareil lié ne peut ni les lire ni les modifier, ni demander les commandes ; un agent lancé sur un serveur n'a jamais de commandes.
 
-#### Salon : tous les projets, côte à côte et en grille
+#### Agents : tous les projets, côte à côte et en grille
 
-Il n'y a **qu'un Salon**, pour tous les projets (barre latérale → **Salon**). Un clic sur un projet de la barre latérale ouvre ce même Salon **filtré** sur lui ; l'onglet Salon d'un projet est le même composant, filtré sur ce projet. L'ancien Espace agents n'est plus une vue à part.
+Il n'y a **qu'une page Agents**, pour tous les projets (barre latérale → **Agents**). Un clic sur un projet de la barre latérale ouvre cette même page **filtrée** sur lui ; l'onglet Agents d'un projet est le même composant, filtré sur ce projet. L'ancien Espace agents n'est plus une vue à part.
 
 - **À gauche, la liste** des fils de **tous** les projets, groupés par urgence : **À toi**, **Au travail**, **Prêts à publier**, **Récents**. Chaque fil porte la pastille de couleur de son projet et son nom en sous-ligne. Au-dessus, des puces de filtre : **Tous**, puis un projet chacune (⌥0 à ⌥9) ; le fil choisi est retenu pour chaque filtre.
-- **Le centre a quatre modes**, en haut à droite : **1** un fil (⌘1), **2** deux fils côte à côte (⌘2), **4** grille de quatre (⌘4), **Auto**, qui ouvre d'office les agents qui travaillent. **⇧⌘A** et la palette (« Salon en grille ») ouvrent le Salon en grille de quatre. Chaque vue suit un agent en direct (fil, actions, réponses) et a son propre champ pour lui répondre : ⌘↵ envoie, ⇧⌘↵ interrompt le tour en cours. Une vue vide lance un nouvel agent dans le projet choisi (Modifier ou Analyser) ; un clic sur un fil de la liste l'ouvre dans la vue choisie.
+- **Le centre a quatre modes**, en haut à droite : **1** un fil (⌘1), **2** deux fils côte à côte (⌘2), **4** grille de quatre (⌘4), **Auto**, qui ouvre d'office les agents qui travaillent. **⇧⌘A** et la palette (« Agents en grille ») ouvrent les Agents en grille de quatre. Chaque vue suit un agent en direct (fil, actions, réponses) et a son propre champ pour lui répondre : ⌘↵ envoie, ⇧⌘↵ interrompt le tour en cours. Une vue vide lance un nouvel agent dans le projet choisi (Modifier ou Analyser) ; un clic sur un fil de la liste l'ouvre dans la vue choisie.
 - **Nouveau fil** (⌥N) demande le projet quand le filtre est « Tous » (1 à 9 au clavier, Entrée pour celui par défaut) ; filtré sur un projet, il y crée directement le fil. Une action sur un fil (archiver, renommer, publier…) vaut toujours pour le projet du fil, pas pour le filtre.
 - **Rafraîchissement** : le fil affiché se relit vite ; les autres projets plus lentement (agents ~10 s, conversations ~45 s, copies ~60 s), trois lectures au plus à la fois.
 - **Les sous-agents y travaillent sous tes yeux** : sous l'en-tête d'une vue, la bande **Équipe** liste les sous-agents de la conversation (état, dernière action, fichiers et lignes +/−) ; un clic ouvre un sous-agent dans sa propre vue, en lecture seule, et le mode Auto lui en donne une tant qu'il travaille. Chaque modification de fichier apparaît dans le fil sous forme de diff, au moment où elle est faite.
@@ -261,13 +262,13 @@ Il n'y a **qu'un Salon**, pour tous les projets (barre latérale → **Salon**).
 
 Le mode, le filtre et ce que montre chaque vue sont gardés sur l'appareil.
 
-#### Salon
+#### La page Agents en détail
 
-Le **Salon** est la face d'un projet (app Mac) et occupe tout l'écran : les conversations Claude Code du projet, présentées comme une discussion de groupe plutôt que comme un fil technique. La liste des fils tient lieu de barre latérale, avec le projet en tête (un clic pour en changer) ; il n'y a plus de rangée d'onglets, les autres vues du projet sont sous **Outils** (« … »).
+La page **Agents** est la face d'un projet (app Mac) et occupe tout l'écran : les conversations Claude Code du projet, présentées comme une discussion de groupe plutôt que comme un fil technique. La liste des fils tient lieu de barre latérale, avec le projet en tête (un clic pour en changer) ; il n'y a plus de rangée d'onglets, les autres vues du projet sont sous **Outils** (« … »).
 
 - **Des prénoms** : l'agent principal s'appelle Moka, l'explorateur Filou, le relecteur Réglisse, le testeur Griffe… Chaque message porte son auteur, son rôle, l'heure, et « @Prénom » quand il s'adresse à quelqu'un.
 - **Ce qu'un humain dirait** : qui confie quoi à qui, les comptes rendus (repliés), la question qui t'attend, et à la fin la carte du résultat avec **Publier la PR**. Les outils, fichiers lus et commandes restent derrière **Vue technique**.
-- **Un seul Salon, un filtre par projet** (voir plus haut) ; les agents ne se parlent qu’au sein d’une même consigne : rien ne passe d’un projet à l’autre.
+- **Une seule page Agents, un filtre par projet** (voir plus haut) ; les agents ne se parlent qu’au sein d’une même consigne : rien ne passe d’un projet à l’autre.
 - **Fils par urgence** : ceux qui t'attendent, puis ceux au travail (avec l'action en cours), ceux prêts à publier, les terminés.
 - **Plan de l'équipe** dans le fil : une ligne par sous-agent, ce qu'il fait, ce qui est fini. La colonne Équipe se rouvre d'un clic sur les chats.
 - **Colonne de droite** : trois onglets, **Team** (qui fait quoi), **Code** et **Aperçu**, avec les avatars de l'équipe toujours visibles dans l'en-tête ; la discussion garde toute la largeur et la colonne s'élargit à la poignée. **Aperçu** montre les captures d'écran des agents (← → pour passer de l'une à l'autre) et le site local du projet, sur ordinateur et téléphone à la fois ou à la seule largeur d'un ordinateur, d'une tablette ou d'un téléphone ; il se recharge quand l'équipe du fil termine. **Code** montre une puce par agent (étape, chrono) et, comme les « Files changed » de GitHub, l'arbre des fichiers modifiés (point vert sur ceux en cours d'écriture) et les modifications de la copie en direct : un bloc repliable par fichier, numéros de ligne, ajouts en vert, retraits en rouge. Un clic sur un fichier, ou le bouton d'agrandissement, ouvre la colonne par-dessus la discussion (Échap la referme). L'onglet et la largeur sont retenus.
@@ -291,6 +292,8 @@ Comme les automatisations, la planification tourne tant que l'application est ou
 
 En bas de la barre latérale, une jauge montre en permanence l'usage de l'IA : fenêtre de 5 h et semaine de l'abonnement Claude Code, tokens du mois face au budget pour les clés API Claude et OpenAI, modèle local chargé. Un clic ouvre le détail de toutes les sources. Chaque fournisseur est un « lecteur » de [`src/integrations/quota.ts`](src/integrations/quota.ts) (`register`) : en ajouter un ne demande rien d'autre.
 
+Le rail de gauche compte deux zones de plus : **Tableau de bord** (vue d'ensemble : agents en cours, projets, activité) et **Utilisation** (jetons et appels par modèle et par jour, sur 7, 30 ou 90 jours). La barre du haut, sur toutes les pages, montre la charge CPU et GPU de la machine qui exécute les agents : le Mac, ou le serveur quand l'app passe par le service autonome.
+
 ### Serveurs et pilotage à distance
 
 **Serveur** (VPS, VM) : relie un hôte SSH (alias de `~/.ssh/config` ou `utilisateur@hôte`), l'utilisateur au besoin (champ **Utilisateur**, prioritaire sur le `User` de `~/.ssh/config`) et le dossier du projet sur ce serveur. Studio affiche son état (charge, mémoire, disque, dépôt, Claude Code), ouvre un terminal SSH, et y lance des agents Claude Code avec les mêmes garde-fous. Connexion par clé uniquement (`BatchMode`), au choix :
@@ -309,6 +312,16 @@ Un serveur jamais vu n'est accepté qu'après confirmation de son empreinte, ajo
 Les commandes distantes sont fixes et protégées, et la configuration reste dans l'app Mac.
 
 **À distance** : depuis l'iPhone (ou un autre ordinateur) lié au Mac, tu suis les agents, lances une consigne, reprends ou arrêtes une session — via la liaison chiffrée de bout en bout. Sur le Mac, chaque appareil doit être autorisé (Réglages → Appareils → « Peut piloter Claude Code sur ce Mac ») ; seules ces actions passent, jamais les commandes ni la publication, et chacune est signalée sur le Mac. Studio doit rester ouvert sur le Mac.
+
+#### Service autonome (VPS, sans Mac)
+
+`studio serveur` ([`server/studio-server.ts`](server/studio-server.ts), Node ≥ 22.18, aucune dépendance) sert l'app web depuis un serveur Linux et y lance lui-même les agents Claude Code : ni app ni Mac allumé. Il n'écoute que sur `127.0.0.1` ; on le publie sur son réseau privé avec `tailscale serve --bg 8787` (HTTPS, tailnet seulement, jamais `tailscale funnel`). L'installation complète (compte dédié, unité systemd durcie) est en tête de [`server/studio-server.service`](server/studio-server.service).
+
+- **Appairage** : un navigateur inconnu n'obtient que la page d'appairage. Le code (20 caractères, usage unique, 15 minutes, 5 essais) s'affiche dans le terminal du serveur ou par `studio serveur code`. Le navigateur reçoit un cookie `HttpOnly`, `Secure`, `SameSite=Strict`, dont le serveur ne garde que l'empreinte. `studio serveur devices` liste les appareils, `studio serveur revoke <id>|all` les révoque.
+- **Identité Tailscale** : `STUDIO_USERS=toi@exemple.fr` n'accepte que ces comptes du tailnet (en-tête posé par `tailscale serve`), en plus de l'appairage. `STUDIO_HOSTS` fixe les noms d'hôte acceptés.
+- **Garde-fous** : refus de tourner en root, contrôle de l'hôte et de l'origine sur chaque requête, journal sans consigne ni jeton, état en `700`/`600` dans `~/.studio-server`. Les agents n'ont pas Bash, pas d'outils web sans `--web`, et ne lisent ni l'état du service, ni `~/.ssh`, ni les jetons. Sous Linux il n'y a pas de bulle : le cloisonnement vient du compte dédié et de l'unité systemd.
+- **Dépôts** : chaque projet est cloné (dépôt GitHub de sa pile) ou créé sous `~/studio` (`STUDIO_ROOT`). Réglages : `STUDIO_PORT`, `STUDIO_STATE`, `STUDIO_NAME`, `STUDIO_MAX` (agents simultanés, 4 par défaut).
+- **Limites** : seules les actions d'un appareil lié passent (suivre, lancer, reprendre, arrêter) ; pas encore de publication (commit, PR) ni d'images depuis cette page. Notes et projets vivent dans le navigateur, sur l'origine du serveur : vides à la première visite, à ramener par la synchronisation habituelle (« Synchronisation entre appareils », non essayée depuis cette origine). Tailscale voit les métadonnées de connexion, pas le contenu.
 
 ### Automatisations
 
@@ -439,7 +452,7 @@ src/                               TypeScript strict
   features/         pages et fonctions de l'app
     home.ts           accueil
     chat.ts           page Claude : conversation avec les outils de l'IA, ouverte depuis un projet et bornée à lui
-    workspace.ts      grille d'agents embarquée dans le Salon (côte à côte, grille de quatre, Auto)
+    workspace.ts      grille d'agents embarquée dans la page Agents (côte à côte, grille de quatre, Auto)
     models.ts         Modèles locaux : machines, modèles installés, catalogue (modelcatalog.ts), essai
     commerce/         Boutiques : page.ts (onglet et vue), shop*.ts (Shopify), ads.ts (Meta), marketing*.ts (modèle local), fence.ts (bloc de note)
     social/           projets de réseaux sociaux : recos.ts (onglet Recos photo : classement, aperçu 9:16, légende, image à publier)

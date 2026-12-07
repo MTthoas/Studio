@@ -8,7 +8,7 @@ import * as registry from '../../plugins/registry.ts';
 import * as todo from '../tasks.ts';
 import * as model from './model.ts';
 import { esc, plain } from '../../lib/markdown.ts';
-import { $, icon, menu, modal, need, rel, target, toast, errMsg, confirmBox, hue } from '../../ui/kit.ts';
+import { $, icon, menu, modal, need, rel, target, toast, errMsg, confirmBox, hue, paintIfChanged } from '../../ui/kit.ts';
 import { pickFrom } from './notepick.ts';
 import type { AppShell, Note } from '../../types.ts';
 import type { Project, Repo, Role } from './model.ts';
@@ -192,7 +192,7 @@ const fold = (id: string, title: string, body: string, cls = '', meta = '') => `
 
 /** Sous-menus d'un projet (aussi affichés dans la barre latérale). */
 export const TABS: [string, string, string][] = [
-  ['recos', 'Recos photo', 'camera'], ['salon', 'Salon', 'sparkle'], ['overview', 'Vue d’ensemble', 'home'], ['sessions', 'Claude Code', 'terminal'], ['tasks', 'Tâches', 'check'], ['notes', 'Notes', 'notes'],
+  ['recos', 'Recos photo', 'camera'], ['salon', 'Agents', 'sparkle'], ['overview', 'Vue d’ensemble', 'home'], ['sessions', 'Claude Code', 'terminal'], ['tasks', 'Tâches', 'check'], ['notes', 'Notes', 'notes'],
   ['code', 'Code', 'code'], ['archi', 'Architecture', 'graph'], ['api', 'API', 'plug'], ['data', 'Données', 'database'], ['tests', 'Tests', 'shield'],
   ['site', 'Site', 'link'], ['mobile', 'Mobile', 'phone'], ['docker', 'Docker', 'container'], ['env', 'Environnements', 'gear'],
   ['flux', 'Flux', 'pr'], ['server', 'Serveur', 'server'], ['boutique', 'Boutique', 'shop'],
@@ -439,7 +439,7 @@ function serverBadge(p: Project): string {
 
 function detailHTML(p: Project, tab: string): string {
   return `<div class="pj-head" style="--c:var(--c-${p.hue})"><div class="pj-title"><button type="button" class="pj-icbtn" data-pj="icon" title="Changer la couleur" aria-label="Changer la couleur du projet">${projIcons.tile(p, 'pi-lg')}</button><h1>${esc(p.name)}</h1></div>
-      <div class="pj-bar"><div class="pj-links" data-k="${esc(`${model.formatRepos(p.stack)}|${p.site ?? ''}|${p.linear ?? ''}`)}">${p.stack.map(r => `<a class="lv-chip pj-chip-repo" href="https://github.com/${esc(r.name)}" target="_blank" rel="noopener" title="${esc(`${model.ROLES[r.role].label} · ${r.name}`)}">${model.roleTag(r.role, 'sm')}${esc(r.name.split('/')[1] ?? r.name)}</a>`).join('')}${p.linear ? `<span class="lv-chip">${icon('linear')}${esc(p.linear)}</span>` : ''}${p.site ? `<a class="lv-chip" href="${esc(p.site)}" target="_blank" rel="noopener">${icon('link')}${esc(p.site.replace(/^https:\/\//, ''))}</a>` : ''}<span class="lv-chip">#${esc(p.tag)}</span>${serverBadge(p)}</div><div class="pj-acts">${claudeAvailable() ? `<button class="btn btn-ghost pj-note" data-pj-tab="salon" title="Revenir au Salon du projet">${icon('sparkle')}Salon</button>` : ''}<button class="btn btn-ghost pj-note" data-pj="tabs-more" aria-haspopup="menu" title="Les autres vues du projet">${icon('more')}Outils</button><button class="btn btn-ghost pj-note" data-pj="edit">${icon('notes')}Note du projet</button><button class="btn btn-ghost pj-note" data-pj="claude" title="Conversation bornée à ce projet : Claude ne voit que ses données">${icon('sparkle')}Claude</button></div></div>
+      <div class="pj-bar"><div class="pj-links" data-k="${esc(`${model.formatRepos(p.stack)}|${p.site ?? ''}|${p.linear ?? ''}`)}">${p.stack.map(r => `<a class="lv-chip pj-chip-repo" href="https://github.com/${esc(r.name)}" target="_blank" rel="noopener" title="${esc(`${model.ROLES[r.role].label} · ${r.name}`)}">${model.roleTag(r.role, 'sm')}${esc(r.name.split('/')[1] ?? r.name)}</a>`).join('')}${p.linear ? `<span class="lv-chip">${icon('linear')}${esc(p.linear)}</span>` : ''}${p.site ? `<a class="lv-chip" href="${esc(p.site)}" target="_blank" rel="noopener">${icon('link')}${esc(p.site.replace(/^https:\/\//, ''))}</a>` : ''}<span class="lv-chip">#${esc(p.tag)}</span>${serverBadge(p)}</div><div class="pj-acts">${claudeAvailable() ? `<button class="btn btn-ghost pj-note" data-pj-tab="salon" title="Revenir à la page Agents du projet">${icon('sparkle')}Agents</button>` : ''}<button class="btn btn-ghost pj-note" data-pj="tabs-more" aria-haspopup="menu" title="Les autres vues du projet">${icon('more')}Outils</button><button class="btn btn-ghost pj-note" data-pj="edit">${icon('notes')}Note du projet</button><button class="btn btn-ghost pj-note" data-pj="claude" title="Conversation bornée à ce projet : Claude ne voit que ses données">${icon('sparkle')}Claude</button></div></div>
 </div>
     <div class="pj-body" data-tab="${tab}">${tabBody(p, tab)}</div>`;
 }
@@ -920,10 +920,10 @@ async function folderAct(root: HTMLElement, p: Project, tab: string, act: string
 export function refresh(): void {
   const root = $('#main .pj'); if (!root) return;
   const p = model.byId(app.viewState().project);
-  if (!p) { const l = $('.pj-list', root); if (l) l.innerHTML = listHTML(); return; }
+  if (!p) { const l = $('.pj-list', root); if (l) paintIfChanged(l, listHTML()); return; }
   const tasks = $('.pj-tasklist', root), notes = $('[data-sec="notes"] .pj-sec-body', root);
-  if (tasks) tasks.innerHTML = taskRows(p);
-  if (notes) notes.innerHTML = noteRows(p);
+  if (tasks) paintIfChanged(tasks, taskRows(p));
+  if (notes) paintIfChanged(notes, noteRows(p));
   // Le bloc ```projet a changé (site, dépôts) : on redessine l'en-tête et l'onglet.
   const head = $('.pj-links', root), want = `${model.formatRepos(p.stack)}|${p.site ?? ''}|${p.linear ?? ''}`;
   if (head && head.dataset.k !== want) mount(need('#main'));

@@ -14,18 +14,58 @@ function read(): Month[] {
 const listeners = new Set<() => void>();
 export const onChange = (f: () => void): void => { listeners.add(f); };
 
+// ---------- Historique par jour ----------
+// Mêmes compteurs que par mois, un jour à la fois (AAAA-MM-JJ, heure locale), les plus récents d'abord, 120 jours au plus.
+// Il n'existe que depuis cette version : `since()` dit à partir de quand il est complet (rien n'est reconstitué avant).
+/** Consommation d'un jour, par `fournisseur:modèle`. */
+export interface Day { day: string; byModel: Record<string, Counts> }
+const DAY_KEY = 'carnet.ai.usage.days', SINCE_KEY = 'carnet.ai.usage.since', MAX_DAYS = 120;
+const dayKey = (d = new Date()): string => `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
+function readDays(): Day[] {
+  try { const v = JSON.parse(localStorage.getItem(DAY_KEY) || '[]') as Day[]; return Array.isArray(v) ? v.filter(x => x && typeof x.day === 'string' && x.byModel && typeof x.byModel === 'object') : []; } catch { return []; }
+}
+// Premier lancement de cette version : le compte quotidien commence aujourd'hui.
+try { if (!localStorage.getItem(SINCE_KEY)) localStorage.setItem(SINCE_KEY, dayKey()); } catch { /* stockage indisponible */ }
+
+/** Premier jour (AAAA-MM-JJ) depuis lequel l'historique quotidien est tenu ; avant, seul le total du mois est connu. */
+export function since(): string {
+  let s = '';
+  try { s = localStorage.getItem(SINCE_KEY) ?? ''; } catch { /* stockage indisponible */ }
+  const first = readDays().reduce((a, d) => (!a || d.day < a ? d.day : a), '');
+  return [s, first].filter(Boolean).sort()[0] ?? dayKey();
+}
+/** Les `n` derniers jours, du plus ancien à aujourd'hui, jours vides compris (`byModel` vide). */
+export function days(n: number): Day[] {
+  const by = new Map(readDays().map(d => [d.day, d.byModel])), out: Day[] = [], d = new Date();
+  d.setHours(12, 0, 0, 0); d.setDate(d.getDate() - Math.max(1, Math.floor(n)) + 1);
+  for (let i = 0; i < Math.max(1, Math.floor(n)); i++) { const k = dayKey(d); out.push({ day: k, byModel: by.get(k) ?? {} }); d.setDate(d.getDate() + 1); }
+  return out;
+}
+
+const add = (row: Counts, c: Partial<Counts>): void => {
+  row.input += c.input ?? 0; row.output += c.output ?? 0; row.cacheRead += c.cacheRead ?? 0; row.cacheWrite += c.cacheWrite ?? 0; row.calls += 1;
+};
+
 /** Enregistre la consommation d'une réponse. */
 export function record(provider: string, model: string, c: Partial<Counts>): void {
   const all = read(), m = monthKey();
   let cur = all.find(x => x.month === m);
   if (!cur) { cur = { month: m, byModel: {} }; all.unshift(cur); }
-  const k = `${provider}:${model}`, row = cur.byModel[k] ??= zero();
-  row.input += c.input ?? 0; row.output += c.output ?? 0; row.cacheRead += c.cacheRead ?? 0; row.cacheWrite += c.cacheWrite ?? 0; row.calls += 1;
+  const k = `${provider}:${model}`;
+  add(cur.byModel[k] ??= zero(), c);
   try { localStorage.setItem(KEY, JSON.stringify(all.slice(0, 12))); } catch { /* stockage plein */ }
+  const ds = readDays(), today = dayKey();
+  let day = ds.find(x => x.day === today);
+  if (!day) { day = { day: today, byModel: {} }; ds.unshift(day); }
+  add(day.byModel[k] ??= zero(), c);
+  ds.sort((a, b) => (a.day < b.day ? 1 : a.day > b.day ? -1 : 0));
+  try { localStorage.setItem(DAY_KEY, JSON.stringify(ds.slice(0, MAX_DAYS))); } catch { /* stockage plein */ }
   listeners.forEach(f => f());
 }
 
 const sum = (rows: [string, Counts][]): Counts => rows.reduce((t, [, c]) => ({ input: t.input + c.input, output: t.output + c.output, cacheRead: t.cacheRead + c.cacheRead, cacheWrite: t.cacheWrite + c.cacheWrite, calls: t.calls + c.calls }), zero());
+/** Somme de compteurs (lignes `[clé, compteurs]`, comme `month().rows` ou `Object.entries(day.byModel)`). */
+export const sumCounts = (rows: [string, Counts][]): Counts => sum(rows);
 /** Fournisseurs inclus dans un abonnement (pas de facturation au token) : comptés à part du budget. */
 const SUBSCRIPTION = /^claudecode:/;
 

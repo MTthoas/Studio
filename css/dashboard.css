@@ -1,0 +1,158 @@
+/* ---------- Tableau de bord (features/dashboard.ts) ----------
+   Bento sur douze colonnes, même tuile que les Nouveautés (news.css : filet fin, rayon 14, surface), en plus dense.
+   Aucune couleur en dur : surfaces, textes et filets viennent des variables du thème, les séries de --c-*.
+   Deux colonnes sous 900 px de large (largeur de la page, pas de la fenêtre), une seule sous 640 px. */
+
+.db-page { flex: 1; min-height: 0; overflow: auto; container-type: inline-size; }
+.db-wrap { max-width: 1180px; margin: 0 auto; padding: 22px 24px 40px; }
+.db-head { margin: 0 0 16px; }
+.db-head h1 { margin: 0 0 4px; font-size: var(--t-5); font-weight: 600; letter-spacing: -.015em; line-height: 1.2; }
+.db-head p { margin: 0; max-width: 64ch; color: var(--text-2); font-size: var(--t-2); line-height: 1.5; }
+
+.db-grid { display: grid; grid-template-columns: repeat(12, minmax(0, 1fr)); gap: 10px; }
+.db-tile { grid-column: span var(--w, 12); min-width: 0; display: flex; flex-direction: column; gap: 12px; margin: 0; padding: 16px 18px 18px;
+  border: 1px solid var(--border); border-radius: 14px; background: var(--surface); transition: border-color var(--mo-d2); }
+.db-tile:hover, .db-tile:focus-within { border-color: var(--border-2); }
+
+/* En-tête de tuile : pastille d'icône, titre, précision à droite. */
+.db-hd { display: flex; align-items: center; gap: 10px; min-width: 0; }
+.db-ico { flex: none; display: grid; place-items: center; width: 28px; height: 28px; border: 1px solid var(--border); border-radius: 8px; color: var(--text-2); }
+.db-ico .ic { width: 15px; height: 15px; }
+.db-hd h2 { min-width: 0; margin: 0; overflow: hidden; color: var(--text); font-size: var(--t-2); font-weight: 600; text-overflow: ellipsis; white-space: nowrap; }
+.db-meta { margin-left: auto; color: var(--text-3); font-size: var(--t-1); white-space: nowrap; }
+
+/* Chiffre principal, posé en bas de la tuile ; détail dessous. */
+.db-fig { display: flex; flex-wrap: wrap; align-items: baseline; gap: 4px 8px; margin: auto 0 0; }
+.db-fig > b { font-size: var(--t-6); font-weight: 600; letter-spacing: -.02em; line-height: 1; font-variant-numeric: tabular-nums; }
+.db-fig > span { color: var(--text-2); font-size: var(--t-2); }
+.db-fig > .ch-trend, .db-fig > .db-pill { align-self: center; }
+.db-sub { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 8px; margin: 0; color: var(--text-2); font-size: var(--t-2); line-height: 1.4; }
+.db-sub b { color: var(--text); font-weight: 600; font-variant-numeric: tabular-nums; }
+.db-sub > i { color: var(--text-3); font-style: normal; }
+.db-pill { display: inline-flex; align-items: center; height: 20px; padding: 0 7px; border-radius: 10px; background: var(--btn); color: var(--text-2); font-size: 11px; font-weight: 600; font-variant-numeric: tabular-nums; white-space: nowrap; }
+.db-pill.ok { background: color-mix(in srgb, var(--c-green) 14%, transparent); color: color-mix(in srgb, var(--c-green) 80%, var(--text)); }
+.db-pill.warn { background: color-mix(in srgb, var(--c-amber) 16%, transparent); color: color-mix(in srgb, var(--c-amber) 70%, var(--text)); }
+.db-pill.err { background: color-mix(in srgb, var(--c-red) 14%, transparent); color: color-mix(in srgb, var(--c-red) 75%, var(--text)); }
+
+/* Lien d'une tuile vers la page qui la détaille. */
+.db-link { align-self: flex-start; display: inline-flex; align-items: center; gap: 2px; height: 24px; margin-top: auto; padding: 0 4px 0 0; border: 0; border-radius: var(--r);
+  background: none; color: var(--text-2); font: 500 var(--t-1)/1 var(--font); cursor: pointer; }
+.db-link .ic { width: 14px; height: 14px; transition: translate var(--mo-d2) var(--mo-out); }
+.db-link:hover { color: var(--text); }
+.db-link:hover .ic { translate: 2px 0; }
+.db-sub .db-link { margin-top: 0; }
+
+/* États : vide (une phrase, une action), chargement, erreur. */
+.db-empty { flex: 1; display: flex; flex-direction: column; align-items: flex-start; justify-content: flex-end; gap: 10px; min-height: 84px; }
+.db-empty p { margin: 0; max-width: 46ch; color: var(--text-2); font-size: var(--t-2); line-height: 1.5; text-wrap: pretty; }
+.db-empty .btn { height: 28px; }
+.db-err p { color: var(--text); }
+.db-why { display: block; margin-top: 2px; color: var(--text-3); font-size: var(--t-1); overflow-wrap: anywhere; }
+.db-empty.inline { flex: none; flex-direction: row; flex-wrap: wrap; align-items: center; justify-content: space-between; min-height: 0; padding: 10px 12px; border-radius: 10px; background: var(--surface-2); }
+.db-note { margin: 0; color: var(--text-3); font-size: var(--t-1); line-height: 1.5; }
+.db-loading { flex: 1; display: flex; flex-direction: column; justify-content: flex-end; gap: 10px; }
+.db-loading p { margin: 0; color: var(--text-3); font-size: var(--t-1); }
+.db-skel { display: block; height: 40px; border-radius: 8px; background: linear-gradient(90deg, var(--active), var(--hover), var(--active)); background-size: 200% 100%; opacity: .6; animation: skel 1.4s ease-in-out infinite; }
+.db-skel.tall { height: 190px; }
+.toolbar [data-db-go="refresh"][aria-busy] .ic { animation: spin .9s linear infinite; }
+
+/* Aujourd'hui : les tâches qui pressent. */
+.db-tasks { display: flex; flex-direction: column; margin: 0; padding: 0; list-style: none; }
+.db-tasks li { display: flex; align-items: baseline; gap: 8px; min-width: 0; padding: 6px 0; border-top: 1px solid var(--border); font-size: var(--t-2); }
+.db-due { flex: none; color: var(--text-3); font-size: var(--t-1); font-variant-numeric: tabular-nums; }
+.db-due.late { color: var(--danger); }
+.db-task { min-width: 0; overflow: hidden; color: var(--text); text-overflow: ellipsis; white-space: nowrap; }
+
+/* Budget : jauge en arc, deux chiffres, limites de l'abonnement. */
+.db-gauge { display: grid; place-items: center; }
+.db-kv { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; margin: 0; }
+.db-kv div { min-width: 0; padding: 8px 10px; border-radius: 10px; background: var(--surface-2); }
+.db-kv dt { color: var(--text-3); font-size: var(--t-1); }
+.db-kv dd { margin: 2px 0 0; font-size: var(--t-3); font-weight: 600; font-variant-numeric: tabular-nums; }
+.db-quota { display: flex; flex-direction: column; gap: 8px; margin: 0; padding: 0; list-style: none; }
+.db-quota li { display: grid; grid-template-columns: minmax(0, 1fr) 72px 40px; align-items: center; gap: 8px; color: var(--text-2); font-size: var(--t-1); }
+.db-quota li > span:first-child { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.db-quota b { color: var(--text); font-weight: 600; text-align: right; font-variant-numeric: tabular-nums; }
+.db-bar { display: block; height: 6px; overflow: hidden; border-radius: 3px; background: var(--active); }
+.db-bar i { display: block; height: 100%; border-radius: 3px; background: var(--c); }
+
+/* Part des tokens : anneau, légende avec mini-barres. */
+.db-share { flex: 1; display: flex; flex-wrap: wrap; align-items: center; gap: 20px; }
+.db-ring { flex: none; width: 164px; }
+.db-legend { flex: 1 1 200px; min-width: 0; display: flex; flex-direction: column; gap: 10px; margin: 0; padding: 0; list-style: none; }
+.db-legend li { display: grid; grid-template-columns: 10px minmax(0, 1fr) auto; grid-template-areas: "k n p" ". b b"; align-items: center; gap: 4px 8px; font-size: var(--t-2); }
+.db-key { grid-area: k; width: 8px; height: 8px; border-radius: 2px; background: var(--c); }
+.db-name { grid-area: n; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.db-legend b { grid-area: p; color: var(--text-2); font-weight: 600; font-variant-numeric: tabular-nums; }
+.db-legend .db-bar { grid-area: b; height: 4px; }
+
+/* ---------- Graphiques ajoutés à ui/chart.ts : courbes, anneau, jauge en arc, barres horizontales ----------
+   Ils suivent la section « Graphiques » d'app.css (.ch, .ch-grid, .ch-max, .ch-ticks, .ch-tip). À y déplacer
+   si une autre page s'en sert. */
+.ch-lines { display: flex; flex-direction: column; }
+.ch-lplot { position: relative; height: 190px; padding-top: 18px; border-bottom: 1px solid var(--border-2); }
+.ch-lplot .ch-max { top: 0; right: auto; left: 0; line-height: 14px; }
+.ch-lbox { position: absolute; inset: 18px 0 0; }
+.ch-lbox svg { position: absolute; inset: 0; width: 100%; height: 100%; overflow: visible; }
+.ch-lbox path { fill: none; stroke-width: 2; stroke-linecap: round; stroke-linejoin: round; }
+.ch-dot { position: absolute; width: 8px; height: 8px; margin: -4px 0 0 -4px; border-radius: 50%; background: var(--c); box-shadow: 0 0 0 2px var(--surface); pointer-events: none; }
+.ch-hit { position: absolute; top: 0; bottom: 0; cursor: default; }
+.ch-hit::after { content: ""; position: absolute; top: 0; bottom: 0; left: var(--x); width: 1px; background: var(--border-2); opacity: 0; transition: opacity var(--mo-d1); }
+.ch-hit:hover::after { opacity: 1; }
+.ch-legend { display: flex; flex-wrap: wrap; gap: 6px 16px; margin: 12px 0 0; padding: 0; color: var(--text-2); font-size: var(--t-1); list-style: none; }
+.ch-legend li { display: inline-flex; align-items: center; gap: 6px; min-width: 0; }
+.ch-legend span { max-width: 22ch; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.ch-legend b { color: var(--text); font-weight: 600; font-variant-numeric: tabular-nums; }
+.ch-key { flex: none; width: 12px; height: 3px; border-radius: 2px; background: var(--c); }
+.ch-key.dash { background: linear-gradient(90deg, var(--c) 0 4px, transparent 4px 8px, var(--c) 8px); }
+
+.ch-ring { position: relative; width: 100%; aspect-ratio: 1; }
+.ch-ring svg { display: block; width: 100%; height: 100%; }
+.ch-ring circle { fill: none; stroke-width: 4.4; }
+.ch-track { stroke: var(--active); }
+.ch-seg { cursor: default; transition: stroke-width var(--mo-d2) var(--mo-out); }
+.ch-seg:hover { stroke-width: 5.6; }
+.ch-mid { position: absolute; inset: 0; display: flex; flex-direction: column; align-items: center; justify-content: center; text-align: center; pointer-events: none; }
+.ch-mid b { font-size: var(--t-5); font-weight: 600; letter-spacing: -.02em; line-height: 1.1; font-variant-numeric: tabular-nums; }
+.ch-mid span { max-width: 14ch; color: var(--text-3); font-size: var(--t-1); line-height: 1.3; }
+
+.ch-arc { position: relative; width: min(100%, 230px); }
+.ch-arc svg { display: block; width: 100%; height: auto; }
+.ch-arc line { stroke: var(--active); stroke-width: 4; stroke-linecap: round; }
+.ch-arc line.on { stroke: var(--c); }
+.ch-arc .ch-mid { inset: 40% 0 12%; }
+
+.ch-hbars { display: flex; flex-direction: column; gap: 10px; }
+.ch-hrow { display: grid; grid-template-columns: minmax(0, 9em) minmax(0, 1fr) auto; align-items: center; gap: 10px; font-size: var(--t-2); cursor: default; }
+.ch-hl { overflow: hidden; color: var(--text-2); text-overflow: ellipsis; white-space: nowrap; }
+.ch-ht { height: 10px; overflow: hidden; border-radius: 5px; background: var(--active); }
+.ch-ht i { display: block; height: 100%; border-radius: 5px; background: var(--c); opacity: .9; transition: opacity var(--mo-d1); }
+.ch-hrow:hover .ch-ht i { opacity: 1; }
+.ch-hrow:hover .ch-hl { color: var(--text); }
+.ch-hv { min-width: 4.5ch; font-weight: 600; text-align: right; font-variant-numeric: tabular-nums; }
+
+/* ---------- Largeurs ---------- */
+@container (max-width: 900px) {
+  .db-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); grid-auto-flow: dense; }
+  .db-tile { grid-column: span 1; }
+  .db-tile.wide { grid-column: span 2; }
+}
+@container (max-width: 640px) {
+  .db-wrap { padding: 16px 12px 32px; }
+  .db-grid { grid-template-columns: minmax(0, 1fr); }
+  .db-tile, .db-tile.wide { grid-column: auto; padding: 14px 14px 16px; }
+  .db-fig > b { font-size: var(--t-5); }
+  .ch-lplot { height: 150px; }
+  .db-skel.tall { height: 150px; }
+  .db-share { justify-content: center; }
+  .db-ring { width: 136px; }
+  .ch-hrow { grid-template-columns: minmax(0, 7em) minmax(0, 1fr) auto; gap: 8px; }
+}
+
+/* ---------- Mouvement réduit ---------- */
+@media (prefers-reduced-motion: reduce) {
+  .db-skel, .toolbar [data-db-go="refresh"][aria-busy] .ic { animation: none; }
+  .db-tile, .db-link .ic, .ch-seg, .ch-hit::after, .ch-ht i { transition: none; }
+}
+:root[data-motion="off"] .db-skel, :root[data-motion="off"] .toolbar [data-db-go="refresh"][aria-busy] .ic { animation: none; }
+:root[data-motion="off"] .db-tile, :root[data-motion="off"] .db-link .ic, :root[data-motion="off"] .ch-seg, :root[data-motion="off"] .ch-hit::after, :root[data-motion="off"] .ch-ht i { transition: none; }

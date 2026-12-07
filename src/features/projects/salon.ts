@@ -405,6 +405,7 @@ function focus(): void {
 }
 /** Ouvre un fil (`id` vide = nouvelle consigne) de son projet : le projet du fil devient actif, quel que soit le filtre. */
 function select(pid: string, id: string): void {
+  root?.classList.remove('sl-threads');
   choose(pid, id);
   if (S.pid !== pid) activate(pid);
   paint(); fetchThread(pid, id); void refresh();
@@ -1293,7 +1294,7 @@ function closeProf(): void {
   root?.querySelectorAll('.sl-mem.cur').forEach(x => x.classList.remove('cur'));
 }
 const SUGGEST: [string, string, 'edit' | 'read'][] = [['Corriger un bug', 'Corrige ce bug : ', 'edit'], ['Ajouter une fonction', 'Ajoute ', 'edit'], ['Relire le travail récent', 'Relis les derniers changements et signale ce qui cloche.', 'read'], ['M’expliquer le code', 'Explique-moi comment fonctionne ', 'read']];
-const emptyHTML = (name: string, first: boolean): string => `<div class="sl-empty">${avatar({ ...persona('principal'), name: alias('Moka'), look: 'Moka', id: '', base: 'Moka' }, true, 'idle', true)}<h3>${first ? `Un salon pour ${esc(name)}` : 'Nouveau fil'}</h3><p>Dis ce que tu veux faire : ${esc(alias('Moka'))} prend la consigne, répartit le travail et te prévient quand c’est prêt.</p><div class="sl-sugg">${SUGGEST.map(([l, t, m]) => `<button type="button" class="sl-chip" data-sl="suggest" data-text="${esc(t)}" data-mode="${m}">${esc(l)}</button>`).join('')}</div><p class="sl-faint">Les fils de ${esc(name)} restent ici : rien ne se mélange avec les autres projets.</p></div>`;
+const emptyHTML = (name: string, first: boolean): string => `<div class="sl-empty">${avatar({ ...persona('principal'), name: alias('Moka'), look: 'Moka', id: '', base: 'Moka' }, true, 'idle', true)}<h3>${first ? `Des agents pour ${esc(name)}` : 'Nouveau fil'}</h3><p>Dis ce que tu veux faire : <span>${esc(alias('Moka'))}</span> prend la consigne, répartit le travail et te prévient quand c’est prêt.</p><div class="sl-sugg">${SUGGEST.map(([l, t, m]) => `<button type="button" class="sl-chip" data-sl="suggest" data-text="${esc(t)}" data-mode="${m}">${esc(l)}</button>`).join('')}</div><p class="sl-faint">Les fils de ${esc(name)} restent ici : rien ne se mélange avec les autres projets.</p></div>`;
 
 // ---------- Rendu ----------
 /** Mouvement coupé (réglage de l'app ou du système) : défilement direct. */
@@ -1650,11 +1651,13 @@ function bind(r: HTMLElement): void {
         ta.value = q + ta.value.replace(/^(> .*\n\n)+/, ''); grow(ta); ta.focus(); ta.setSelectionRange(ta.value.length, ta.value.length); drafts.set(shown, ta.value); ready(); showAuto(); return;
       }
       // Garder en note : une note du projet (son tag), ouverte d'un clic depuis le message de confirmation.
-      const title = oneLine(text.split('\n')[0] ?? '', 60) || 'Note du Salon', tag = p.tag;
+      const title = oneLine(text.split('\n')[0] ?? '', 60) || 'Note des agents', tag = p.tag;
       void store.createNote({ title, body: `${text}\n\n#${tag}` }).then(n => toast(`Gardé en note dans ${p?.name ?? 'le projet'}`, { label: 'Ouvrir', run: () => openNote(n.id) }), () => toast('Note impossible à créer.'));
       return;
     }
     if (act === 'rename') { const base = t.dataset.base ?? ''; closeProf(); if (base) renameAgent(base); return; }
+    // Téléphone : la liste des fils prend la place de la conversation (voir .sl-threads dans salon.css).
+    if (act === 'threads') { r.classList.add('sl-threads'); return; }
     if (act === 'down') { const f = need('[data-sl-feed]', r); f.scrollTo({ top: f.scrollHeight, behavior: calm() ? 'auto' : 'smooth' }); t.hidden = true; return; }
     if (act === 'mention') {
       const ta = need<HTMLTextAreaElement>('.sl-comp textarea', r), at = `@${t.dataset.name ?? ''} `;
@@ -1796,12 +1799,15 @@ export function init(open: (pid: string, tab: string) => Promise<void>): void { 
 /** Ouvre le fil `session` du projet `pid` dans le Salon : le choisit (retenu dans `studio.salon.chosen`), puis ouvre l'onglet salon. */
 /** Fil choisi dans le Salon du projet (barre latérale). */
 export const chosenThread = (pid: string): string => chosen.get(pid) ?? '';
+/** Un fil précis vient d'être demandé : le prochain montage l'affiche au lieu de la liste (téléphone). */
+let asked = false;
 export function openThread(pid: string, session: string): void {
+  asked = true; root?.classList.remove('sl-threads');
   if (scope && scope !== pid) { scope = pid; keepScope(); }
   choose(pid, session);
   if (mode !== '1') setMode('1', false);
   if (root?.isConnected && p?.id === pid) { paint(); fetchThread(pid, session); void refresh(); } // Salon déjà à l'écran : il suit tout de suite
-  void go(pid, 'salon');
+  void Promise.resolve(go(pid, 'salon')).then(() => { asked = false; root?.classList.remove('sl-threads'); });
 }
 
 // ---------- Depuis le tiroir de terminaux ----------
@@ -1822,8 +1828,11 @@ export async function prefill(pid: string, thread: string, text: string): Promis
   else { if (ta && shown) drafts.set(shown, ta.value); drafts.set(key, join(drafts.get(key))); }
   if (scope && scope !== pid) { scope = pid; keepScope(); }
   choose(pid, thread);
+  asked = true;
   await go(pid, 'salon');
+  asked = false;
   if (!root?.isConnected || p?.id !== pid) return;
+  root.classList.remove('sl-threads');
   paint();
   const box = root.querySelector<HTMLTextAreaElement>('.sl-comp textarea'); if (!box) return;
   grow(box); box.focus(); box.setSelectionRange(box.value.length, box.value.length); box.scrollTop = box.scrollHeight; ready(); showAuto();
@@ -1891,11 +1900,11 @@ export function mount(box: HTMLElement, proj: Project, o: { openTech: (session: 
   // Serveurs du projet : lus une fois par montage (sur ce Mac), pour proposer « Où travailler » à un nouveau fil.
   if (bridge.local() && !infra.knownServers(proj.id).length) void infra.list(proj).then(() => { if (root === box && box.isConnected) paint(); }).catch(() => undefined);
   box.innerHTML = `<aside class="sl-side" aria-label="Fils du projet"><div class="sl-side-h"><button type="button" class="sl-proj" data-pj="proj-menu" data-sl-projbtn aria-haspopup="menu" title="Changer de projet">${projIcons.tile(proj)}<span>${esc(proj.name)}</span>${icon('chevron')}</button><span class="sl-n" data-sl-n title="Fils"></span></div><button type="button" class="sl-add" data-sl="new" title="Nouveau fil (⌥N)"><i aria-hidden="true">${icon('plus')}</i><span>Nouveau fil</span></button><label class="sl-q">${icon('search')}<input type="search" data-sl-q placeholder="Chercher un fil…" aria-label="Chercher un fil" value="${esc(query)}"><kbd aria-hidden="true">/</kbd></label><div class="sl-filt" data-sl-filt role="toolbar" aria-label="Filtrer les fils"></div><div class="sl-list" data-sl-list></div><details class="sl-side-x" data-sl-x hidden><summary title="Ranger les fils, VPS, consommation du fil">${icon('more')}<span>Plus</span></summary><div class="sl-side-tools" data-sl-tools></div><button type="button" class="sl-vps" data-sl="vps" data-sl-vps hidden></button><div class="sl-side-cons" data-sl-cons></div></details></aside>
-    <section class="sl-center"><header class="sl-top">${o.bar ?? ''}<button type="button" class="sl-proj sl-proj-mini" data-pj="proj-menu" data-sl-projbtn aria-haspopup="menu" title="Changer de projet" aria-label="Changer de projet">${projIcons.tile(proj)}</button><div class="sl-head" data-sl-head></div><div class="sl-modes" data-sl-modes></div></header><i class="sl-live" data-sl-live aria-hidden="true"></i><div class="sl-feed" data-sl-feed role="log" aria-live="polite" aria-label="Discussion"></div><button type="button" class="sl-down" data-sl="down" data-sl-down hidden>Nouveaux messages ${icon('chevron')}</button>
+    <section class="sl-center"><header class="sl-top">${o.bar ?? ''}<button type="button" class="icon-btn sl-back" data-sl="threads" title="Fils" aria-label="Fils">${icon('back')}</button><button type="button" class="sl-proj sl-proj-mini" data-pj="proj-menu" data-sl-projbtn aria-haspopup="menu" title="Changer de projet" aria-label="Changer de projet">${projIcons.tile(proj)}</button><div class="sl-head" data-sl-head></div><div class="sl-modes" data-sl-modes></div></header><i class="sl-live" data-sl-live aria-hidden="true"></i><div class="sl-feed" data-sl-feed role="log" aria-live="polite" aria-label="Discussion"></div><button type="button" class="sl-down" data-sl="down" data-sl-down hidden>Nouveaux messages ${icon('chevron')}</button>
       <form class="sl-comp" autocomplete="off"><div class="sl-drop" aria-hidden="true">${icon('upload')}<span>Dépose tes images ici</span></div><textarea rows="1" aria-label="Ton message" placeholder="Dis à l’équipe ce que tu veux faire…"></textarea>${attach.stripHTML()}
         <div class="sl-comp-row"><label class="sl-mode" data-sl-mode hidden><select name="mode" aria-label="Mode"><option value="edit">Modifier</option><option value="read">Analyser</option></select></label><select name="machine" class="sl-machine" aria-label="Où travailler" title="Où l’équipe travaille : sur ce Mac, ou sur un serveur du projet, dans une copie isolée du dépôt distant" hidden></select><select name="model" aria-label="Modèle" title="Modèle de l’agent principal. Auto : le plus économe qui suffit au message">${models(tuneFor('').model)}</select><select name="effort" aria-label="Niveau d’effort" title="Plus l’effort est élevé, plus l’agent réfléchit, et plus il consomme">${EFFORTS.map(([v, l]) => `<option value="${v}">${esc(l)}</option>`).join('')}</select><button type="button" class="sl-auto" data-sl="routes" data-sl-auto hidden></button><span class="sl-hint" data-sl-hint></span><span class="sl-keys" aria-hidden="true"><span><kbd>↵</kbd> <span>envoyer</span></span><span><kbd>@</kbd> <span>agent</span></span><span><kbd>[[</kbd> <span>note</span></span><span><kbd>/</kbd> <span>commande</span></span></span>${attach.buttonHTML()}<button type="button" class="btn sl-force" data-sl="force" data-sl-force hidden title="Le portier remet ton message à l’agent pendant son tour, sans le couper (⇧⌘↵)">${icon('bolt')}<span>Forcer</span></button><button type="submit" class="btn btn-primary sl-send" data-sl-send><svg class="ic" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 19V5M6 11l6-6 6 6"/></svg><span>Envoyer</span></button></div></form><p class="sl-codex" data-sl-codex hidden>${icon('terminal')}<span>Conversation Codex : reprends-la dans le Terminal ou dans l’app Codex.</span></p></section>
     <aside class="sl-now" data-sl-now aria-label="En ce moment"><div class="sl-colgrip" data-sl-colgrip role="separator" aria-orientation="vertical" aria-label="Largeur de la colonne" title="Glisser pour régler la largeur · double-clic : par défaut" tabindex="0"></div><nav class="sl-ctabs" data-sl-ctabs></nav><div class="sl-ccol" data-sl-ccol><div class="sl-office" data-sl-office hidden></div><div class="sl-cteam" data-sl-team></div></div><div class="sl-design" data-sl-design hidden></div><div class="sl-mon" data-sl-mon hidden></div></aside><div class="sl-prof" data-sl-prof role="dialog" aria-label="Fiche de l’agent" hidden></div>
-    <section class="sl-grid" data-sl-grid><header class="sl-top">${o.bar ?? ''}<div class="sl-head"><b>Salon</b></div><div class="sl-modes" data-sl-modes></div></header><div class="sl-gridbox" data-sl-gridbox></div></section>`;
+    <section class="sl-grid" data-sl-grid><header class="sl-top">${o.bar ?? ''}<div class="sl-head"><b>Agents</b></div><div class="sl-modes" data-sl-modes></div></header><div class="sl-gridbox" data-sl-gridbox></div></section>`;
   box.classList.add('sl-box', 'sl-solo');
   sizes(box);
   // Colonne Équipe masquée tant qu'on ne l'a pas demandée (28 nov. 2026) : le plan de l'équipe est dans le fil. '' = ancien « affichée ».
@@ -1903,6 +1912,9 @@ export function mount(box: HTMLElement, proj: Project, o: { openTech: (session: 
   gridKey = ''; box.classList.toggle('sl-now-off', off); box.classList.remove('sl-now-open'); prof = ''; profAt = null;
   if (!box.dataset.slBound) {
     box.dataset.slBound = '1'; bind(box);
+    // Téléphone : on arrive sur la liste des fils, sauf si un fil précis vient d'être demandé (openThread).
+    if (!asked && matchMedia('(max-width: 719px)').matches) box.classList.add('sl-threads');
+    asked = false;
     box.addEventListener('toggle', e => { const el = e.target; if (el instanceof HTMLDetailsElement && el.matches('[data-sl-use]')) useOpen = el.open; }, true);
   }
   pub.onChange(() => { if (root?.isConnected) paint(); }, () => p ? loadTrees(p.id) : Promise.resolve());
