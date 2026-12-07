@@ -1034,3 +1034,31 @@ button.sl-auto:active { scale: var(--mo-press); }
 .sv-vpsm .sv-form { max-width: none; }
 .sv-vpsm .sv-intro { padding-top: 4px; }
 .sv-vps-def { margin: 4px 0 12px; }
+
+/* Message vocal (voice.dictate) : micro juste avant les images ; il pulse tant qu'il écoute, retoucher envoie. */
+.sl-comp-row .vc-mic { margin-left: auto; flex: none; width: 32px; height: 32px; border-radius: 8px; color: var(--text-3); }
+.sl-comp-row .vc-mic ~ .at-add { margin-left: 0; }
+.sl-comp:has(.vc-mic.live) { border-color: var(--accent); box-shadow: 0 0 0 3px var(--accent-soft); }
+/* Téléphone tactile (iPhone) : cibles d'au moins 40 px, champ à 16 px (Safari ne zoome plus au focus). */
+@media (max-width: 719px) and (pointer: coarse) {
+  .sl-top { min-height: 52px; gap: 2px; }
+  .sl-top .icon-btn, .sl-top .sl-proj-mini { width: 40px; height: 40px; }
+  .sl-top .icon-btn .ic { width: 20px; height: 20px; }
+  .sl-comp { margin: 0 8px 8px; padding: 10px 10px 8px 14px; border-radius: 18px; }
+  .sl-comp textarea { font-size: 16px; min-height: 26px; }
+  .sl-comp-row { gap: 4px; }
+  .sl-comp-row > select { height: 32px; font-size: var(--t-2); }
+  .sl-comp-row .vc-mic, .sl-comp-row .at-add { width: 44px; height: 44px; border-radius: 12px; }
+  .sl-comp-row .vc-mic .ic, .sl-comp-row .at-add .ic { width: 22px; height: 22px; }
+  .sl-comp-row .vc-mic { color: var(--text-2); }
+  .sl-comp-row .btn { height: 44px; border-radius: 12px; }
+  /* Envoyer et Forcer en icônes (libellé gardé pour les lecteurs d'écran) : toute l'action tient sur une ligne. */
+  .sl-send, .sl-force { width: 44px; padding: 0; justify-content: center; }
+  .sl-send > span, .sl-force > span { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
+  .sl-send .ic, .sl-force .ic { width: 20px; height: 20px; }
+  .sl-comp-row > select { flex: 1 1 0; min-width: 0; max-width: 128px; field-sizing: fixed; text-overflow: ellipsis; }
+  .sl-keys { display: none; }
+  .sl-hint:not(:empty) { order: -1; flex-basis: 100%; }
+  .sl-add { min-height: 44px; }
+  .sl-row { min-height: 48px; }
+}

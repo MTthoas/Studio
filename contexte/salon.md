@@ -32,6 +32,8 @@ Lignes ≤ 300 car., mots-clés en tête. Champ, routage, fils, cache, bulles : 
 - Pièges : L cycle 1/2/3/4/6/8 sans resynchroniser les boutons de mode ; une vue sauvegardée `workspace` retombe sur l'accueil (`start`) ; `news.ts` pointe encore `{type:'workspace'}` (lien mort) ; `workspace.css` garde des règles `.aw-side`/`.mini` sans HTML.
 - Barre latérale : l'utilisateur « déteste » le trait d'accent à gauche d'une ligne choisie (`inset 2px 0 0`) : fond plein `--active`, partout dans l'app.
 - Mobile ≤ 719 px, Salon plein écran (`.pj-lounge`) : liste OU conversation, classe `sl-threads` sur `.sl-box` (posée au 1er montage sauf fil demandé : `asked` dans `openThread`/`prefill`), retour par `.sl-back` ; grille `sl-multi` exclue. Hors `.pj-lounge` : `.sl-side` max-height 60dvh, liste min 140px. Captures : la vue s'appelle `projets` (pas `projects`) ; pont multi-projets = copie de `scripts/shot-pont.js` hors dépôt.
+- Message vocal, téléphone : micro `voice.micHTML` dans `.sl-comp-row` ; `dictate(…, onDone)` envoie à la 2e touche. Sous 720 px + `pointer: coarse` : cibles 40-44 px, Envoyer/Forcer en icônes, menus `flex: 1 1 0` (sinon Envoyer passe à la ligne), jetons `--t-*` +1 px (app.css). `.fab-mic` masqué si `.sl-box`.
+- Captures iPhone : `shot.ts --mobile --size 393x852` (tactile, ×3). Piège : Chromium a `SpeechRecognition` sans préfixe, un faux doit remplacer les deux noms.
 
 ## Colonne de droite et onglets
 - Bouton « Équipe » : au large masque la colonne (`sl-now-off`, retenu), à l'étroit l'ouvre par-dessus (`sl-now-open`).

@@ -275,7 +275,17 @@ async function pickZone(k: Zone): Promise<void> {
   if (ZONES[k].side && !ui.side && matchMedia('(max-width: 900px)').matches) toggleSidebar(); // tiroir : setView l'a fermé, on veut voir la zone
 }
 
+// Barre d'onglets du téléphone (≤ 640 px) : les cinq entrées du quotidien à portée de pouce, au lieu du tiroir seul.
+const TABS: [string, string, string][] = [['home', 'home', 'Accueil'], ['all', 'notes', 'Notes'], ['tasks', 'check', 'Tâches'], ['agents', 'bot', 'Agents'], ['menu', 'sidebar', 'Menu']];
+const tabbarHTML = () => `<nav class="tabbar" aria-label="Navigation">${TABS.map(([k, ic, label]) => `<button type="button" data-tab="${k}"${k === 'menu' ? ' data-act="sidebar"' : k === 'agents' ? '' : ` data-view="${k}"`}>${icon(ic)}<span>${label}</span></button>`).join('')}</nav>`;
+function syncTabbar() {
+  const v = ui.view, z = zoneOf(v.type);
+  const on: Record<string, boolean> = { home: v.type === 'home', all: z === 'write' && v.type !== 'today', tasks: v.type === 'tasks', agents: v.type === 'projets', menu: ui.side };
+  for (const b of document.querySelectorAll<HTMLElement>('.tabbar [data-tab]')) { const sel = !!on[b.dataset.tab ?? '']; b.classList.toggle('sel', sel); if (sel) b.setAttribute('aria-current', 'page'); else b.removeAttribute('aria-current'); }
+}
+
 function renderSidebar() {
+  syncTabbar();
   const idx = store.index(), v = ui.view;
   const count: Record<string, number> = { planner: planner.pending(), tasks: todo.openCount(), linear: notifs.unreadCount(), github: github.unseenCount(), ephemeral: idx.live.filter(n => n.expiresAt).length, news: news.pending() };
   // Une note de l'arborescence ouverte prend la surbrillance : la vue de liste (« Notes ») ne la partage pas.
@@ -692,7 +702,7 @@ function setFocus(on: boolean) {
 
 /** « Demander à l'IA » : le panneau de la note quand une note est ouverte à l'écran, la fenêtre générale sinon. */
 function askAI(): void { if (ed && noteai.eligible(ed.note) && $('.nai')) noteai.open(); else hub.askAI(); }
-function toggleSidebar() { ui.side = !ui.side; saveUI(); document.body.classList.toggle('no-side', !ui.side); document.body.classList.toggle('side-open', ui.side); }
+function toggleSidebar() { ui.side = !ui.side; saveUI(); document.body.classList.toggle('no-side', !ui.side); document.body.classList.toggle('side-open', ui.side); syncTabbar(); }
 
 
 /** Polices proposées pour les notes (réglage d'appareil `studio.noteFont`, appliqué par `--note-font` sur `.note`). */
@@ -1420,6 +1430,7 @@ async function onClick(e: MouseEvent): Promise<void> {
   if ((x = t.closest('#sidebar [data-side-more]'))) { const row = x.closest<HTMLElement>('[data-pj-open]'); if (row) sideRowMenu(row, x); return; }
   if ((x = t.closest('[data-pj-open], [data-project-open]')) && !t.closest('.pj')) { await openSideRow(x.dataset); return; }
   if ((x = t.closest('[data-chat]'))) { await setView(x.dataset.chat ? { type: 'claude', chat: x.dataset.chat } : { type: 'claude' }); return; }
+  if ((x = t.closest('.tabbar [data-tab="agents"]'))) { const pid = projectsPage.claudeAvailable() ? (projectsModel.byId(salonLast)?.id ?? projectsModel.projects()[0]?.id) : undefined; if (pid) await openSideRow({ pjOpen: pid, pjTab: 'salon', salonAll: '1' }); else await setView({ type: 'projets' }); return; }
   if ((x = t.closest('[data-view]'))) { await setView({ type: x.dataset.view ?? 'home' }); return; }
   if ((x = t.closest('[data-open-note]')) && store.get(x.dataset.openNote)) { await openNote(x.dataset.openNote ?? ''); return; }
   if ((x = t.closest('[data-tag]'))) { e.preventDefault(); await setView({ type: 'tag', tag: x.dataset.tag ?? '' }); return; }
@@ -1637,6 +1648,7 @@ async function start() {
   // Notes et tâches envoyées par les agents Claude Code à leur projet (app Mac) : créées ici, à leur arrivée.
   agentItems.init(shared);
   agentGuard.init();
+  document.body.insertAdjacentHTML('beforeend', tabbarHTML()); syncTabbar();
   if (voice.available()) document.body.insertAdjacentHTML('beforeend', `<button class="fab-mic" data-act="voice" aria-label="Note vocale">${icon('mic')}</button>`);
   for (const g of gone.filter(g => g.expired)) toast(`« ${g.title.trim() || 'Sans titre'} » s’est autodétruite`);
   const params = new URLSearchParams(location.search);
