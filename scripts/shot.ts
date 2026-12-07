@@ -4,7 +4,7 @@
 //
 // Usage :
 //   node scripts/build.ts --test
-//   node scripts/shot.ts [--light] [--size 1280x800] [--out /tmp/studio-shots] [--pont scripts/shot-pont.js] étape…
+//   node scripts/shot.ts [--light] [--mobile] [--size 1280x800] [--out /tmp/studio-shots] [--pont scripts/shot-pont.js] étape…
 //   --pont simule l'app Mac (projet, agents, sous-agents, tableau d'équipe) : sans lui, les écrans qui en dépendent sont vides.
 // Étapes, jouées dans l'ordre :
 //   view=projects          change de vue (window.__studio.app.setView({ type }))
@@ -29,6 +29,7 @@ const out = resolve(flag('--out') ?? '/tmp/studio-shots');
 const [width, height] = (flag('--size') ?? '1280x800').split('x').map(Number);
 const bridgeFile = flag('--pont');
 const light = argv.includes('--light');
+const mobile = argv.includes('--mobile'); // --mobile : téléphone (tactile, densité ×3, hover: none), avec --size 393x852 pour un iPhone 15 Pro
 const steps = argv.filter(a => !a.startsWith('--'));
 if (!steps.length) steps.push('shot=accueil');
 const sleep = (ms: number) => new Promise(r => setTimeout(r, ms));
@@ -88,7 +89,8 @@ async function evaluate(expression: string): Promise<unknown> {
 }
 
 await send('Runtime.enable');
-await send('Emulation.setDeviceMetricsOverride', { width, height, deviceScaleFactor: 1, mobile: false });
+await send('Emulation.setDeviceMetricsOverride', { width, height, deviceScaleFactor: mobile ? 3 : 1, mobile });
+if (mobile) await send('Emulation.setTouchEmulationEnabled', { enabled: true, maxTouchPoints: 5 });
 await send('Emulation.setEmulatedMedia', { features: [{ name: 'prefers-color-scheme', value: light ? 'light' : 'dark' }] });
 // --pont <fichier> : app Mac simulée. Le fichier vaut une fonction (msg) => réponse, appelée dans la page pour chaque
 // demande { type, action, … } du pont natif ; undefined = non simulée (listée à la fin). Voir scripts/shot-pont.js.

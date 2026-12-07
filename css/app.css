@@ -58,6 +58,11 @@
   --c-gray: #8d9097; --c-blue: #2f80ed; --c-green: #2f9e6e; --c-amber: #d08a0a; --c-orange: #e8661d;
   --c-red: #e5484d; --c-violet: #8e4ec6; --c-pink: #d6409f; --c-teal: #12a594; --c-indigo: #5e6ad2;
 }
+/* Téléphone tactile : une marche au-dessus (le 12 px se lit mal sur iPhone), boutons-icônes à 36 px pour le doigt. */
+@media (max-width: 719px) and (pointer: coarse) {
+  :root { --t-1: 13px; --t-2: 14px; --t-3: 16px; --t-4: 18px; }
+  .icon-btn { width: 40px; height: 40px; }
+}
 :root[data-theme="dark"] {
   --frame: #08090a; --bg: #0f1011; --bg-list: #0d0e0f; --surface: #191a1c; --surface-2: #1f2023;
   --text: #f1f2f4; --text-2: #969aa2; --text-3: #63676e;
@@ -1000,6 +1005,7 @@ button.lv-chip:hover, .lv-chip.sel { color: var(--text); background: var(--btn);
   .fab-mic { position: fixed; right: 18px; bottom: calc(18px + env(safe-area-inset-bottom, 0px)); z-index: 40; display: grid; place-items: center; width: 54px; height: 54px; border-radius: 50%; background: var(--text); color: var(--bg); box-shadow: var(--shadow); }
   .fab-mic .ic { width: 22px; height: 22px; }
   body.pane-main .fab-mic { display: none; }
+  body:has(.sl-box) .fab-mic { display: none; } /* le Salon a son micro dans le champ ; sinon le rond couvre « Envoyer » */
   .lv-projs { grid-template-columns: minmax(0, 1fr); }
   .lv-row em { display: none; }
   .modal.ticket { padding: 18px; }
@@ -2624,3 +2630,28 @@ a.dk-port:hover { background: color-mix(in srgb, var(--c-blue) 14%, transparent)
 body.grip-x, body.grip-x * { cursor: col-resize !important; user-select: none; -webkit-user-select: none; }
 body.grip-y, body.grip-y * { cursor: row-resize !important; user-select: none; -webkit-user-select: none; }
 body:is(.grip-x, .grip-y) iframe { pointer-events: none; }
+
+/* ========== Téléphone : barre d'onglets en bas (Accueil, Notes, Tâches, Agents, Menu) ==========
+   Cachée sur grand écran ; masquée en détail (note ouverte, fil du Salon) où la vue a sa propre barre et son retour. */
+.tabbar { display: none; }
+@media (max-width: 640px) {
+  :root { --tabbar-h: 58px; }
+  .tabbar { position: fixed; left: 0; right: 0; bottom: 0; z-index: 38; display: flex; padding: 4px 4px env(safe-area-inset-bottom, 0px); background: color-mix(in srgb, var(--frame) 92%, transparent); backdrop-filter: blur(14px); -webkit-backdrop-filter: blur(14px); border-top: 1px solid var(--border); }
+  .tabbar button { flex: 1 1 0; min-width: 0; height: 50px; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 3px; border-radius: 10px; color: var(--text-3); font-size: 11px; font-weight: 500; -webkit-tap-highlight-color: transparent; }
+  .tabbar button .ic { width: 24px; height: 24px; }
+  .tabbar button.sel { color: var(--accent); }
+  .tabbar button:active { background: var(--hover); }
+  .tabbar button:focus-visible { outline: 2px solid color-mix(in srgb, var(--text) 55%, transparent); outline-offset: -2px; }
+  body:not(.pane-main):not(:has(.pj-lounge .sl-box:not(.sl-threads))) #app { padding-bottom: calc(var(--tabbar-h) + env(safe-area-inset-bottom, 0px)); }
+  body.pane-main .tabbar, body:has(.pj-lounge .sl-box:not(.sl-threads)) .tabbar { display: none; }
+  .fab-mic { bottom: calc(var(--tabbar-h) + 14px + env(safe-area-inset-bottom, 0px)); width: 50px; height: 50px; }
+  /* Le compteur CPU / GPU de la barre de projets mange la place des onglets de projet. */
+  #projbar .pb-sys { display: none; }
+}
+/* Doigts, pas souris : cibles d'au moins 40-44 px sur téléphone. */
+@media (max-width: 719px) and (pointer: coarse) {
+  .btn { min-height: 40px; }
+  #sidebar .side-item { min-height: 44px; }
+  #sidebar { width: min(300px, 86vw); }
+  .toolbar .icon-btn .ic, .list-head .icon-btn .ic { width: 20px; height: 20px; }
+}
