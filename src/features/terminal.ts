@@ -429,7 +429,7 @@ function footHTML(x: Tab | undefined): string {
     : x.done ? `<span data-no-i18n>${esc(x.done.cmd.slice(0, 60))}</span><span class="tmd-st-${st}">${x.done.code && x.done.code !== SIGINT ? `échec, code ${x.done.code}` : x.done.ms >= 1000 ? `terminé en ${dur(x.done.ms)}` : 'terminé'}</span>` : '';
   return `<code class="tmd-cwd" data-no-i18n title="${esc(path)}">&lrm;${esc(short(path, x.t.project) || '…')}</code>${info ? `<span class="tmd-info">${info}</span>` : ''}<span class="tmd-sp"></span>`
     + (!x.t.alive && x.t.id && x.t.cmd ? `<button class="btn btn-ghost tmd-fbtn" data-tm="again">${icon('refresh')}Relancer</button>` : '')
-    + (salonOn && x.t.id ? `<button class="btn btn-ghost tmd-fbtn" data-tm="moka" title="La sélection, ou les 200 dernières lignes, dans le composeur du Salon">${icon('share')}Envoyer à Moka</button>` : '')
+    + (salonOn && x.t.id ? `<button class="btn btn-ghost tmd-fbtn" data-tm="moka" title="La sélection, ou les 200 dernières lignes, dans le composeur de la page Agents">${icon('share')}Envoyer à Moka</button>` : '')
     + (salonOn && x.fail ? `<button class="btn tmd-fbtn tmd-fix" data-tm="fix">${icon('sparkle')}Demander à Moka de corriger</button>` : '');
 }
 function paintFoot(): void { if (root) paintIfChanged(need('.tmd-foot', root), footHTML(cur())); }

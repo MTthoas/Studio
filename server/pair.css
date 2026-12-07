@@ -1,0 +1,130 @@
+/* Studio · écran d'appairage. Autonome : les jetons sont recopiés de css/app.css (:root et :root[data-theme="dark"]),
+   le thème suit prefers-color-scheme. Aucun style en ligne (CSP style-src 'self'). */
+@font-face { font-family: "Inter"; font-style: normal; font-weight: 400 700; font-display: swap; src: url(/fonts/inter.woff2) format("woff2"); }
+
+:root {
+  --font: "Inter", system-ui, "Segoe UI", Roboto, Helvetica, Arial, sans-serif;
+  --mono: "JetBrains Mono", "SF Mono", ui-monospace, Menlo, Consolas, monospace;
+  --t-1: 12px; --t-2: 13px; --t-3: 15px; --t-4: 17px; --t-5: 20px; --t-6: 28px;
+  --frame: #f2f2f3; --bg: #ffffff; --surface-2: #f7f7f8;
+  --text: #1c1d21; --text-2: #5c5f66; --text-3: #8d9097;
+  --border: #e6e6e8; --border-2: #d8d8dc;
+  --hover: rgba(15, 15, 20, .045);
+  --accent: #E8431D; --danger: #D1335B; --ok: #2f9e6e;
+  --code: rgba(15, 15, 20, .045);
+  --r: 6px;
+  color-scheme: light;
+}
+@media (prefers-color-scheme: dark) {
+  :root {
+    --frame: #08090a; --bg: #0f1011; --surface-2: #1f2023;
+    --text: #f1f2f4; --text-2: #969aa2; --text-3: #63676e;
+    --border: #212226; --border-2: #2c2e33;
+    --hover: rgba(255, 255, 255, .04);
+    --accent: #F04A23; --danger: #F0587A; --ok: #4cb782;
+    --code: rgba(255, 255, 255, .05);
+    color-scheme: dark;
+  }
+}
+
+*, *::before, *::after { box-sizing: border-box; }
+html, body { margin: 0; }
+body {
+  min-height: 100vh; min-height: 100dvh;
+  font: var(--t-2)/1.5 var(--font); font-feature-settings: "cv11", "ss01", "ss03";
+  color: var(--text); background: var(--frame); -webkit-font-smoothing: antialiased;
+  -webkit-text-size-adjust: 100%; text-size-adjust: 100%;
+}
+button, input { font: inherit; color: inherit; }
+:focus { outline: none; }
+:focus-visible { outline: 2px solid color-mix(in srgb, var(--text) 35%, transparent); outline-offset: 1px; }
+::selection { background: color-mix(in srgb, var(--accent) 22%, transparent); }
+[hidden] { display: none !important; }
+code { font-family: var(--mono); font-size: .88em; background: var(--code); border-radius: 4px; padding: 1px 5px; white-space: nowrap; }
+
+/* ---------- Mise en page : carte centrée, marges de zone sûre ---------- */
+.pair {
+  min-height: 100vh; min-height: 100dvh;
+  display: grid; place-items: center;
+  padding: max(16px, env(safe-area-inset-top)) max(16px, env(safe-area-inset-right)) max(16px, env(safe-area-inset-bottom)) max(16px, env(safe-area-inset-left));
+}
+.pair-card {
+  width: min(380px, 100%);
+  padding: 28px 24px 22px;
+  background: var(--bg); border: 1px solid var(--border); border-radius: 12px;
+  display: flex; flex-direction: column; gap: 14px;
+}
+
+.pair-brand { margin: 0; display: flex; align-items: center; gap: 8px; font-size: var(--t-3); font-weight: 600; letter-spacing: -.01em; }
+.pair-mark { width: 8px; height: 14px; background: var(--accent); border-radius: 1px 1px 0 0; clip-path: polygon(0 0, 100% 0, 100% 100%, 50% 78%, 0 100%); }
+
+.pair-title { margin: 4px 0 0; font-size: var(--t-5); font-weight: 600; line-height: 1.25; letter-spacing: -.01em; }
+.pair-server { margin: -8px 0 0; color: var(--text-2); display: flex; gap: 6px; min-width: 0; }
+.pair-server-name { color: var(--text); font-weight: 500; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; min-width: 0; }
+body[data-hello="loading"] .pair-server-name { color: var(--text-2); font-weight: 400; }
+body[data-hello="error"] .pair-server { display: none; }
+.pair-where { margin: 0; color: var(--text-2); }
+
+/* ---------- Formulaire ---------- */
+.pair-form { display: flex; flex-direction: column; gap: 14px; margin-top: 4px; }
+.pair-row { display: flex; flex-direction: column; gap: 6px; }
+.pair-label { font-weight: 500; color: var(--text); }
+.pair-input {
+  width: 100%; height: 44px; padding: 0 12px;
+  border-radius: var(--r); border: 1px solid var(--border-2); background: var(--bg);
+  font-size: 16px; /* évite le zoom automatique d'iOS, comme css/app.css en étroit */
+  transition: border-color .1s, box-shadow .1s;
+}
+.pair-input:hover { border-color: color-mix(in srgb, var(--border-2) 60%, var(--text-3)); }
+.pair-input:focus-visible { outline: none; border-color: var(--text-2); box-shadow: 0 0 0 3px color-mix(in srgb, var(--text) 14%, transparent); }
+.pair-input::placeholder { color: var(--text-3); opacity: 1; }
+.pair-input[aria-invalid="true"] { border-color: var(--danger); }
+.pair-input[aria-invalid="true"]:focus-visible { box-shadow: 0 0 0 3px color-mix(in srgb, var(--danger) 18%, transparent); }
+.pair-input:disabled { opacity: .6; }
+.pair-code { font-family: var(--mono); letter-spacing: .04em; text-transform: uppercase; }
+.pair-code::placeholder { letter-spacing: .04em; }
+
+.pair-hint { margin: 0; font-size: var(--t-1); color: var(--text-2); min-height: 18px; }
+.pair-hint[data-full="true"] { color: var(--text); font-weight: 500; } /* pas --ok : #2f9e6e sur blanc reste sous AA à 12 px */
+.pair-hint[data-warn="true"] { color: var(--danger); }
+
+.pair-error { margin: 0; font-size: var(--t-2); color: var(--danger); }
+.pair-error:empty { display: none; }
+
+/* Bouton : reprend .btn / .btn-primary de css/app.css, à 44 px de haut. */
+.btn { height: 32px; padding: 0 12px; border: 0; border-radius: 6px; font: 500 var(--t-2)/1 var(--font); white-space: nowrap; display: inline-flex; align-items: center; justify-content: center; gap: 8px; transition: background .12s, color .12s; cursor: pointer; }
+.btn-primary { background: var(--text); color: var(--bg); }
+.btn-primary:hover { background: color-mix(in srgb, var(--text) 86%, var(--bg)); }
+.btn-primary:active { background: color-mix(in srgb, var(--text) 78%, var(--bg)); }
+.btn:disabled { opacity: .4; pointer-events: none; cursor: default; }
+.btn:focus-visible { outline-offset: 2px; }
+.pair-submit { width: 100%; height: 44px; font-size: var(--t-3); }
+
+.pair-spin { display: none; width: 14px; height: 14px; border-radius: 50%; border: 2px solid currentColor; border-right-color: transparent; animation: pair-spin .7s linear infinite; }
+.pair-form[data-state="sending"] .pair-spin,
+.pair-form[data-state="done"] .pair-spin { display: inline-block; }
+/* Pendant l'envoi le bouton reste lisible (pas d'opacité réduite) : l'état se lit au libellé. */
+.pair-form[data-state="sending"] .pair-submit:disabled,
+.pair-form[data-state="done"] .pair-submit:disabled { opacity: 1; }
+@keyframes pair-spin { to { transform: rotate(360deg); } }
+
+/* ---------- Sécurité : trois lignes discrètes ---------- */
+.pair-notes { list-style: none; margin: 6px 0 0; padding: 14px 0 0; border-top: 1px solid var(--border); display: flex; flex-direction: column; gap: 4px; font-size: var(--t-1); color: var(--text-2); }
+.pair-notes li { position: relative; padding-left: 12px; }
+.pair-notes li::before { content: ""; position: absolute; left: 0; top: .65em; width: 4px; height: 4px; border-radius: 50%; background: var(--text-3); }
+
+/* ---------- Fenêtre étroite : la carte se fond dans la page ---------- */
+@media (max-width: 400px) {
+  .pair { place-items: start center; }
+  .pair-card { padding: 20px 4px 16px; background: transparent; border: 0; }
+  body { background: var(--bg); }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  *, *::before, *::after { animation: none !important; transition: none !important; }
+  .pair-spin { border-right-color: currentColor; opacity: .5; }
+}
+@media (forced-colors: active) {
+  .pair-mark { background: CanvasText; }
+  .btn-primary { border: 1px solid ButtonText; }
+}

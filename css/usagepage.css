@@ -1,0 +1,98 @@
+/* Page « Utilisation » (src/features/usagepage.ts). Préfixe up-. Uniquement les variables de app.css et motion.css. */
+.up-tb { gap: 8px; flex-wrap: wrap; justify-content: flex-end; min-width: 0; }
+.up-seg label { position: relative; }
+
+.up-page { flex: 1; min-height: 0; overflow: auto; container-type: inline-size; }
+.up-in { max-width: 1080px; margin: 0 auto; padding: 24px 28px 40px; display: flex; flex-direction: column; gap: 28px; }
+.up-n { font-variant-numeric: tabular-nums; }
+.up-sep { margin: 0 6px; color: var(--text-3); }
+.up-sub { color: var(--text-3); font-size: var(--t-1); margin: 0; }
+
+/* En-têtes de bloc */
+.up-h { display: flex; align-items: baseline; gap: 10px; flex-wrap: wrap; margin-bottom: 12px; }
+.up-h h2 { margin: 0; font-size: var(--t-2); font-weight: 600; color: var(--text); }
+
+/* Haut : résumé à gauche, graphique à droite */
+.up-top { display: grid; grid-template-columns: minmax(240px, 1fr) minmax(0, 1.7fr); gap: 32px; align-items: start; }
+.up-sum { min-width: 0; }
+.up-total { margin: 0; display: flex; align-items: baseline; gap: 8px; flex-wrap: wrap; }
+.up-big { font-size: var(--t-6); font-weight: 650; letter-spacing: -.02em; line-height: 1.1; color: var(--text); font-variant-numeric: tabular-nums; }
+.up-unit { color: var(--text-2); font-size: var(--t-3); }
+.up-ctx { margin: 6px 0 0; color: var(--text-2); font-size: var(--t-2); overflow-wrap: anywhere; }
+
+.up-provs { list-style: none; margin: 20px 0 0; padding: 0; display: flex; flex-direction: column; gap: 4px; }
+.up-prov { display: grid; grid-template-columns: 8px minmax(0, 1fr) auto; column-gap: 10px; row-gap: 4px; align-items: center; padding: 8px 10px; margin: 0 -10px; border-radius: var(--r); transition: background var(--mo-d1, .1s); }
+.up-prov:hover { background: var(--hover); }
+.up-dot { width: 8px; height: 8px; border-radius: 50%; background: var(--c); }
+.up-pname { display: flex; align-items: center; gap: 6px; min-width: 0; color: var(--text); font-size: var(--t-2); font-weight: 500; }
+.up-pname > span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.up-tag { flex: none; font-style: normal; font-size: 11px; font-weight: 500; color: var(--text-2); padding: 1px 6px; border-radius: 8px; background: var(--btn); }
+.up-pval { color: var(--text); font-size: var(--t-2); font-weight: 600; font-variant-numeric: tabular-nums; }
+.up-share { grid-column: 2 / 4; display: block; height: 3px; border-radius: 3px; background: var(--active); overflow: hidden; }
+.up-share i { display: block; height: 100%; border-radius: 3px; background: var(--c); }
+.up-psub, .up-models { grid-column: 2 / 4; color: var(--text-3); font-size: var(--t-1); min-width: 0; }
+.up-psub { font-variant-numeric: tabular-nums; }
+.up-models { font-family: var(--mono); font-size: 11px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+
+/* Graphique */
+.up-chart { min-width: 0; padding: 16px 16px 12px; border: 1px solid var(--border); border-radius: calc(var(--r) * 1.5); background: var(--surface); }
+.up-plot { position: relative; }
+.up-chart .ch-stack .ch-plot { height: 200px; }
+.up-chart .ch-grid { inset: 18px 0 0; }
+.up-unk { position: absolute; left: 0; top: 18px; height: 182px; z-index: 1; display: flex; align-items: center; justify-content: center; overflow: hidden; pointer-events: none; border-right: 1px dashed var(--border-2);
+  background: repeating-linear-gradient(135deg, transparent 0 6px, color-mix(in srgb, var(--text) 4%, transparent) 6px 7px); }
+.up-unk span { color: var(--text-3); font-size: 11px; white-space: nowrap; padding: 0 6px; }
+.up-since { display: inline-flex; align-items: center; gap: 5px; margin: 0; color: var(--text-3); font-size: var(--t-1); }
+.up-since .ic { width: 13px; height: 13px; }
+.up-nochart { display: flex; flex-direction: column; gap: 6px; justify-content: center; min-height: 160px; color: var(--text-2); font-size: var(--t-2); }
+.up-nochart p { margin: 0; }
+
+/* Les barres montent une seule fois, à l'arrivée sur la page (pas aux rafraîchissements). */
+@keyframes up-rise { from { scale: 1 0; } }
+.up-rise .ch-stack .ch-col b { transform-origin: bottom; animation: up-rise var(--mo-d5) var(--mo-out) both; }
+@media (prefers-reduced-motion: reduce) { .up-rise .ch-stack .ch-col b { animation: none; } }
+
+/* Totaux */
+.up-grid { margin: 0; display: grid; grid-template-columns: repeat(5, minmax(0, 1fr)); gap: 1px; border: 1px solid var(--border); border-radius: calc(var(--r) * 1.5); overflow: hidden; background: var(--border); }
+.up-cell { margin: 0; padding: 12px 14px; background: var(--surface); min-width: 0; }
+.up-cell dt { color: var(--text-3); font-size: var(--t-1); overflow-wrap: anywhere; }
+.up-cell dd { margin: 4px 0 0; color: var(--text); font-size: var(--t-4); font-weight: 600; font-variant-numeric: tabular-nums; }
+
+/* Limites et budget */
+.up-sec > .up-sub { margin: -6px 0 12px; }
+.up-limits { display: flex; flex-direction: column; gap: 16px; }
+.up-lsrc h3 { margin: 0 0 6px; font-size: var(--t-1); font-weight: 600; color: var(--text-2); }
+.up-meter { display: grid; grid-template-columns: minmax(90px, 160px) minmax(60px, 1fr) auto minmax(0, 150px); gap: 12px; align-items: center; padding: 6px 0; font-size: var(--t-2); }
+.up-ml { color: var(--text); min-width: 0; overflow-wrap: anywhere; }
+.up-mv { font-weight: 600; font-variant-numeric: tabular-nums; color: var(--text); white-space: nowrap; }
+.up-mv.ub-amber { color: color-mix(in srgb, var(--c-amber) 70%, var(--text)); }
+.up-mv.ub-red { color: color-mix(in srgb, var(--c-red) 80%, var(--text)); }
+.up-meter small { color: var(--text-3); font-size: var(--t-1); }
+.up-hint { margin: 4px 0 0; color: var(--text-2); font-size: var(--t-2); }
+.up-loading { display: flex; align-items: center; gap: 10px; color: var(--text-3); font-size: var(--t-2); }
+
+/* États vides */
+.up-empty { margin: 48px auto 8px; }
+.up-empty .btn { margin-top: 4px; }
+
+.up-foot { margin: 0; color: var(--text-3); font-size: var(--t-1); line-height: 1.6; max-width: 72ch; }
+
+/* Largeur de la page, pas de la fenêtre : les barres latérales réduisent la place. */
+@container (max-width: 900px) {
+  .up-top { grid-template-columns: minmax(0, 1fr); gap: 24px; }
+  .up-grid { grid-template-columns: repeat(3, minmax(0, 1fr)); }
+}
+@container (max-width: 560px) {
+  .up-in { padding: 16px 14px 32px; gap: 24px; }
+  .up-chart { padding: 12px 10px 10px; }
+  .up-chart .ch-stack .ch-plot { height: 160px; }
+  .up-unk { height: 142px; }
+  .up-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  .up-meter { grid-template-columns: minmax(0, 1fr) auto; row-gap: 4px; }
+  .up-meter .ub-bar { grid-column: 1 / -1; grid-row: 2; }
+  .up-meter small { grid-column: 1 / -1; }
+}
+/* Barre d'outils étroite (fenêtre) : segments resserrés. */
+@media (max-width: 560px) {
+  .up-seg span { padding: 0 7px; }
+}

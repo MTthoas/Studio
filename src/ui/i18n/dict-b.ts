@@ -2,7 +2,7 @@
 export default {
   // Barre des projets (src/features/projbar.ts) et palette ⌘K
   'Projets ouverts': 'Open projects',
-  'Fils du Salon': 'Salon threads',
+  'Fils des agents': 'Agent threads',
   'Fermer de la barre': 'Remove from bar',
   'Déplacer vers la gauche': 'Move left',
   'Déplacer vers la droite': 'Move right',
@@ -401,7 +401,7 @@ export default {
   'Économie de contexte': 'Context economy',
   'Un agent relit tout son contexte à chaque appel d’outil : ce qu’il y fait entrer se paie à chaque tour suivant. Vide : aucune consigne d’économie.': 'An agent re-reads its whole context on every tool call: whatever it puts in is paid for again on every following turn. Empty: no economy instruction.',
   'Audit avant clone ou téléchargement': 'Audit before cloning or downloading',
-  'Avant de cloner un dépôt ou de récupérer quoi que ce soit sur internet, l’agent en fait un audit de sécurité et le poste dans le Salon, avec un verdict. Vide : pas d’audit.': 'Before cloning a repository or fetching anything from the internet, the agent runs a security audit and posts it in the Lounge, with a verdict. Empty: no audit.',
+  'Avant de cloner un dépôt ou de récupérer quoi que ce soit sur internet, l’agent en fait un audit de sécurité et le poste sur la page Agents, avec un verdict. Vide : pas d’audit.': 'Before cloning a repository or fetching anything from the internet, the agent runs a security audit and posts it on the Agents page, with a verdict. Empty: no audit.',
   'Avec les commandes': 'With commands',
   'Ajouté seulement quand « Commandes » est coché, suivi de la liste des commandes permises (Réglages → Autorisations). Omis quand l’équipe a un testeur : lui seul lance les tests.': 'Added only when “Commands” is ticked, followed by the list of allowed commands (Settings → Permissions). Left out when the team has a tester: only the tester runs tests.',
   'Méthode et vérification': 'Method and verification',

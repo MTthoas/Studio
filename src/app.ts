@@ -27,6 +27,8 @@ import * as automations from './features/automations.ts';
 import * as help from './features/help.ts';
 import * as onboarding from './features/onboarding.ts';
 import * as news from './features/news.ts';
+import * as dashboard from './features/dashboard.ts';
+import * as usagePage from './features/usagepage.ts';
 import * as savedCommands from './features/commands.ts';
 import * as projectsPage from './features/projects/page.ts';
 import * as salon from './features/projects/salon.ts';
@@ -50,7 +52,7 @@ import * as update from './core/update.ts';
 import * as linear from './integrations/linear/api.ts';
 import * as vault from './core/vault.ts';
 import * as link from './integrations/link.ts';
-import { $, $$, el, icon, logo, kbd, keys, matches, isMac, rel, until, full, menu, modal, confirmBox, toast, download, closeTop, topLayer, need, target, errMsg, num, hue, paintIfChanged } from './ui/kit.ts';
+import { $, $$, el, icon, agentIcon, logo, kbd, keys, matches, isMac, rel, until, full, menu, modal, confirmBox, toast, download, closeTop, topLayer, need, target, errMsg, num, hue, paintIfChanged } from './ui/kit.ts';
 import type { MenuItem } from './ui/kit.ts';
 import * as sky from './ui/sky.ts';
 import * as motion from './ui/motion.ts';
@@ -101,7 +103,7 @@ const SC = {
   workspace: 'mod+shift+a', sidebar: isMac ? 'ctrl+mod+s' : 'mod+alt+s', task: 'mod+enter', bold: 'mod+b', italic: 'mod+i',
 };
 const VIEWS: Record<string, { label: string; icon: string }> = {
-  home: { label: 'Accueil', icon: 'home' }, planner: { label: 'Planification', icon: 'today' }, models: { label: 'Modèles', icon: 'cpu' }, commerce: { label: 'Boutiques', icon: 'shop' }, claude: { label: 'Claude', icon: 'sparkle' }, agents: { label: 'Automatisations', icon: 'bot' }, help: { label: 'Aide', icon: 'help' }, news: { label: 'Nouveautés', icon: 'bolt' }, projets: { label: 'Projets', icon: 'folder' }, settings: { label: 'Réglages', icon: 'gear' },
+  home: { label: 'Accueil', icon: 'home' }, dashboard: { label: 'Tableau de bord', icon: 'dash' }, usage: { label: 'Utilisation', icon: 'chart' }, planner: { label: 'Planification', icon: 'today' }, models: { label: 'Modèles', icon: 'cpu' }, commerce: { label: 'Boutiques', icon: 'shop' }, claude: { label: 'Claude', icon: 'sparkle' }, agents: { label: 'Automatisations', icon: 'bot' }, help: { label: 'Aide', icon: 'help' }, news: { label: 'Nouveautés', icon: 'bolt' }, projets: { label: 'Projets', icon: 'folder' }, settings: { label: 'Réglages', icon: 'gear' },
   today: { label: 'Aujourd’hui', icon: 'today' }, journal: { label: 'Journal', icon: 'journal' }, tasks: { label: 'Tâches', icon: 'check' }, linear: { label: 'Linear', icon: 'linear' }, github: { label: 'GitHub', icon: 'github' }, all: { label: 'Notes', icon: 'notes' },
   inbox: { label: 'Boîte de réception', icon: 'inbox' }, ephemeral: { label: 'Éphémères', icon: 'hourglass' },
   graph: { label: 'Graphe', icon: 'graph' }, trash: { label: 'Corbeille', icon: 'trash' },
@@ -112,7 +114,7 @@ const SIDE_HUE: Record<string, string> = { home: 'accent', all: 'amber', journal
 /** Catégories de « Plus » dans la barre latérale (les vues absentes sont sautées). Le Journal est sous « Écrire », les extensions allumées sous « Extensions ». */
 const MORE_CATS: [string, string[]][] = [['Écriture', ['ephemeral']], ['Outils', ['models', 'graph']], ['Connexions', ['linear', 'github']], ['Divers', ['trash', 'news', 'help']]];
 const titleOf = (n: Note) => n.title.trim() || 'Sans titre';
-const WIDE = new Set(['planner', 'models', 'commerce', 'graph', 'home', 'claude', 'settings', 'tasks', 'linear', 'github', 'agents', 'help', 'news', 'projets', 'journal']); // vues sans colonne de liste
+const WIDE = new Set(['planner', 'models', 'commerce', 'graph', 'home', 'claude', 'settings', 'tasks', 'linear', 'github', 'agents', 'help', 'news', 'projets', 'journal', 'dashboard', 'usage']); // vues sans colonne de liste
 
 function applyTheme() {
   const dark = ui.theme === 'dark' || (ui.theme === 'auto' && matchMedia('(prefers-color-scheme: dark)').matches);
@@ -229,30 +231,37 @@ document.addEventListener('pointerdown', e => { // dès l'appui : le clic ne sui
 }, true);
 
 /** Zones du rail (première barre). Une vue appartient à une zone (`zoneOf`) ; la seconde barre ne liste que la zone ouverte. */
-type Zone = 'home' | 'write' | 'pilot' | 'more' | 'none';
+type Zone = 'home' | 'write' | 'pilot' | 'dash' | 'usage' | 'more' | 'none';
 const ZONES: Record<Zone, { label: string; icon: string; side: boolean }> = {
   home: { label: 'Accueil', icon: 'home', side: false }, write: { label: 'Écrire', icon: 'notes', side: true },
-  pilot: { label: 'Salon', icon: 'star', side: true }, more: { label: 'Plus', icon: 'more', side: true }, none: { label: '', icon: '', side: false },
+  pilot: { label: 'Agents', icon: 'agent', side: true }, dash: { label: 'Tableau de bord', icon: 'dash', side: false }, usage: { label: 'Utilisation', icon: 'chart', side: false }, more: { label: 'Plus', icon: 'more', side: true }, none: { label: '', icon: '', side: false },
 };
-const ZONE_OF: Record<string, Zone> = { home: 'home', settings: 'none', all: 'write', tag: 'write', journal: 'write', ephemeral: 'write', inbox: 'write', today: 'write', projets: 'pilot', planner: 'pilot', claude: 'pilot', agents: 'pilot', tasks: 'pilot' };
+const ZONE_OF: Record<string, Zone> = { home: 'home', dashboard: 'dash', usage: 'usage', settings: 'none', all: 'write', tag: 'write', journal: 'write', ephemeral: 'write', inbox: 'write', today: 'write', projets: 'pilot', planner: 'pilot', claude: 'pilot', agents: 'pilot', tasks: 'pilot' };
 const zoneOf = (type: string): Zone => ZONE_OF[type] ?? 'more';
 /** Zone choisie au rail sans changer de vue (« Plus ») ; oubliée au changement de vue. */
 let zonePick: Zone | '' = '';
 const zone = (): Zone => zonePick || zoneOf(ui.view.type);
 
 function renderRail(z: Zone, dots: Partial<Record<Zone, number>>) {
-  const btn = (k: Zone) => `<button class="rail-btn${z === k ? ' sel' : ''}" data-zone="${k}" title="${ZONES[k].label}" aria-label="${ZONES[k].label}">${icon(ZONES[k].icon)}${dots[k] ? `<i class="rail-dot${k === 'pilot' ? ' live' : ''}"></i>` : ''}</button>`;
+  const btn = (k: Zone) => `<button class="rail-btn" data-zone="${k}" title="${ZONES[k].label}" aria-label="${ZONES[k].label}">${ZONES[k].icon === 'agent' ? agentIcon('rail') : icon(ZONES[k].icon)}${dots[k] ? `<i class="rail-dot${k === 'pilot' ? ' live' : ''}"></i>` : ''}</button>`;
   paintIfChanged(need('#rail'), `
     <button class="ws rail-logo" data-act="workspace" aria-label="Menu Studio" title="Studio">${logo()}</button>
     <button class="rail-btn" data-act="palette" title="Rechercher (${keys(SC.palette)})" aria-label="Rechercher">${icon('search')}</button>
-    <div class="rail-zones">${btn('write')}${btn('pilot')}</div>
+    <div class="rail-zones">${btn('write')}${btn('pilot')}${btn('dash')}${btn('usage')}</div>
     <div class="rail-zones rail-rest">${btn('home')}${btn('more')}</div>
     <div class="rail-foot">
       ${update.ready() ? `<button class="rail-btn rail-update" data-open-conn="maj" title="La nouvelle version est téléchargée : elle s’installe à la relance, ou quand tu quittes Studio" aria-label="Relancer pour mettre à jour">${icon('refresh')}<i class="rail-dot"></i></button>`
         : update.available() ? `<button class="rail-btn rail-update" data-open-conn="maj" title="Une nouvelle version de Studio est disponible" aria-label="Mise à jour disponible">${icon('download')}<i class="rail-dot"></i></button>` : ''}
       <button class="rail-btn" data-open-conn="${vault.enabled() ? 'appareils' : 'coffre'}" title="${vault.isOpen() ? 'Chiffré de bout en bout' : 'Non chiffré'}" aria-label="${vault.isOpen() ? 'Chiffré de bout en bout' : 'Non chiffré'}">${icon(vault.isOpen() ? 'shield' : 'unlock')}</button>
-      <button class="rail-btn${ui.view.type === 'settings' ? ' sel' : ''}" data-view="settings" title="Réglages (${keys(SC.settings)})" aria-label="Réglages">${icon('gear')}</button>
+      <button class="rail-btn" data-view="settings" title="Réglages (${keys(SC.settings)})" aria-label="Réglages">${icon('gear')}</button>
     </div>`);
+  // La sélection se pose sur les boutons en place : le rail n'est pas reconstruit à chaque changement de vue (pastilles et
+  // icônes ne clignotent plus) et son fond glisse d'une zone à l'autre (groupe « rail » de ui/motion.ts).
+  for (const b of $$('#rail .rail-btn[data-zone], #rail .rail-btn[data-view]')) {
+    const on = b.dataset.view ? ui.view.type === 'settings' : ui.view.type !== 'settings' && b.dataset.zone === z;
+    if (b.classList.contains('sel') !== on) b.classList.toggle('sel', on);
+    if (on) b.setAttribute('aria-current', 'page'); else b.removeAttribute('aria-current');
+  }
 }
 /** Clic sur une zone du rail : ouvre sa vue par défaut ; sur la zone déjà ouverte, replie ou rouvre la seconde barre. */
 async function pickZone(k: Zone): Promise<void> {
@@ -262,8 +271,8 @@ async function pickZone(k: Zone): Promise<void> {
   if (k === 'more') { zonePick = 'more'; renderSidebar(); return; }
   zonePick = '';
   const pid = projectsPage.claudeAvailable() ? (projectsModel.byId(salonLast)?.id ?? '') : '';
-  await (k === 'home' ? setView({ type: 'home' }) : k === 'write' ? setView({ type: 'all' }) : pid ? openSideRow({ pjOpen: pid, pjTab: 'salon' }) : setView({ type: 'projets' }));
-  if (k !== 'home' && !ui.side && matchMedia('(max-width: 900px)').matches) toggleSidebar(); // tiroir : setView l'a fermé, on veut voir la zone
+  await (k === 'home' ? setView({ type: 'home' }) : k === 'dash' ? setView({ type: 'dashboard' }) : k === 'usage' ? setView({ type: 'usage' }) : k === 'write' ? setView({ type: 'all' }) : pid ? openSideRow({ pjOpen: pid, pjTab: 'salon' }) : setView({ type: 'projets' }));
+  if (ZONES[k].side && !ui.side && matchMedia('(max-width: 900px)').matches) toggleSidebar(); // tiroir : setView l'a fermé, on veut voir la zone
 }
 
 function renderSidebar() {
@@ -284,7 +293,7 @@ function renderSidebar() {
   const salonP = projectsModel.byId(salonPid), salonTab = v.type === 'projets' && v.project === salonPid && (v.tab ?? projectsPage.defaultTab(salonP)) === 'salon';
   // « Salon » est global : la ligne est choisie quand le filtre est « Tous » ; un projet filtré se lit sur sa propre ligne.
   const salonAll = salonTab && salon.current().all, salonLiveAll = projectsModel.projects().reduce((a, x) => a + projectsPage.sideSessions(x.id).filter(t => t.live).length, 0);
-  const salonTop = salonP ? `<button class="side-item side-salon-top${salonAll ? ' sel' : ''}" data-pj-open="${esc(salonPid)}" data-pj-tab="salon" data-salon-all="1" style="--ic:var(--c-violet)" title="Salon : les fils de tous les projets">${icon('sparkle')}<span>Salon</span><small class="side-ctx"><b>Tous les projets</b></small>${salonLiveAll ? sideCount('salon:all', salonLiveAll) : ''}</button>` : '';
+  const salonTop = salonP ? `<button class="side-item side-salon-top${salonAll ? ' sel' : ''}" data-pj-open="${esc(salonPid)}" data-pj-tab="salon" data-salon-all="1" style="--ic:var(--c-violet)" title="Agents : les fils de tous les projets">${agentIcon('side')}<span>Agents</span><small class="side-ctx"><b>Tous les projets</b></small>${salonLiveAll ? sideCount('salon:all', salonLiveAll) : ''}</button>` : '';
   const kids = (rows: string) => rows ? `<div class="side-kids">${rows}</div>` : '';
   const projRows = projectsModel.projects().slice(0, 8).map(p => {
       const open = v.type === 'projets' && v.project === p.id, tab = v.tab ?? projectsPage.defaultTab(p);
@@ -323,7 +332,7 @@ function renderSidebar() {
     : z === 'pilot' ? head()
       + `<div class="side-scroll">
       ${newRow('pj-create', 'Nouveau projet')}
-      ${salonOn ? `${cat('Agents')}<div class="side-group">${salonTop}${item('planner')}</div>` : ''}
+      ${salonOn ? `<div class="side-group">${salonTop}${item('planner')}</div>` : ''}
       ${cat('Projets', `<button class="side-cat-act${v.type === 'projets' && !v.project ? ' sel' : ''}" data-view="projets" title="Tous les projets" aria-label="Tous les projets">${icon('list')}</button>`)}
       <div class="side-group">${projRows.join('') || `<p class="side-empty">Aucun projet pour l’instant.</p>`}</div>
     </div>`
@@ -524,8 +533,11 @@ function renderMain() {
   closeAc(); graph?.destroy(); graph = null; ed?.ne?.destroy(); ed = null;
   document.body.classList.remove('lounge'); // posé par la fiche projet quand le Salon prend tout l'écran (projects/page.ts)
   if (ui.view.type === 'commerce' && !commerce.available()) ui.view = { type: 'home' }; // extension éteinte depuis la dernière fois
+  dashboard.unmount(); usagePage.unmount();
   if (ui.view.type === 'graph') return mountGraph(main);
   if (ui.view.type === 'home') return home.mount(main);
+  if (ui.view.type === 'dashboard') return dashboard.mount(main, { tbLeft, crumb, setView: v => setView(v as ViewState) });
+  if (ui.view.type === 'usage') return usagePage.mount(main, { tbLeft, crumb, setView: v => setView(v as ViewState) });
   if (ui.view.type === 'claude') return chat.mount(main);
   if (ui.view.type === 'journal') return journal.mount(main);
   if (ui.view.type === 'settings') return hub.mountSettings(main, ui.view.tab || 'coffre');
@@ -1068,7 +1080,7 @@ function commands() {
     c('Aujourd’hui', 'today', () => setView({ type: 'today' }), SC.today, 'note du jour quotidienne daily'),
     c('Journal des demandes', 'journal', () => setView({ type: 'journal' }), '', 'journal prompts demandes résumé journée claude code historique'),
     c('Projets', 'folder', () => setView({ type: 'projets', project: null }), '', 'dossier dépôt github vscode cockpit'),
-    ...(projectsPage.claudeAvailable() ? [c('Salon en grille', 'board', openSalonGrid, SC.workspace, 'espace agents salon claude code vues split grille parallèle diffuser côte à côte')] : []),
+    ...(projectsPage.claudeAvailable() ? [c('Agents en grille', 'board', openSalonGrid, SC.workspace, 'espace agents salon lounge claude code vues split grille parallèle diffuser côte à côte')] : []),
     ...(projectsPage.claudeAvailable() ? [c('Planification', 'today', () => setView({ type: 'planner' }), '', 'planifier file attente cron récurrent nuit fenêtre 5 h quota abonnement agents')] : []),
     ...(commerce.available() ? [c('Boutiques', 'shop', () => setView({ type: 'commerce' }), '', 'shopify boutique e-commerce ventes commandes produits stock chiffres publicité meta facebook marketplace marketing')] : []),
     ...(models.available() ? [c('Modèles locaux', 'cpu', () => setView({ type: 'models' }), '', 'modèle local ollama llama qwen mistral gemma installer télécharger serveur déployer open source')] : []),
@@ -1225,7 +1237,7 @@ function paletteResults(raw: string, opts: { projects?: boolean } = {}): Palette
   const sn = { label: q ? 'Notes' : 'Récentes', items: notes }, sc = { label: 'Commandes', items: cmds };
   const sp: PaletteItem[] = cmdOnly ? [] : paletteProjects(q, opts.projects), st: PaletteItem[] = cmdOnly ? [] : paletteThreads(q, opts.projects);
   const sv: PaletteItem[] = cmdOnly || !q ? [] : paletteViews(q, new Set(all.map(c => fold(c.label))));
-  const main: PaletteSection[] = [sn, { label: 'Projets', items: sp }, { label: 'Fils du Salon', items: st }, sc, { label: 'Vues', items: sv }];
+  const main: PaletteSection[] = [sn, { label: 'Projets', items: sp }, { label: 'Fils des agents', items: st }, sc, { label: 'Vues', items: sv }];
   // Sans recherche : depuis la barre des projets, projets et fils d'abord ; sinon notes récentes, projets, commandes.
   // Avec une recherche : la section dont le meilleur résultat l'emporte passe devant (tri stable).
   const best = (s: PaletteSection) => s.items[0]?.score ?? -Infinity;

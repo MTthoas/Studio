@@ -29,12 +29,39 @@
 :root #rail .rail-foot .rail-btn .ic { width: 16px; height: 16px; }
 :root #rail .rail-btn:hover { background: var(--hover); color: var(--text); }
 :root #rail .rail-btn:active { scale: .94; }
-:root #rail .rail-btn.sel { background: var(--active); color: var(--text); }
+/* Fond de la zone choisie : porté par ::before pour glisser d'un bouton à l'autre (groupe « rail », src/ui/motion.ts). */
+:root #rail .rail-btn.sel { isolation: isolate; background: transparent; color: var(--text); }
+:root #rail .rail-btn.sel::before { content: ""; position: absolute; inset: 0; z-index: -1; border-radius: inherit; background: var(--active); pointer-events: none; }
 :root #rail :is(.rail-btn, .rail-logo):focus-visible { outline: 2px solid color-mix(in srgb, var(--text) 55%, transparent); outline-offset: -2px; }
 /* Pastille : mise à jour, notifications non lues (Plus) ; verte quand des agents travaillent (Piloter). */
 :root #rail .rail-dot { position: absolute; top: 7px; right: 7px; width: 6px; height: 6px; border-radius: 50%; background: var(--accent); box-shadow: 0 0 0 2px var(--frame); }
 :root #rail .rail-dot.live { background: var(--c-green); }
 :root #rail .rail-update { color: var(--text-2); }
+
+/* ---------- Icône Agents (`agentIcon`, src/ui/kit.ts) : tête en volume, tons tirés d'une seule teinte `--ag-c` ----------
+   Aplats et dégradés courts à l'intérieur de la forme : ni halo, ni lueur. Au rail : grise au repos, teintée au survol,
+   violette (couleur de la zone) quand choisie. Survol : la tête se soulève d'un rien au-dessus de son ombre (suit data-motion). */
+:root .agi { --ag-c: currentColor; --ag-hi: color-mix(in srgb, var(--ag-c) 55%, #fff); --ag-lo: color-mix(in srgb, var(--ag-c) 66%, #000); overflow: visible; }
+:root .agi .agi-s1 { stop-color: var(--ag-hi); }
+:root .agi .agi-s2 { stop-color: var(--ag-c); }
+:root .agi .agi-s3 { stop-color: color-mix(in srgb, var(--ag-c) 30%, #14121a); }
+:root .agi .agi-s4 { stop-color: color-mix(in srgb, var(--ag-c) 10%, #060509); }
+:root .agi .agi-lo { fill: var(--ag-lo); }
+:root .agi .agi-hi { fill: var(--ag-hi); }
+:root .agi .agi-eye { fill: color-mix(in srgb, var(--ag-c) 22%, #fff); }
+:root .agi .agi-gloss { fill: #fff; opacity: .55; }
+:root .agi .agi-glint { opacity: .3; }
+:root .agi .agi-floor { fill: var(--ag-lo); opacity: .32; transform-box: fill-box; transform-origin: center; transition: scale var(--mo-d3, .2s) var(--mo-spring, ease); }
+:root .agi .agi-body { transition: translate var(--mo-d3, .2s) var(--mo-spring, ease); }
+:root #rail .rail-btn .agi { --ag-c: var(--text-3); }
+:root #rail .rail-btn:hover .agi { --ag-c: color-mix(in srgb, var(--c-violet) 55%, var(--text-3)); }
+:root #rail .rail-btn.sel .agi { --ag-c: var(--c-violet); }
+:root #sidebar .side-item .agi { width: 17px; height: 17px; margin: -1px; }
+:root :is(#rail .rail-btn, #sidebar .side-item):hover .agi .agi-body { translate: 0 calc(var(--mo-dy, 8px) * -.15); }
+:root :is(#rail .rail-btn, #sidebar .side-item):hover .agi .agi-floor { scale: calc(1 - .1 * var(--mo-k, 1)); }
+@media (prefers-reduced-motion: reduce) {
+  :root :is(#rail .rail-btn, #sidebar .side-item):hover .agi :is(.agi-body, .agi-floor) { translate: none; scale: none; }
+}
 
 /* ---------- Barre de zone : un titre court et ses actions, puis la liste ---------- */
 :root #sidebar .side-head { height: 44px; padding: 4px 6px 4px 18px; gap: 2px; }

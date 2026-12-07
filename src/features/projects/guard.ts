@@ -6,7 +6,7 @@ import * as native from '../../core/native.ts';
 import * as ai from '../../integrations/ai.ts';
 import * as model from './model.ts';
 import { esc } from '../../lib/markdown.ts';
-import { toast } from '../../ui/kit.ts';
+import { toast, paintIfChanged } from '../../ui/kit.ts';
 
 export interface Ask { id: string; project: string; kind: string; what: string; command: string; cwd: string; agent: string; at: number; until: number }
 
@@ -61,7 +61,7 @@ export function render(list: Ask[] = asks): void {
     });
     document.body.append(box);
   }
-  box.innerHTML = `<h2 class="gd-title">Confirmation demandée<span>Touch ID ou mot de passe du Mac</span></h2><ul class="gd-list">${asks.map(askHTML).join('')}</ul>`;
+  paintIfChanged(box, `<h2 class="gd-title">Confirmation demandée<span>Touch ID ou mot de passe du Mac</span></h2><ul class="gd-list">${asks.map(askHTML).join('')}</ul>`);
   // Le compte à rebours avance, et une demande expirée côté Mac disparaît même si son signal s'est perdu.
   if (!timer) timer = window.setInterval(() => { if (asks.some(a => a.until && a.until < Date.now())) void sync(); else if (!busy) render(); }, 15000);
 }

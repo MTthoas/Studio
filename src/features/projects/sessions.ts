@@ -1798,7 +1798,7 @@ async function paintOnce(box: HTMLElement, p: Project): Promise<void> {
 
 function shell(box: HTMLElement, p: Project): void {
   const selRun = selected ? runs.find(r => r.session === selected) : undefined;
-  box.innerHTML = (remote ? `<p class="ag-remote">${icon('devices')}Piloté à distance sur <strong>${esc(remote)}</strong> · relecture et publication depuis le Mac</p>` : '') + (selected && sub
+  box.innerHTML = (remote ? `<p class="ag-remote">${icon('devices')}Piloté à distance sur <strong>${esc(remote)}</strong> ${bridge.served() ? '· sans publication depuis cette page' : '· relecture et publication depuis le Mac'}</p>` : '') + (selected && sub
     // Fil d'un sous-agent : en lecture seule (on répond à Claude dans la conversation, pas à ses sous-agents).
     ? `<button class="lv-back" data-sa="">${icon('back')}${esc(current(p.id)?.title ?? 'Conversation')}</button><div class="ag-zone"><p class="hm-empty">Chargement…</p></div>`
     : selected

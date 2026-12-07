@@ -14,7 +14,7 @@ export default {
   'Ce fil travaille sur un serveur du projet': 'This thread works on a project server',
   'serveur': 'server',
   'Où l’équipe travaille : sur ce Mac, ou sur un serveur du projet, dans une copie isolée du dépôt distant': 'Where the team works: on this Mac, or on a project server, in an isolated copy of the remote repository',
-  'Revenir au Salon du projet': 'Back to the project Lounge',
+  'Revenir à la page Agents du projet': 'Back to the project’s Agents page',
   'Les autres vues du projet': 'The project’s other views',
   '{0} au travail': '{0} working',
   // Plan de l'équipe, messages
@@ -222,7 +222,7 @@ export default {
   'Indique au moins l’hôte et le dossier des projets.': 'Enter at least the host and the projects folder.',
   'VPS relié : tes projets le proposent dans « Où travailler »': 'VPS connected: your projects offer it under “Where to work”',
   'Le VPS se relie depuis le Mac.': 'The VPS is connected from the Mac.',
-  'Le VPS partagé se règle depuis le Salon (bouton VPS).': 'The shared VPS is set up from the Lounge (VPS button).',
+  'Le VPS partagé se règle depuis la page Agents (bouton VPS).': 'The shared VPS is set up from the Agents page (VPS button).',
   'Sur le VPS': 'On the VPS',
   'pas encore créé : Studio le créera au premier agent': 'not created yet: Studio will create it on the first agent run',
   'Claude Code absent : installe-le sur le VPS pour y lancer tes agents': 'Claude Code missing: install it on the VPS to run your agents there',

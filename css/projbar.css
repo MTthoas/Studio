@@ -70,6 +70,21 @@
 .pb-open:hover { background: var(--hover); color: var(--text); }
 .pb-open:focus-visible { outline: 2px solid color-mix(in srgb, var(--text) 55%, transparent); outline-offset: -2px; }
 
+/* ---------- Charge de la machine : CPU et GPU, tout à droite (sysmon.ts) ---------- */
+.pb-sys { flex: none; display: inline-flex; align-items: center; gap: 12px; height: 28px; margin-right: 12px; padding-left: 12px; border-left: 1px solid var(--border); color: var(--text-3); font-size: 11px; }
+.pb-sys[hidden], .pb-meter[hidden] { display: none; }
+.pb-meter { display: inline-flex; align-items: center; gap: 6px; }
+.pb-m-l { letter-spacing: .04em; font-weight: 500; }
+.pb-m-bar { width: 26px; height: 4px; border-radius: 2px; background: color-mix(in srgb, var(--text) 12%, transparent); overflow: hidden; }
+.pb-m-bar > i { display: block; height: 100%; width: 0; border-radius: 2px; background: var(--text-2); transition: width var(--mo-d4, .4s) var(--mo-out, ease), background-color var(--mo-d2, .12s) linear; }
+.pb-meter b { min-width: 4ch; text-align: right; font-weight: 500; font-variant-numeric: tabular-nums; color: var(--text-2); }
+.pb-meter.hot .pb-m-bar > i { background: var(--c-orange, #e8894a); }
+.pb-meter.hot b { color: var(--text); }
+:root[data-motion="off"] .pb-m-bar > i { transition: none; }
+@media (max-width: 900px) { .pb-m-bar { display: none; } .pb-sys { gap: 8px; } .pb-meter { gap: 4px; } }
+@media (max-width: 640px) { .pb-sys { margin-right: 8px; padding-left: 8px; } .pb-open { margin-right: 4px; } }
+@media (prefers-reduced-motion: reduce) { .pb-m-bar > i { transition: none; } }
+
 /* ---------- États : chargement, vide, erreur ---------- */
 .pb-skel { flex: none; width: 96px; height: 18px; border-radius: var(--r); background: linear-gradient(90deg, var(--active), var(--hover), var(--active)); background-size: 200% 100%; animation: skel 1.4s ease-in-out infinite; opacity: .6; }
 .pb-skel:nth-child(2) { width: 120px; } .pb-skel:nth-child(3) { width: 80px; }

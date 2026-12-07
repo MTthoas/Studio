@@ -109,6 +109,7 @@ final class ShellCoordinator: NSObject, WKNavigationDelegate, WKUIDelegate, WKDo
         if type == "claude", let action = body["action"] as? String, let id = body["id"] as? Int { claude(action, id: id, body: body) }
         if type == "docker", let action = body["action"] as? String, let id = body["id"] as? Int { docker(action, id: id, body: body) }
         if type == "models", let action = body["action"] as? String, let id = body["id"] as? Int { models(action, id: id, body: body) }
+        if type == "system", let action = body["action"] as? String, let id = body["id"] as? Int { system(action, id: id) }
         if type == "commerce", let action = body["action"] as? String, let id = body["id"] as? Int { commerce(action, id: id, body: body) }
         if type == "browser", let action = body["action"] as? String, let id = body["id"] as? Int { browser(action, id: id, body: body) }
         if type == "update", let action = body["action"] as? String, let id = body["id"] as? Int { update(action, id: id) }
@@ -319,6 +320,18 @@ final class ShellCoordinator: NSObject, WKNavigationDelegate, WKUIDelegate, WKDo
                 return [(id: p, dir: main)] + folders.otherRepos(p).found.map { (id: p, dir: $0.dir) }
             }
             var r = Docker.status(projects: list); r["id"] = id; self.answer(r)
+        }
+        #else
+        answer(["id": id, "ok": false, "message": "Disponible dans l'app Mac."])
+        #endif
+    }
+
+    /// Charge de ce Mac pour la barre du haut : processeur et carte graphique en pourcentage (voir SystemStats.swift).
+    private func system(_ action: String, id: Int) {
+        #if os(macOS)
+        guard action == "stats" else { return answer(["id": id, "ok": false, "message": "Action inconnue."]) }
+        DispatchQueue.global(qos: .utility).async {
+            var r = SystemStats.shared.stats(); r["id"] = id; self.answer(r)
         }
         #else
         answer(["id": id, "ok": false, "message": "Disponible dans l'app Mac."])

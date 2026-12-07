@@ -33,7 +33,7 @@ body.no-side .sl-sidegrip { display: none; }
 .sl-q kbd { flex: none; font: 11px var(--font); padding: 0 5px; border: 1px solid var(--border); border-radius: 4px; color: var(--text-3); }
 .sl-q:focus-within kbd { display: none; }
 /* Filtres des fils : onglets texte sur une ligne, sans bordure ; l'actif ressort par la couleur seule. */
-.sl-filt { display: flex; gap: 12px; padding: 0 14px 6px; overflow-x: auto; scrollbar-width: none; }
+.sl-filt { display: flex; flex: none; gap: 12px; padding: 0 14px 6px; overflow-x: auto; scrollbar-width: none; }
 .sl-filt::-webkit-scrollbar { display: none; }
 .sl-filt:empty { display: none; }
 .sl-ft { flex: none; display: inline-flex; align-items: baseline; gap: 4px; height: 22px; padding: 0; border: 0; background: none; color: var(--text-3); font: var(--t-1) var(--font); cursor: pointer; transition: color var(--mo-d1); }
@@ -963,6 +963,18 @@ button.sl-auto:active { scale: var(--mo-press); }
   .sl-pjchip { max-width: 120px; }
   .sl-top .sl-modes { margin-left: auto; }
 }
+/* Téléphone, Salon plein écran : la liste des fils (sl-threads) OU la conversation, jamais les deux empilées.
+   On arrive sur la liste ; ouvrir ou créer un fil prend tout l'écran, le bouton « Fils » (sl-back) ramène la liste. */
+.sl-back { display: none; flex: none; }
+@media (max-width: 719px) {
+  .pj-lounge .sl-box:not(.sl-multi) .sl-side { flex: 1 1 0; max-height: none; border-bottom: 0; padding: 0 4px; }
+  .pj-lounge .sl-box:not(.sl-multi) .sl-center { flex: 1 1 0; height: auto; min-height: 0; border-radius: 10px 10px 0 0; border-bottom: 0; }
+  .pj-lounge .sl-box:not(.sl-threads, .sl-multi) .sl-side, .pj-lounge .sl-box.sl-threads:not(.sl-multi) .sl-center { display: none; }
+  .pj-lounge .sl-box:not(.sl-multi) .sl-back { display: inline-grid; }
+  .pj-lounge .sl-comp { margin-bottom: max(8px, env(safe-area-inset-bottom, 0px)); }
+}
+/* Écran tactile : pas de clavier, donc pas de rappels de raccourcis (la rangée garde son rôle d'espaceur). */
+@media (hover: none) { .sl-q kbd, .ag-send kbd { display: none; } .sl-keys { visibility: hidden; flex-basis: 0; } }
 @media (max-width: 480px) { .sl-mode-b { min-width: 24px; padding: 0 6px; } }
 /* « Forcer » : coupe le tour en cours, visible seulement quand l'agent du fil travaille. */
 .sl-force { display: inline-flex; align-items: center; gap: 5px; padding-inline: 8px 10px; border-color: transparent; border-radius: 9px; background: none; color: var(--text-2); }

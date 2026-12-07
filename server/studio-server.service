@@ -1,0 +1,68 @@
+# Studio, service autonome (server/studio-server.ts) sous systemd, durci.
+#
+# Installation (une fois, en root) :
+#   useradd --create-home --shell /usr/sbin/nologin studio
+#   sudo -u studio -H git clone https://github.com/<toi>/Studio.git /home/studio/Studio
+#   cd /home/studio/Studio && sudo -u studio -H npm ci --ignore-scripts && sudo -u studio -H npm run build
+#   sudo -u studio -H claude            # connexion de Claude Code, une fois (ou CLAUDE_CODE_OAUTH_TOKEN ci-dessous)
+#   cp server/studio-server.service /etc/systemd/system/ && systemctl daemon-reload && systemctl enable --now studio-server
+#   tailscale serve --bg 8787           # HTTPS sur le tailnet seulement. Jamais « tailscale funnel ».
+#   journalctl -u studio-server -n 20   # le premier code d'appairage s'y affiche
+#   sudo -u studio -H node /home/studio/Studio/server/studio-server.ts code      # un autre code, plus tard
+#
+# Le service n'écoute que sur 127.0.0.1 : sans `tailscale serve`, rien n'est joignable de l'extérieur.
+# Garde le pare-feu du VPS fermé (ufw default deny incoming ; seul tailscale0 est nécessaire).
+[Unit]
+Description=Studio (app web et agents Claude Code, tailnet seulement)
+After=network-online.target tailscaled.service
+Wants=network-online.target
+
+[Service]
+Type=simple
+User=studio
+Group=studio
+WorkingDirectory=/home/studio/Studio
+ExecStart=/usr/bin/node /home/studio/Studio/server/studio-server.ts
+Restart=on-failure
+RestartSec=5
+# Réglages : décommente et adapte. STUDIO_USERS limite l'accès à ces identités Tailscale (fortement conseillé).
+#Environment=STUDIO_USERS=toi@exemple.fr
+#Environment=STUDIO_HOSTS=mon-vps.mon-tailnet.ts.net
+#Environment=STUDIO_ROOT=/home/studio/studio
+#Environment=STUDIO_PORT=8787
+# Jeton Claude Code hors du dépôt, lisible de root seul (chmod 600) : CLAUDE_CODE_OAUTH_TOKEN=...
+#EnvironmentFile=/etc/studio-server.env
+
+# Durcissement : le service et les agents qu'il lance ne voient que /home/studio en écriture.
+NoNewPrivileges=yes
+ProtectSystem=strict
+ProtectHome=tmpfs
+BindPaths=/home/studio
+PrivateTmp=yes
+PrivateDevices=yes
+ProtectKernelTunables=yes
+ProtectKernelModules=yes
+ProtectKernelLogs=yes
+ProtectControlGroups=yes
+ProtectClock=yes
+ProtectHostname=yes
+ProtectProc=invisible
+RestrictNamespaces=yes
+RestrictRealtime=yes
+RestrictSUIDSGID=yes
+LockPersonality=yes
+RemoveIPC=yes
+CapabilityBoundingSet=
+AmbientCapabilities=
+RestrictAddressFamilies=AF_INET AF_INET6 AF_UNIX
+SystemCallArchitectures=native
+SystemCallFilter=@system-service
+SystemCallFilter=~@privileged
+UMask=0077
+# Garde-fous de ressources : un agent emballé ne fait pas tomber le VPS.
+MemoryMax=6G
+TasksMax=512
+LimitNOFILE=8192
+
+[Install]
+WantedBy=multi-user.target

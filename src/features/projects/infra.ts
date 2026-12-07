@@ -368,7 +368,7 @@ export async function click(t: HTMLElement, p: Project | null, reload: () => voi
   // Pendant le test : l'empreinte est celle du serveur saisi, et la confiance relance le test plutôt que la page.
   if (act === 'hostkeys') { if (form) await trust(p, () => void test(form as HTMLFormElement, p), fields(form)); else await trust(p, reload); return true; }
   if (act === 'forget' && form?.dataset.vps !== undefined) { await forgetVps(); return true; }
-  if (act === 'forget' && p && current(p) === VPS_ID) { toast('Le VPS partagé se règle depuis le Salon (bouton VPS).'); return true; }
+  if (act === 'forget' && p && current(p) === VPS_ID) { toast('Le VPS partagé se règle depuis la page Agents (bouton VPS).'); return true; }
   if (act === 'forget' && p) {
     const name = need<HTMLInputElement>('[name=name]', form ?? document).value.trim() || need<HTMLInputElement>('[name=host]', form ?? document).value.trim();
     if (!await confirmBox({ title: `Retirer le serveur « ${name} » ?`, text: 'Studio oublie sa connexion pour ce projet. Rien n’est touché sur le serveur, et la clé SSH reste dans le trousseau.', ok: 'Retirer', danger: true })) return true;
