@@ -16,8 +16,7 @@
     "test": "node scripts/porter.test.ts && node scripts/notes-blocks.test.ts && node scripts/notes-tree.test.ts && node scripts/notes-menus.test.ts",
     "verify": "npm run typecheck && npm run build && npm run check",
     "serve": "node scripts/build.ts --watch --serve",
-    "site": "node scripts/site.ts",
-    "release": "./scripts/release.sh"
+    "site": "node scripts/site.ts"
   },
   "devDependencies": {
     "esbuild": "0.28.2",
