@@ -50,6 +50,21 @@ final class Models {
 
     private let lock = NSLock()
     private var jobs: [Job] = []
+    private var toolLess: [String: Bool] = [:]
+
+    /// Modèle Ollama qui n'appelle pas d'outils (`capabilities` d'/api/show sans « tools » : traduction, Gemma 3…) sur ce Mac
+    /// (`server` nil) ou sur un serveur. Claude Code doit alors partir sans aucun outil, sinon Ollama refuse la requête
+    /// (« does not support tools »). Réponse retenue par machine et par modèle ; Ollama muet ou trop ancien : false.
+    func lacksTools(_ model: String, server: Servers.Server?) -> Bool {
+        let k = (server.map { "\($0.user)@\($0.host):\($0.port)" } ?? "mac") + "|" + model
+        lock.lock(); let known = toolLess[k]; lock.unlock()
+        if let known { return known }
+        let t = Target(project: "", server: "", cfg: server)
+        guard let caps = (http(t, "POST", "/api/show", json: ["model": model], timeout: 8).json as? [String: Any])?["capabilities"] as? [String] else { return false }
+        let v = !caps.contains("tools")
+        lock.lock(); toolLess[k] = v; lock.unlock()
+        return v
+    }
     private static let base = "http://127.0.0.1:11434"
     private static let remotePath = "export PATH=\"$PATH:/usr/local/bin:/snap/bin\"; "
     private static let keepFinished: TimeInterval = 600
@@ -293,8 +308,11 @@ final class Models {
         }
         let models: [[String: Any]] = ((tags as? [String: Any])?["models"] as? [[String: Any]] ?? []).map { m in
             let d = m["details"] as? [String: Any] ?? [:]
-            return ["name": Self.str(m["name"]), "size": Self.int(m["size"]), "params": Self.str(d["parameter_size"]),
-                    "quant": Self.str(d["quantization_level"]), "family": Self.str(d["family"])]
+            var o: [String: Any] = ["name": Self.str(m["name"]), "size": Self.int(m["size"]), "params": Self.str(d["parameter_size"]),
+                                     "quant": Self.str(d["quantization_level"]), "family": Self.str(d["family"])]
+            // Capacités (Ollama récent) : sans « tools », le modèle sert aux agents en discussion seule (Agents.swift).
+            if let c = m["capabilities"] as? [String] { o["tools"] = c.contains("tools") }
+            return o
         }
         let loaded: [[String: Any]] = ((ps as? [String: Any])?["models"] as? [[String: Any]] ?? []).map { m in
             ["name": Self.str(m["name"]), "size": Self.int(m["size"]), "vram": Self.int(m["size_vram"])]

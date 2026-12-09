@@ -1370,6 +1370,7 @@ export default {
   'pour un modèle Ollama de la machine où tourne l’agent (ce Mac ou le serveur). Il reste ensuite proposé dans la liste, sur cet appareil.': 'for an Ollama model on the machine running the agent (this Mac or the server). It then stays offered in the list, on this device.',
   'Modèle utilisé par Claude Code : Claude, ou un modèle local d’Ollama. Auto : le plus économe qui suffit à la consigne en cours': 'Model used by Claude Code: Claude, or a local Ollama model. Auto: the most economical one that suffices for the current instruction',
   'Modèles locaux (Ollama)': 'Local models (Ollama)',
+  'discussion': 'chat only',
   'Sur le Mac': 'On the Mac',
   'Sur {0}': 'On {0}',
   'Sur le serveur': 'On the server',

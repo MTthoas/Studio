@@ -4,6 +4,8 @@
 //   - les modèles ajoutés à la main à la liste.
 // Tout reste dans le stockage local du navigateur, comme les noms des conversations.
 
+import { entryOf } from '../modelcatalog.ts';
+
 // ---------- Brouillons ----------
 /** `fan` : répartition entre plusieurs agents ('' : un seul, 'notes' : un par note jointe, 'lines' : un par ligne). */
 export interface Draft { text: string; notes: string[]; mode: string; tests: boolean; fan?: string; at: number }
@@ -65,6 +67,16 @@ const LOCAL_RE = /^ollama\/[A-Za-z0-9][A-Za-z0-9._/-]{0,100}(?::[A-Za-z0-9._-]{1
 export const isLocal = (v: string): boolean => LOCAL_RE.test(v);
 /** Modèle accepté pour un agent : alias ou identifiant Claude, ou modèle Ollama. */
 export const validModel = (v: string): boolean => MODEL_RE.test(v) || isLocal(v);
+/** Capacités lues par la vue Modèles (`models status`, champ `tools`) : nom Ollama → appelle des outils ou non. */
+const localTools = new Map<string, boolean>();
+export const setLocalTools = (name: string, tools: boolean): void => { localTools.set(name, tools); };
+/** Modèle Ollama qui n'appelle pas d'outils (traduction, Gemma 3, Phi-4…) : le Mac le lance en discussion seule, sans outils
+ *  (Agents.swift, `chatOnly`). D'après Ollama s'il l'a dit, sinon d'après le catalogue ; inconnu : on suppose qu'il en a. */
+export const noTools = (v: string): boolean => {
+  if (!isLocal(v)) return false;
+  const name = v.slice(LOCAL_PREFIX.length), said = localTools.get(name);
+  return said !== undefined ? !said : entryOf(name)?.tools === false;
+};
 const str = (v: unknown): string => typeof v === 'string' ? v : '';
 const choice = (v: unknown): Choice => { const c = (v ?? {}) as Partial<Choice>; return { model: str(c.model), effort: str(c.effort) }; };
 
