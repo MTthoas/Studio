@@ -2,8 +2,8 @@
 // Les tailles sont celles du téléchargement (quantification par défaut d'Ollama), arrondies : elles servent à
 // estimer la place et la mémoire, pas à facturer. Tout autre modèle s'installe par son nom (champ libre de la vue).
 
-export type Kind = 'general' | 'code' | 'reason' | 'vision' | 'light' | 'marketing';
-export const KINDS: [Kind | '', string][] = [['', 'Tous'], ['general', 'Polyvalent'], ['code', 'Code'], ['reason', 'Raisonnement'], ['vision', 'Vision'], ['light', 'Léger'], ['marketing', 'Marketing']];
+export type Kind = 'general' | 'code' | 'reason' | 'vision' | 'light' | 'marketing' | 'translate';
+export const KINDS: [Kind | '', string][] = [['', 'Tous'], ['general', 'Polyvalent'], ['code', 'Code'], ['reason', 'Raisonnement'], ['vision', 'Vision'], ['light', 'Léger'], ['marketing', 'Marketing'], ['translate', 'Traduction']];
 
 export interface Variant { tag: string; gb: number }
 export interface Entry {
@@ -31,20 +31,24 @@ export const CATALOG: Entry[] = [
     variants: [{ tag: '70b', gb: 43 }] },
   { id: 'gemma3', name: 'Gemma 3', by: 'Google', desc: 'Rédaction soignée et lecture d’images : le bon choix d’un Mac à 8 Go pour des textes de vente. N’appelle pas d’outils.', kinds: ['general', 'vision', 'light', 'marketing'], tools: false, def: '4b',
     variants: [{ tag: '1b', gb: 0.8 }, { tag: '4b', gb: 3.4 }, { tag: '12b', gb: 8.2 }, { tag: '27b', gb: 17 }] },
-  { id: 'gemma4', name: 'Gemma 4', by: 'Google', desc: 'Le successeur de Gemma 3 : multilingue, lit les images (photos de produits), réfléchit et appelle des outils.', kinds: ['general', 'vision', 'reason', 'marketing'], tools: true, def: '12b',
+  { id: 'gemma4', name: 'Gemma 4', by: 'Google', desc: 'Le successeur de Gemma 3 : multilingue, lit les images (photos de produits), réfléchit et appelle des outils.', kinds: ['general', 'vision', 'reason', 'marketing', 'translate'], tools: true, def: '12b',
     variants: [{ tag: 'e2b', gb: 7.5 }, { tag: 'e4b', gb: 9.5 }, { tag: '12b', gb: 8 }, { tag: '26b', gb: 19 }, { tag: '31b', gb: 20 }] },
   { id: 'mistral-small', name: 'Mistral Small', by: 'Mistral AI', desc: 'Modèle français, à l’aise avec les outils et les longues consignes.', kinds: ['general'], tools: true, def: '24b',
     variants: [{ tag: '24b', gb: 14 }] },
-  { id: 'mistral-small3.2', name: 'Mistral Small 3.2', by: 'Mistral AI', desc: 'Le plus à l’aise en français pour écrire fiches produits et annonces, et il lit aussi les photos.', kinds: ['general', 'vision', 'marketing'], tools: true, def: '24b',
+  { id: 'mistral-small3.2', name: 'Mistral Small 3.2', by: 'Mistral AI', desc: 'Le plus à l’aise en français pour écrire fiches produits et annonces, et il lit aussi les photos.', kinds: ['general', 'vision', 'marketing', 'translate'], tools: true, def: '24b',
     variants: [{ tag: '24b', gb: 15 }] },
   { id: 'ministral-3', name: 'Ministral 3', by: 'Mistral AI', desc: 'Petite famille de Mistral pour les machines modestes : lit les images, appelle des outils, très long contexte.', kinds: ['general', 'vision', 'light', 'marketing'], tools: true, def: '8b',
     variants: [{ tag: '3b', gb: 3 }, { tag: '8b', gb: 6 }, { tag: '14b', gb: 9.1 }] },
   { id: 'mistral-nemo', name: 'Mistral Nemo', by: 'Mistral AI', desc: 'Bon compromis en français, grande fenêtre de contexte.', kinds: ['general', 'marketing'], tools: true, def: '12b',
     variants: [{ tag: '12b', gb: 7.1 }] },
-  { id: 'qwen3.5', name: 'Qwen 3.5', by: 'Alibaba', desc: 'Générale et multilingue, lit les images, réfléchit avant de répondre : une gamme de 0,8 à 122 milliards de paramètres.', kinds: ['general', 'vision', 'reason', 'marketing'], tools: true, def: '9b',
+  { id: 'qwen3.5', name: 'Qwen 3.5', by: 'Alibaba', desc: 'Générale et multilingue, lit les images, réfléchit avant de répondre : une gamme de 0,8 à 122 milliards de paramètres.', kinds: ['general', 'vision', 'reason', 'marketing', 'translate'], tools: true, def: '9b',
     variants: [{ tag: '0.8b', gb: 1.3 }, { tag: '2b', gb: 3.1 }, { tag: '4b', gb: 4 }, { tag: '9b', gb: 7.6 }, { tag: '27b', gb: 20 }, { tag: '35b', gb: 22 }] },
-  { id: 'aya-expanse', name: 'Aya Expanse', by: 'Cohere', desc: 'Entraîné pour 23 langues : traduire et adapter une fiche produit pour plusieurs marchés.', kinds: ['general', 'marketing'], tools: true, def: '8b',
+  { id: 'aya-expanse', name: 'Aya Expanse', by: 'Cohere', desc: 'Entraîné pour 23 langues : traduire et adapter une fiche produit pour plusieurs marchés.', kinds: ['general', 'marketing', 'translate'], tools: true, def: '8b',
     variants: [{ tag: '8b', gb: 5.1 }, { tag: '32b', gb: 20 }] },
+  { id: 'translategemma', name: 'TranslateGemma', by: 'Google', desc: 'Dédié à la traduction (55 langues), tiré de Gemma 3 : rend seulement le texte traduit, garde titres, listes et code d’un fichier .md. N’appelle pas d’outils.', kinds: ['translate'], tools: false, def: '12b',
+    variants: [{ tag: '4b', gb: 3.3 }, { tag: '12b', gb: 8.1 }, { tag: '27b', gb: 17 }] },
+  { id: 'MedAIBase/Tencent-HY-MT1.5', name: 'Hunyuan-MT 1.5', by: 'Tencent (dépôt communautaire)', desc: 'Dédié à la traduction (33 langues), conserve la mise en forme et les balises, très long contexte pour les gros fichiers .md. N’appelle pas d’outils.', kinds: ['translate', 'light'], tools: false, def: '7b',
+    variants: [{ tag: '1.8b', gb: 1.1 }, { tag: '7b', gb: 4.6 }] },
   { id: 'qwen2.5-coder', name: 'Qwen 2.5 Coder', by: 'Alibaba', desc: 'Spécialisé dans le code : écriture, relecture, explication.', kinds: ['code'], tools: true, def: '7b',
     variants: [{ tag: '1.5b', gb: 1 }, { tag: '7b', gb: 4.7 }, { tag: '14b', gb: 9 }, { tag: '32b', gb: 20 }] },
   { id: 'devstral', name: 'Devstral', by: 'Mistral AI', desc: 'Conçu pour les agents de code : parcourt un dépôt, modifie plusieurs fichiers.', kinds: ['code'], tools: true, def: '24b',
@@ -60,7 +64,7 @@ export const CATALOG: Entry[] = [
 ];
 
 /** Fiche du catalogue d'un modèle installé (`qwen3:8b` → Qwen 3), s'il en fait partie. */
-export const entryOf = (model: string): Entry | undefined => CATALOG.find(e => e.id === model.split(':')[0]);
+export const entryOf = (model: string): Entry | undefined => CATALOG.find(e => e.id.toLowerCase() === model.split(':')[0]?.toLowerCase());
 
 // ---------- Marketing ----------
 // Choix pour rédiger fiches produits, annonces et textes de pub (surtout en français), du plus au moins conseillé.
