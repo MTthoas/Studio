@@ -566,7 +566,11 @@ final class Agents {
         }
         // Sous-agents (outil Agent) : demandés par la consigne, jamais pour l'orchestrateur. Ils héritent des outils et
         // des permissions de l'agent, et tournent dans le même processus, donc dans la même bulle.
-        let team = body["internal"] as? Bool == true ? nil : AgentTeam(body["subagents"])
+        // Modèle Ollama sans outils (traduction…) : discussion seule. Claude Code part sans aucun outil, sous-agent, navigateur
+        // ni tableau d'équipe, avec une consigne système courte à la place de la sienne : sinon Ollama refuse (« does not support tools »).
+        let askedLocal = (model ?? "").hasPrefix(Self.localPrefix) ? String((model ?? "").dropFirst(Self.localPrefix.count)) : ""
+        let chatOnly = !askedLocal.isEmpty && body["internal"] as? Bool != true && Models.validModel(askedLocal) && Models.shared.lacksTools(askedLocal, server: server)
+        let team = body["internal"] as? Bool == true || chatOnly ? nil : AgentTeam(body["subagents"])
         // Artifacts (pages publiées sur claude.ai) : sur ce Mac seulement, jamais pour l'orchestrateur ni avec un modèle Ollama
         // (il faut une session claude.ai). L'outil est coupé par défaut en mode -p : CLAUDE_CODE_ARTIFACT=1 le rouvre.
         // Sa définition pèse ~16 000 tokens, relus à chaque appel d'outil (près de la moitié du socle d'un agent) : avec
@@ -574,17 +578,17 @@ final class Agents {
         // changer la liste d'outils fait réécrire tout le cache de la conversation.
         let artifactsAllowed = AgentPermissions.artifacts && !onServer && body["internal"] as? Bool != true && !(model ?? "").hasPrefix(Self.localPrefix)
         let artifactsOK = artifactsAllowed && (!AgentTuning.artifactAuto || AgentTuning.wantsArtifact(prompt) || AgentTuning.hadArtifact(resume))
-        let tools = AgentPermissions.tools(mode: mode, commands: tests, shell: shell) + (team == nil ? [] : ["Agent"]) + (artifactsOK ? ["Artifact"] : [])
+        let tools = chatOnly ? [] : AgentPermissions.tools(mode: mode, commands: tests, shell: shell) + (team == nil ? [] : ["Agent"]) + (artifactsOK ? ["Artifact"] : [])
         // Testeur dédié : seul le sous-agent « testeur » a Bash, et seulement si l'agent en a un (commandes permises ou bulle).
         let tester = team?.hasTester == true && (tests || shell)
         args += ["--tools", tools.joined(separator: ",")]
         if let j = team?.json(tools: tools, tester: tester) { args += ["--agents", j] }
         // Tableau d'équipe (AgentBoard) : en mode Modifier sur ce Mac, pour un agent qui délègue ou qui fait partie d'un groupe.
         let wtName = cwd.range(of: "/.claude/worktrees/").map { String(cwd[$0.upperBound...]) } ?? ""
-        let board = onServer || mode != "edit" || body["internal"] as? Bool == true || wtName.isEmpty
+        let board = chatOnly || onServer || mode != "edit" || body["internal"] as? Bool == true || wtName.isEmpty
             || (team == nil && ProjectFolders.groupOf(wtName) == nil) ? nil : AgentBoard.prepare(repo: dir, worktree: wtName, team: team != nil, tester: tester)
         // Navigateur : sur ce Mac seulement, jamais pour l'orchestrateur ; ses outils sont permis en bloc (`mcp__browser`).
-        let browse = onServer || body["internal"] as? Bool == true ? nil : AgentPermissions.browserSetup(bubble: bubble != nil)
+        let browse = chatOnly || onServer || body["internal"] as? Bool == true ? nil : AgentPermissions.browserSetup(bubble: bubble != nil)
         if let b = browse { args += ["--mcp-config", b.config] }
         let useModel = model ?? "", useEffort = effort ?? ""
         // Modèle Ollama (`ollama/<nom>`, vue Modèles) : Claude Code est branché sur l'Ollama de la machine qui le fait
@@ -615,10 +619,10 @@ final class Agents {
         let added = [AgentTuning.prompt(mode: mode, tests: tests, items: items, shell: shell, tester: tester, plain: plain), team?.prompt(edit: mode == "edit", tester: tester) ?? "",
                      artifactsOK ? AgentPermissions.artifactLine : artifactsAllowed ? AgentPermissions.artifactLater : "", browse?.prompt ?? "", mobileNote, voice,
                      repoNote, groupNote, captureNote, board?.prompt ?? ""].filter { !$0.isEmpty }.joined(separator: "\n\n")
-        if !added.isEmpty { args += ["--append-system-prompt", added] }
+        if chatOnly { args += ["--system-prompt", AgentTuning.chatOnly] } else if !added.isEmpty { args += ["--append-system-prompt", added] }
         let closed = onServer ? [] : AgentPermissions.privateReads(project: pid, dirs: [dir, cwd] + addDirs)
-        if !closed.isEmpty { args += ["--disallowedTools"] + closed }
-        args += ["--allowedTools"] + AgentPermissions.allowed(tools: tools, commands: tests, shell: shell) + (browse == nil ? [] : ["mcp__\(AgentPermissions.browserServer)"])
+        if !closed.isEmpty && !chatOnly { args += ["--disallowedTools"] + closed }
+        if !chatOnly { args += ["--allowedTools"] + AgentPermissions.allowed(tools: tools, commands: tests, shell: shell) + (browse == nil ? [] : ["mcp__\(AgentPermissions.browserServer)"]) }
 
         let run = Run(id: UUID().uuidString, project: pid, mode: mode, prompt: String(prompt.prefix(500)))
         run.model = modelOK ? useModel : ""; run.effort = effortOK ? useEffort : ""; run.artifactTool = artifactsOK
@@ -1348,6 +1352,8 @@ enum AgentBoard {
 /// y compris ceux de l'orchestrateur, des messages en attente et des appareils liés.
 enum AgentTuning {
     private static let store = "studio.agents.tuning"
+    /// Consigne système d'un modèle Ollama sans outils (traduction…), à la place de celle de Claude Code : discussion seule.
+    static let chatOnly = "Tu discutes avec l'utilisateur dans Studio. Tu n'as aucun outil : ni fichiers, ni commandes, ni web. Réponds directement à son message, dans la langue qu'il demande (sinon la sienne)."
     /// Ton du Salon (src/features/projects/salon.ts) : des messages de discussion, pas des pavés.
     static let chat = """
         Ici, l'utilisateur te lit comme dans une messagerie : écris comme à l'oral, en messages courts, une à trois phrases \

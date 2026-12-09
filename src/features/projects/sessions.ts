@@ -31,7 +31,6 @@ import { vpsOnly } from './monitor.ts';
 import * as porter from './porter.ts';
 import { t as tr } from '../../ui/i18n.ts';
 import type { Project } from './model.ts';
-import { entryOf } from '../modelcatalog.ts';
 
 interface Tokens { input: number; output: number; cacheRead: number; cacheWrite: number }
 export interface Session { id: string; title: string; /** Titre écrit par Claude Code lui-même, s'il y en a un. */ aiTitle?: string; firstPrompt?: string; branch: string; worktree: string; started: string; updated: string; /** Dernier vrai échange (absent avec une app Mac ancienne). */ active?: string; live: boolean; models: string[]; prompts: number; lastPrompt: string; tokens: Tokens; tools: Record<string, number>; files: string[]; /** Lignes ajoutées et retirées sur la session (absent avec une app Mac ancienne). */ lines?: { add: number; del: number };
@@ -408,13 +407,9 @@ export function modelOptions(cur: string, other = true): string {
   for (const v of [...saved.extraModels(), cur]) if (v && !list.some(x => x[0] === v) && !local.includes(v)) list.push([v, modelName(v)]);
   const opt = ([v, l]: [string, string]) => `<option value="${esc(v)}"${v === cur ? ' selected' : ''}>${esc(l)}</option>`;
   return list.map(opt).join('')
-    + (local.length ? `<optgroup label="${esc(tr('Modèles locaux (Ollama)'))}">${local.map(v => opt([v, v.slice(saved.LOCAL_PREFIX.length)])).join('')}</optgroup>` : '')
+    + (local.length ? `<optgroup label="${esc(tr('Modèles locaux (Ollama)'))}">${local.map(v => opt([v, v.slice(saved.LOCAL_PREFIX.length) + (saved.noTools(v) ? ` · ${tr('discussion')}` : '')])).join('')}</optgroup>` : '')
     + (other ? `<option value="${OTHER}">Autre modèle…</option>` : '');
 }
-/** Modèle Ollama du catalogue qui n'appelle pas d'outils (traduction, Gemma 3, Phi-4…) : Claude Code envoie toujours les siens,
- *  Ollama refuserait la requête (« does not support tools »). Un modèle hors catalogue est laissé passer. */
-export const noTools = (v: string): boolean => saved.isLocal(v) && entryOf(v.slice(saved.LOCAL_PREFIX.length))?.tools === false;
-export const NO_TOOLS = (v: string): string => `${v.slice(saved.LOCAL_PREFIX.length)} n’appelle pas d’outils : il ne peut pas servir d’agent. Choisis un autre modèle.`;
 /** Modèles Ollama installés sur ce Mac (vue Modèles), proposés aux agents : relus au plus toutes les 5 minutes.
  *  Repeint les champs de l'Espace agents ; `onChange` sert aux autres (Salon). */
 let localModels: string[] = [], localAt = 0;
@@ -422,8 +417,9 @@ export async function loadLocalModels(onChange?: () => void): Promise<void> {
   if (!ai.cc.onMac() || Date.now() - localAt < 300000) return;
   localAt = Date.now();
   const r = await native.call('models', 'status', { project: '', server: '' }, 30000);
-  const found = r.ok && r.running !== false && Array.isArray(r.models) ? (r.models as { name?: unknown }[]) : [];
-  const list = found.map(m => typeof m.name === 'string' ? saved.LOCAL_PREFIX + m.name : '').filter(v => saved.isLocal(v) && !noTools(v));
+  const found = r.ok && r.running !== false && Array.isArray(r.models) ? (r.models as { name?: unknown; tools?: unknown }[]) : [];
+  for (const m of found) if (typeof m.name === 'string' && typeof m.tools === 'boolean') saved.setLocalTools(m.name, m.tools);
+  const list = found.map(m => typeof m.name === 'string' ? saved.LOCAL_PREFIX + m.name : '').filter(saved.isLocal);
   if (list.join() === localModels.join()) return;
   localModels = list;
   document.querySelectorAll<HTMLSelectElement>('.ag-compose select[name=model]').forEach(s => { if (s.value !== OTHER) s.innerHTML = modelOptions(s.value); });
@@ -682,7 +678,6 @@ export function bindComposer(root: HTMLElement, p: Project, onStarted: (r: Agent
       : lines.length > 1 ? lines.map(l => ({ text: l, notes: noteIds }))
       : counted.n > 1 ? Array.from({ length: counted.n }, () => ({ text: counted.text, notes: noteIds })) : [{ text, notes: noteIds }];
     const many = units.length > 1;
-    const mdl = (f.elements.namedItem('model') as HTMLSelectElement | null)?.value ?? ''; if (noTools(mdl)) { toast(NO_TOOLS(mdl)); return; }
     if (units.length > FAN_MAX) { toast(`${units.length} agents demandés : ${FAN_MAX} à la fois au plus. Réduis la liste, ou lance-la en plusieurs fois.`); return; }
     if (many && !await confirmBox({ title: `Lancer ${units.length} agents ?`, text: `Ils travaillent en parallèle, chacun dans sa propre copie isolée du dépôt, avec ${fan === 'notes' ? 'une des notes jointes' : fan === 'lines' ? 'une ligne de la consigne' : 'la même consigne'}. Ils consomment ton abonnement Claude en même temps.`, ok: `Lancer ${units.length} agents` })) return;
     // Le contenu des notes ne passe plus dans la consigne : il part scellé (noteseal.ts), le Mac ne le déchiffre qu'au lancement de Claude.
@@ -722,7 +717,7 @@ export function bindComposer(root: HTMLElement, p: Project, onStarted: (r: Agent
     // « Auto » n'est jamais envoyé : remplacé par le modèle (et l'effort) qui suffit à cette consigne.
     const body: Record<string, unknown> = { project: p.id, ...resolveChoice(f, picked), repos: p.stack };
     if (f.dataset.session) { body.session = f.dataset.session; if (f.dataset.machine) body.machine = f.dataset.machine; if (cut) body.inject = true; }
-    else { body.mode = f.querySelector<HTMLInputElement>('[name=mode]:checked')?.value ?? 'edit'; body.tests = !!val('tests')?.checked && !f.classList.contains('on-server'); const mc = val('machine'); if (mc && !mc.hidden) { const [m, s] = mc.value.split(':'); body.machine = m; if (s) body.server = s; } }
+    else { body.mode = saved.noTools(String(body.model ?? '')) ? 'read' : f.querySelector<HTMLInputElement>('[name=mode]:checked')?.value ?? 'edit'; body.tests = !!val('tests')?.checked && !f.classList.contains('on-server'); const mc = val('machine'); if (mc && !mc.hidden) { const [m, s] = mc.value.split(':'); body.machine = m; if (s) body.server = s; } }
     Object.assign(body0, body);
     // Sans image, le bouton reste libre (le message suivant peut partir tout de suite) ; avec, il attend : elles ne partent qu'une fois.
     if (!early || pics) btn.disabled = true;

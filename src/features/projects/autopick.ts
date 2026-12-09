@@ -1,6 +1,7 @@
 // Choix automatique du modèle et de l'effort d'après la consigne en cours (entrée « Auto » du formulaire d'agent).
 // But : ne pas payer Opus pour renommer une variable, ni confier une refonte à Haiku. Tout se joue sur la page,
 // sans appel réseau : longueur, structure et mots de la consigne.
+import { noTools } from './drafts.ts';
 
 /** Valeur de l'entrée « Auto » dans la liste des modèles (jamais envoyée au Mac : remplacée par `pickFor`). */
 export const AUTO = 'auto';
@@ -27,7 +28,7 @@ export function routes(): Record<Tier, string> {
   if (!routed) {
     let o: Partial<Record<Tier, unknown>> = {};
     try { o = JSON.parse(localStorage.getItem(ROUTES) ?? '{}') as Partial<Record<Tier, unknown>>; } catch { /* réglage illisible : défaut */ }
-    const ok = (v: unknown): v is string => typeof v === 'string' && /^[A-Za-z0-9][\w.:/-]{0,80}$/.test(v);
+    const ok = (v: unknown): v is string => typeof v === 'string' && /^[A-Za-z0-9][\w.:/-]{0,80}$/.test(v) && !noTools(v);
     routed = { light: ok(o.light) ? o.light : BASE.light, standard: ok(o.standard) ? o.standard : BASE.standard, deep: ok(o.deep) ? o.deep : BASE.deep, ui: ok(o.ui) ? o.ui : BASE.ui };
   }
   return { ...routed };
