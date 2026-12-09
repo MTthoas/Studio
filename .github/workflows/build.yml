@@ -1,0 +1,239 @@
+# Studio : vérifications, build de l'app Mac et publication.
+#   Ne pas retirer le job macOS : l'app Mac se met à jour (bouton « Mettre à jour ») en téléchargeant
+#   Studio-macOS.zip dans la dernière Release (native/Shared/Updater.swift). Sans lui, les Mac ne reçoivent plus rien.
+#   Coût : nul (dépôt public, runners hébergés gratuits). Seule l'attente d'un runner macOS peut être longue.
+#   check   → types TypeScript stricts, build, cache hors ligne complet, aucun secret dans le code (Ubuntu, ~20 s)
+#   native  → sur UN seul runner macOS : construit Studio.app (signée Developer ID et notarisée si les secrets Apple
+#             sont renseignés, sinon signée « ad hoc »). L'app iPhone n'est plus compilée ici (./native/iphone.sh).
+#   release → publie une Release avec l'app Mac et l'app web, et le paquet @mtthoas/studio dans les Packages
+#
+# Quand le build se lance :
+#   - push sur main ou tag v…  → build complet + publication ;
+#   - pull request → vérifications Ubuntu seulement : jamais de runner macOS, donc jamais d'attente sur une PR ;
+#   - PR fermée ou fusionnée → une exécution vide qui annule le build de PR encore en cours ;
+#   - à la main (Actions → Build → Run workflow) → build complet, sans publication hors de main.
+#
+# Runners macOS lents à arriver (parfois 10 minutes et plus) : on les demande le moins possible.
+#   - un seul job macOS, et seulement sur main : une PR n'en consomme aucun ;
+#   - sur main, un seul build en attente à la fois (voir concurrency) : une série de fusions ne fait qu'UNE demande de
+#     runner, pour le dernier commit, qui contient tout ;
+#   - le temps d'attente ne compte pas dans timeout-minutes : un build « Waiting for a runner » finit toujours par
+#     partir, il n'y a rien à relancer. Pour publier plus tôt, rien ne sert d'annuler : la file reste la même.
+name: Build
+
+on:
+  push:
+    branches: [main]
+    tags: ['v*']
+  pull_request:
+    types: [opened, synchronize, reopened, closed]
+  workflow_dispatch:
+
+# Par défaut, le jeton du workflow ne peut que lire le dépôt.
+permissions:
+  contents: read
+
+# Un seul build à la fois par PR (ou par branche lancée à la main) : un nouveau push, ou la fusion, annule le build
+# devenu périmé.
+# Sur main (et sur un tag), un seul build à la fois aussi, mais jamais annulé en cours : GitHub ne garde qu'UN build en
+# attente dans le groupe et remplace l'ancien par le plus récent. C'est voulu : le dernier commit de main contient
+# toutes les fusions d'avant, donc une seule version « avec tout » sort, et dans l'ordre.
+# Avant, chaque fusion avait son propre groupe : deux fusions rapprochées lançaient deux builds macOS en parallèle ; le
+# plus ancien, servi plus tard par un runner, publiait APRÈS le plus récent (v1.0.301 après v1.0.302, sans la
+# dernière fusion) et son paquet npm échouait. La garde « Déjà publié ? » du job release couvre ce qui resterait.
+concurrency:
+  group: ${{ github.workflow }}-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+jobs:
+  check:
+    name: Vérifications
+    # PR fermée ou fusionnée : rien à vérifier, l'exécution ne sert qu'à annuler le build de PR en cours.
+    if: github.event.action != 'closed'
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 24
+          cache: npm
+      - run: npm ci --no-audit --no-fund
+      - name: Types (TypeScript strict)
+        run: npm run typecheck
+      - name: Build
+        run: npm run build
+      - name: Vérifications du build
+        run: npm run check
+      - name: Archiver l'app web
+        run: cd dist && zip -qr ../Studio-web.zip . -x '*.map'
+      - uses: actions/upload-artifact@v7
+        with:
+          name: Studio-web
+          path: Studio-web.zip
+          retention-days: 30
+
+  native:
+    name: App Mac
+    needs: check
+    # Jamais sur une PR : c'est le seul job qui attend un runner macOS.
+    if: github.event_name != 'pull_request'
+    runs-on: macos-15
+    timeout-minutes: 30
+    outputs:
+      version: ${{ steps.v.outputs.version }}
+    env:
+      STUDIO_ARCHS: arm64 x86_64
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 24
+          cache: npm
+      - run: npm ci --no-audit --no-fund
+      # Version de la Release, reprise par le job Publication.
+      - name: Version
+        id: v
+        run: |
+          if [[ "$GITHUB_REF" == refs/tags/v* ]]; then
+            VERSION="${GITHUB_REF_NAME#v}"
+          else
+            # Push sur main : version de package.json + numéro de build (ex. 1.0.42)
+            VERSION="$(node -p "require('./package.json').version.split('.').slice(0, 2).join('.')").${GITHUB_RUN_NUMBER}"
+          fi
+          echo "version=$VERSION" >> "$GITHUB_OUTPUT"
+      # Signature Developer ID : seulement pour ce qui sera publié (push sur main ou tag), et seulement si les
+      # secrets existent. Sinon l'app reste signée « ad hoc » : elle marche, mais macOS la bloque après un
+      # téléchargement par navigateur (voir README, « Signature et notarisation »).
+      - name: Certificat Developer ID
+        if: github.event_name == 'push'
+        env:
+          MACOS_CERTIFICATE: ${{ secrets.MACOS_CERTIFICATE }}
+          MACOS_CERTIFICATE_PWD: ${{ secrets.MACOS_CERTIFICATE_PWD }}
+        run: |
+          if [ -z "$MACOS_CERTIFICATE" ]; then echo "Pas de certificat : signature ad hoc."; exit 0; fi
+          KEYCHAIN="$RUNNER_TEMP/signature.keychain-db"
+          KEYCHAIN_PWD="$(uuidgen)"
+          printf '%s' "$MACOS_CERTIFICATE" | base64 --decode > "$RUNNER_TEMP/certificat.p12"
+          security create-keychain -p "$KEYCHAIN_PWD" "$KEYCHAIN"
+          security set-keychain-settings -lut 3600 "$KEYCHAIN"
+          security unlock-keychain -p "$KEYCHAIN_PWD" "$KEYCHAIN"
+          security import "$RUNNER_TEMP/certificat.p12" -P "$MACOS_CERTIFICATE_PWD" -f pkcs12 -k "$KEYCHAIN" -T /usr/bin/codesign
+          rm "$RUNNER_TEMP/certificat.p12"
+          security set-key-partition-list -S apple-tool:,apple: -k "$KEYCHAIN_PWD" "$KEYCHAIN" >/dev/null
+          security list-keychains -d user -s "$KEYCHAIN" login.keychain-db
+          IDENTITY="$(security find-identity -v -p codesigning "$KEYCHAIN" | awk -F'"' '/Developer ID Application/ { print $2; exit }')"
+          if [ -z "$IDENTITY" ]; then echo "::error::MACOS_CERTIFICATE ne contient pas de certificat « Developer ID Application »."; exit 1; fi
+          echo "SIGN_IDENTITY=$IDENTITY" >> "$GITHUB_ENV"
+      - name: Construire Studio.app
+        run: ./native/build-mac.sh
+      - name: Vérifier le binaire
+        run: |
+          lipo -archs native/build/Studio.app/Contents/MacOS/Studio
+          codesign --verify --deep --strict --verbose native/build/Studio.app
+      # Notarisation : Apple analyse l'app et délivre un ticket, agrafé dans l'app pour qu'elle s'ouvre même hors ligne.
+      - name: Notariser
+        if: env.SIGN_IDENTITY != ''
+        env:
+          APPLE_ID: ${{ secrets.APPLE_ID }}
+          APPLE_TEAM_ID: ${{ secrets.APPLE_TEAM_ID }}
+          APPLE_APP_PASSWORD: ${{ secrets.APPLE_APP_PASSWORD }}
+        run: |
+          if [ -z "$APPLE_ID" ] || [ -z "$APPLE_TEAM_ID" ] || [ -z "$APPLE_APP_PASSWORD" ]; then
+            echo "::error::App signée mais secrets de notarisation absents (APPLE_ID, APPLE_TEAM_ID, APPLE_APP_PASSWORD)."; exit 1
+          fi
+          ditto -c -k --keepParent native/build/Studio.app "$RUNNER_TEMP/notarisation.zip"
+          xcrun notarytool submit "$RUNNER_TEMP/notarisation.zip" --wait --timeout 15m \
+            --apple-id "$APPLE_ID" --team-id "$APPLE_TEAM_ID" --password "$APPLE_APP_PASSWORD"
+          xcrun stapler staple native/build/Studio.app
+          # Ce que fera Gatekeeper chez l'utilisateur : doit répondre « accepted, source=Notarized Developer ID ».
+          spctl --assess --type execute --verbose=2 native/build/Studio.app
+      - name: Archiver
+        run: ditto -c -k --keepParent native/build/Studio.app Studio-macOS.zip
+      - uses: actions/upload-artifact@v7
+        with:
+          name: Studio-macOS
+          path: Studio-macOS.zip
+          retention-days: 30
+
+
+  release:
+    name: Publication
+    if: github.event_name == 'push' && (github.ref == 'refs/heads/main' || startsWith(github.ref, 'refs/tags/v'))
+    needs: native
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      contents: write   # créer la Release
+      packages: write   # publier le paquet dans GitHub Packages
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+          # Tout l'historique : la garde ci-dessous compare ce commit à celui de la dernière Release.
+          fetch-depth: 0
+      # Une Release plus récente qui contient déjà ce commit : publier celle-ci la ferait passer pour la dernière
+      # (l'updater prend /releases/latest) sans les fusions d'après, et le paquet npm, de version plus basse, échoue.
+      - name: Déjà publié ?
+        id: deja
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          LAST="$(gh api "repos/$GITHUB_REPOSITORY/releases/latest" --jq .target_commitish 2>/dev/null || true)"
+          if [[ "$GITHUB_REF" == refs/heads/main && -n "$LAST" && "$LAST" != "$GITHUB_SHA" ]] \
+             && git merge-base --is-ancestor "$GITHUB_SHA" "$LAST" 2>/dev/null; then
+            echo "Ce commit est déjà dans la Release de $LAST : rien à publier."
+            echo "skip=true" >> "$GITHUB_OUTPUT"
+          fi
+      - uses: actions/setup-node@v7
+        if: steps.deja.outputs.skip != 'true'
+        with:
+          node-version: 24
+          registry-url: https://npm.pkg.github.com
+          scope: '@mtthoas'
+      # Calculée par le job native.
+      - name: Version
+        id: v
+        if: steps.deja.outputs.skip != 'true'
+        run: echo "version=${{ needs.native.outputs.version }}" >> "$GITHUB_OUTPUT"
+      - uses: actions/download-artifact@v8
+        if: steps.deja.outputs.skip != 'true'
+        with:
+          name: Studio-macOS
+      - uses: actions/download-artifact@v8
+        if: steps.deja.outputs.skip != 'true'
+        with:
+          name: Studio-web
+      - name: Créer la Release
+        if: steps.deja.outputs.skip != 'true'
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          TAG="v${{ steps.v.outputs.version }}"
+          gh release view "$TAG" --repo "$GITHUB_REPOSITORY" >/dev/null 2>&1 || \
+            gh release create "$TAG" Studio-macOS.zip Studio-web.zip \
+              --repo "$GITHUB_REPOSITORY" --target "$GITHUB_SHA" --title "Studio $TAG" --generate-notes
+      - name: Publier le paquet @mtthoas/studio
+        if: steps.deja.outputs.skip != 'true'
+        env:
+          NODE_AUTH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          VERSION: ${{ steps.v.outputs.version }}
+        run: |
+          mkdir -p pkg/dist && unzip -q Studio-web.zip -d pkg/dist
+          cp README.md LICENSE pkg/
+          node -e '
+            const fs = require("fs");
+            fs.writeFileSync("pkg/package.json", JSON.stringify({
+              name: "@mtthoas/studio",
+              version: process.env.VERSION,
+              description: "Studio : notes, tâches, Linear et GitHub au même endroit, chiffrés, sans serveur. Application web compilée (dist/).",
+              license: "AGPL-3.0-only",
+              repository: { type: "git", url: "https://github.com/MTthoas/Studio.git" },
+              files: ["dist", "README.md", "LICENSE"],
+              publishConfig: { registry: "https://npm.pkg.github.com" }
+            }, null, 2));'
+          cd pkg && npm publish

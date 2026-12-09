@@ -6,6 +6,7 @@
 
 **Notes, tâches, projets et agents IA au même endroit — chiffrés, sur tes appareils, sans serveur.**
 
+[![Build](https://github.com/MTthoas/Studio/actions/workflows/build.yml/badge.svg)](https://github.com/MTthoas/Studio/actions/workflows/build.yml)
 [![Release](https://img.shields.io/github/v/release/MTthoas/Studio?label=release)](https://github.com/MTthoas/Studio/releases/latest)
 [![Licence : AGPL-3.0](https://img.shields.io/badge/licence-AGPL--3.0-blue)](LICENSE)
 ![TypeScript strict](https://img.shields.io/badge/TypeScript-strict-3178c6)
@@ -94,7 +95,7 @@ git clone https://github.com/MTthoas/Studio.git && cd Studio
 ./native/build-mac.sh --install
 ```
 
-Les versions publiées sont dans les *Releases*.
+Chaque push produit aussi l'app dans l'onglet *Actions* de GitHub, et chaque version est publiée dans les *Releases*.
 
 ### iPhone / iPad
 
@@ -103,15 +104,6 @@ Les versions publiées sont dans les *Releases*.
 3. Branche l'iPhone, puis lance `./native/iphone.sh` : l'app est compilée et installée sans ouvrir Xcode.
 
 Avec un identifiant Apple gratuit, Apple impose de réinstaller l'app tous les 7 jours. Les deux apps se relient ensuite par Réglages → Appareils.
-
-#### iPhone sans Mac ni Xcode (SideStore)
-
-Chaque Release contient `Studio-iOS.ipa` (non signée) et une source SideStore, `apps.json`. [SideStore](https://sidestore.io) signe l'app sur l'iPhone avec ton identifiant Apple gratuit, puis la met à jour et la renouvelle tous les 7 jours en Wi-Fi, sans ordinateur.
-
-1. Une seule fois, iPhone branché en USB à un ordinateur : installe SideStore avec [iloader](https://github.com/nab138/iloader) (il crée aussi le fichier de jumelage). Un identifiant Apple secondaire est conseillé : SideStore passe par un serveur « anisette » tiers.
-2. Sur l'iPhone : Réglages → Confidentialité et sécurité → Mode développeur, puis installe LocalDevVPN (App Store).
-3. Dans SideStore → Sources → + : `https://github.com/MTthoas/Studio/releases/latest/download/apps.json`, puis installe Studio.
-4. Tous les 5-6 jours : LocalDevVPN activé, SideStore → My Apps → Refresh All. Les nouvelles versions apparaissent dans le même onglet.
 
 ### Commande `studio`
 
@@ -535,20 +527,21 @@ Un plugin est un objet `Plugin` : il déclare ses réglages (`settings`, la page
 
 ### Intégration continue et versions
 
-Il n'y a plus de CI de build : aucun runner GitHub ne tourne sur les pull requests ni sur `main` (l'attente d'un runner macOS se comptait en dizaines de minutes). Avant de fusionner, vérifie en local avec `npm run verify`.
+La CI ([`.github/workflows/build.yml`](.github/workflows/build.yml)) tourne à chaque pull request et à chaque push sur `main` :
 
-Les Releases se publient depuis un Mac, sur `main` à jour et sans modification locale :
+| Job | Rôle |
+| --- | --- |
+| **Vérifications** | Types TypeScript stricts, build, cache hors ligne complet, aucune clé d'API dans le code |
+| **App Mac** | Sur `main` seulement, sur un seul runner macOS : construit `Studio.app` (universelle) et vérifie sa signature (notarisée si les secrets Apple existent). L'app iPhone n'est pas compilée par la CI : `./native/iphone.sh` |
+| **Publication** | Sur `main` et sur les tags `v…` : crée la Release (Mac, web) et publie le paquet |
 
-```bash
-npm run release            # vérifie, construit l'app Mac, l'app web et l'IPA, publie v1.0.<n+1>
-npm run release -- --no-ios  # sans l'app iPhone
-```
+Une pull request ne lance que les vérifications (Ubuntu, une vingtaine de secondes) : jamais de runner macOS, dont l'attente peut dépasser dix minutes. L'app Mac est construite une seule fois, sur `main`, après la fusion ; une série de fusions rapprochées ne donne qu'un build, celui du dernier commit.
 
-Le script ([`scripts/release.sh`](scripts/release.sh)) joint `Studio-macOS.zip`, `Studio-web.zip`, `Studio-iOS.ipa` et `apps.json` à la Release : le bouton **Mettre à jour** de l'app Mac, `site/install.sh` et SideStore la voient comme avant. Jeton GitHub : `GH_TOKEN`, sinon `gh auth token`, sinon celui que git utilise pour pousser. Le paquet `@mtthoas/studio` n'est plus publié.
+Chaque push sur `main` publie une Release `v1.0.<n>` avec `Studio-macOS.zip` et `Studio-web.zip`, ainsi que le paquet `@mtthoas/studio` (l'app web compilée) dans GitHub Packages. Un tag `v…` fait de même avec son propre nom.
 
 ### Signature et notarisation
 
-Par défaut, l'app est signée « ad hoc » : elle fonctionne, mais macOS refuse de l'ouvrir après un téléchargement par navigateur. Pour que le zip des Releases s'ouvre d'un double-clic, il faut un compte [Apple Developer Program](https://developer.apple.com/programs/) (payant) et cinq secrets (ceux que lisait l'ancienne CI, voir ci-dessous) pour signer et notariser.
+Par défaut, l'app est signée « ad hoc » : elle fonctionne, mais macOS refuse de l'ouvrir après un téléchargement par navigateur. Pour que le zip des Releases s'ouvre d'un double-clic, il faut un compte [Apple Developer Program](https://developer.apple.com/programs/) (payant) et cinq secrets dans le dépôt (Settings → Secrets and variables → Actions). La CI signe et notarise alors chaque version publiée ; sans eux, rien ne change.
 
 | Secret | Contenu |
 | --- | --- |
