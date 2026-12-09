@@ -6,7 +6,6 @@
 
 **Notes, tâches, projets et agents IA au même endroit — chiffrés, sur tes appareils, sans serveur.**
 
-[![Build](https://github.com/MTthoas/Studio/actions/workflows/build.yml/badge.svg)](https://github.com/MTthoas/Studio/actions/workflows/build.yml)
 [![Release](https://img.shields.io/github/v/release/MTthoas/Studio?label=release)](https://github.com/MTthoas/Studio/releases/latest)
 [![Licence : AGPL-3.0](https://img.shields.io/badge/licence-AGPL--3.0-blue)](LICENSE)
 ![TypeScript strict](https://img.shields.io/badge/TypeScript-strict-3178c6)
@@ -95,7 +94,7 @@ git clone https://github.com/MTthoas/Studio.git && cd Studio
 ./native/build-mac.sh --install
 ```
 
-Chaque push produit aussi l'app dans l'onglet *Actions* de GitHub, et chaque version est publiée dans les *Releases*.
+Les versions publiées sont dans les *Releases*.
 
 ### iPhone / iPad
 
@@ -536,21 +535,13 @@ Un plugin est un objet `Plugin` : il déclare ses réglages (`settings`, la page
 
 ### Intégration continue et versions
 
-La CI ([`.github/workflows/build.yml`](.github/workflows/build.yml)) tourne à chaque pull request et à chaque push sur `main` :
+Il n'y a plus de CI de build : aucun runner GitHub ne tourne sur les pull requests ni sur `main` (l'attente d'un runner macOS se comptait en dizaines de minutes). Avant de fusionner, vérifie en local avec `npm run typecheck && npm run build && npm run check`.
 
-| Job | Rôle |
-| --- | --- |
-| **Vérifications** | Types TypeScript stricts, build, cache hors ligne complet, aucune clé d'API dans le code |
-| **Apps Mac et iPhone** | Sur un seul runner macOS : construit `Studio.app` et vérifie sa signature (notarisée si les secrets Apple existent), puis compile l'app iPhone pour l'appareil, sans signature (`Studio-iOS.ipa`) |
-| **Publication** | Sur `main` et sur les tags `v…` : crée la Release (Mac, web, `Studio-iOS.ipa`, source SideStore `apps.json`) et publie le paquet |
-
-Une pull request ne compile les apps natives que si elle touche à `native/`, au workflow, aux dépendances ou aux scripts de build, et alors pour Apple Silicon seulement (`STUDIO_ARCHS=arm64`) : une PR qui ne change que l'app web est vérifiée en une vingtaine de secondes. Le build complet (binaire universel, signature, publication) se fait une seule fois, sur `main`, après la fusion.
-
-Chaque push sur `main` publie une Release `v1.0.<n>` avec `Studio-macOS.zip` et `Studio-web.zip`, ainsi que le paquet `@mtthoas/studio` (l'app web compilée) dans GitHub Packages. Un tag `v…` fait de même avec son propre nom.
+Conséquence : un push sur `main` ne publie plus de Release. L'app Mac (et `site/install.sh`) se met à jour depuis la dernière Release : tant qu'aucune n'est publiée à la main, les Mac restent sur la dernière version sortie. `studio update` installe la version locale.
 
 ### Signature et notarisation
 
-Par défaut, l'app est signée « ad hoc » : elle fonctionne, mais macOS refuse de l'ouvrir après un téléchargement par navigateur. Pour que le zip des Releases s'ouvre d'un double-clic, il faut un compte [Apple Developer Program](https://developer.apple.com/programs/) (payant) et cinq secrets dans le dépôt (Settings → Secrets and variables → Actions). La CI signe et notarise alors chaque version publiée ; sans eux, rien ne change.
+Par défaut, l'app est signée « ad hoc » : elle fonctionne, mais macOS refuse de l'ouvrir après un téléchargement par navigateur. Pour que le zip des Releases s'ouvre d'un double-clic, il faut un compte [Apple Developer Program](https://developer.apple.com/programs/) (payant) et cinq secrets (ceux que lisait l'ancienne CI, voir ci-dessous) pour signer et notariser.
 
 | Secret | Contenu |
 | --- | --- |
