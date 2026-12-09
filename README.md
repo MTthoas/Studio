@@ -535,9 +535,16 @@ Un plugin est un objet `Plugin` : il déclare ses réglages (`settings`, la page
 
 ### Intégration continue et versions
 
-Il n'y a plus de CI de build : aucun runner GitHub ne tourne sur les pull requests ni sur `main` (l'attente d'un runner macOS se comptait en dizaines de minutes). Avant de fusionner, vérifie en local avec `npm run typecheck && npm run build && npm run check`.
+Il n'y a plus de CI de build : aucun runner GitHub ne tourne sur les pull requests ni sur `main` (l'attente d'un runner macOS se comptait en dizaines de minutes). Avant de fusionner, vérifie en local avec `npm run verify`.
 
-Conséquence : un push sur `main` ne publie plus de Release. L'app Mac (et `site/install.sh`) se met à jour depuis la dernière Release : tant qu'aucune n'est publiée à la main, les Mac restent sur la dernière version sortie. `studio update` installe la version locale.
+Les Releases se publient depuis un Mac, sur `main` à jour et sans modification locale :
+
+```bash
+npm run release            # vérifie, construit l'app Mac, l'app web et l'IPA, publie v1.0.<n+1>
+npm run release -- --no-ios  # sans l'app iPhone
+```
+
+Le script ([`scripts/release.sh`](scripts/release.sh)) joint `Studio-macOS.zip`, `Studio-web.zip`, `Studio-iOS.ipa` et `apps.json` à la Release : le bouton **Mettre à jour** de l'app Mac, `site/install.sh` et SideStore la voient comme avant. Jeton GitHub : `GH_TOKEN`, sinon `gh auth token`, sinon celui que git utilise pour pousser. Le paquet `@mtthoas/studio` n'est plus publié.
 
 ### Signature et notarisation
 

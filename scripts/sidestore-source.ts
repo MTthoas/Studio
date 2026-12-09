@@ -1,6 +1,6 @@
 // Source SideStore / AltStore de l'app iPhone (format « source v2 »), écrite sur la sortie standard :
 //   node scripts/sidestore-source.ts 1.0.451 Studio-iOS.ipa > apps.json
-// Jointe à chaque Release par .github/workflows/build.yml : l'iPhone ajoute une fois
+// Jointe à chaque Release par scripts/release.sh : l'iPhone ajoute une fois
 // https://github.com/<dépôt>/releases/latest/download/apps.json et SideStore propose chaque nouvelle version.
 // La version doit être celle écrite dans l'IPA (MARKETING_VERSION), sinon SideStore refuse l'installation ;
 // les autorisations (NS…UsageDescription) sont relues dans native/project.yml pour rester identiques à l'app.
