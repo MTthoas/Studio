@@ -29,6 +29,7 @@ Notes lues par l'IA : notes.md. Autorisations des agents : agents.md.
 - Règle : tout nouvel outil ou source de données pour l'IA doit passer par ce filtre.
 - **Modèles locaux** (vue `models`, Mac seulement, `models.available()`) : `src/features/models.ts` (cibles « Ce Mac » + serveurs de `infra.knownServers`, clics `data-ml`, écouteurs sur `.ml-root`, styles `.ml-*` en fin de `css/app.css`),
 - (suite) catalogue à la main `modelcatalog.ts` (tailles approximatives, `tools`).
+- **Catalogue, traduction** : kind `translate` (TranslateGemma officiel, Hunyuan-MT 1.5 via le dépôt communautaire `MedAIBase/…`, + Gemma 4, Mistral Small 3.2, Qwen 3.5, Aya). Ids à namespace permis (`/`, majuscules) ; `entryOf` compare sans casse. Capture : pont /tmp avec une réponse `models status`.
 - Pont `type: "models"` → `Models.shared.handle` (`native/Shared/Models.swift`) : tout par `curl` vers `127.0.0.1:11434` de la cible (local, ou SSH via `Servers.launch`), jamais d'URLSession ni de tunnel ; `pull` et `install` = tâches en mémoire relues par `jobs`.
 - (suite) Hors de `REMOTE_ALLOWED` (installe et exécute).
 - L'IA de Studio l'emprunte quand `AiConfig.localVia` vaut `mac` ou `server` (`managedChat` dans `ai.ts`, action `chat`) ; `''` = l'ancienne adresse `localUrl` jointe par la page. Contrat complet en tête de `Models.swift` et dans les types de `models.ts`.
