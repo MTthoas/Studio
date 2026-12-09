@@ -20,7 +20,7 @@
 import * as bridge from '../../integrations/remote.ts';
 import * as quota from '../../integrations/quota.ts';
 import * as usage from '../../integrations/usage.ts';
-import { syncFeed, nameOf, live, working, copyStage, copyAct, answerHTML, modelName, modelOptions, loadLocalModels, EFFORTS, cleanUp, sideMenu, machineOptions, keepMachine } from './sessions.ts';
+import { syncFeed, nameOf, live, working, copyStage, copyAct, answerHTML, modelName, modelOptions, loadLocalModels, noTools, NO_TOOLS, EFFORTS, cleanUp, sideMenu, machineOptions, keepMachine } from './sessions.ts';
 import * as infra from './infra.ts';
 import * as monitor from './monitor.ts';
 import * as pub from './pubcard.ts';
@@ -1513,6 +1513,7 @@ async function send(quick = '', forced = false, free = false): Promise<void> {
   const ta = need<HTMLTextAreaElement>('.sl-comp textarea', root), text = quick || ta.value.trim() || (n ? attach.DEFAULT_PROMPT : ''); if (!text) return;
   const id = curId(), btn = need<HTMLButtonElement>('[data-sl-send]', root), pid = p.id, key = `${pid}/${id}`;
   if (id.startsWith('run:')) { toast('L’équipe démarre : réessaie dans un instant.'); return; }
+  if (noTools(picked().model)) { toast(NO_TOOLS(picked().model)); return; }
   // Notes citées `[[Titre]]` : leur contenu part scellé, la consigne n'en garde que les titres (comme l'onglet Claude Code).
   const noteIds = quick && !free ? [] : linkedNotes(text), built = noteIds.length ? await noteseal.seal(text, noteIds) : null;
   if (built?.refused.length) toast(ai.notesAllowed() ? `Non jointe${built.refused.length > 1 ? 's' : ''} (verrouillée, privée ou trop longue) : ${built.refused.join(', ')}` : `Notes fermées à l’IA (Réglages → IA) : non jointes, ${built.refused.join(', ')}`);
