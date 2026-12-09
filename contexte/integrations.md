@@ -55,4 +55,5 @@ Notes lues par l'IA : notes.md. Autorisations des agents : agents.md.
 
 ## Ollama pour les agents (venu d'agents.md)
 - **Modèle Ollama pour les agents** : valeur `ollama/<nom>` (`LOCAL_PREFIX`, `isLocal`, `validModel` dans `drafts.ts` ; `MODEL_RE` reste réservé aux modèles Claude, sous-agents compris). Liste « Modèles locaux (Ollama) » de `modelOptions` par `loadLocalModels` (`sessions.ts`, op `status`, 5 min).
+- Ollama dans le Salon : `setTune` appelle `loadLocalModels(onChange)` (sessions.ts) pour repeindre `.sl-comp select[name=model]` ; tout choix de modèle/effort du Salon devient aussi le défaut (`setDefaults`), même dans un fil. Pont de capture : `models status` rend 2 modèles fictifs.
 - Ollama côté Mac : `Agents.localEnv` branche Claude Code sur `127.0.0.1:11434` de la machine de l'agent (Mac ou serveur), alias tous renvoyés vers ce modèle ; effort non envoyé.

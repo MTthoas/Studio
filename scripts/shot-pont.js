@@ -342,6 +342,7 @@
     if (action === 'usage') return { h5: { input: 0, output: 0 }, today: { input: 0, output: 0 }, d7: { input: 0, output: 0 }, models: [] };
     return undefined;
   }
+  if (type === 'models' && action === 'status') return { ok: true, running: true, models: [{ name: 'qwen3-coder:30b' }, { name: 'gemma3:12b' }] };
   if (type === 'docker') return { available: false, reason: 'Docker n’est pas lancé.', ...none };
   if (type === 'update') return { available: false };
   return undefined;

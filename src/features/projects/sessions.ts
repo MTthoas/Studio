@@ -410,9 +410,10 @@ export function modelOptions(cur: string, other = true): string {
     + (local.length ? `<optgroup label="${esc(tr('Modèles locaux (Ollama)'))}">${local.map(v => opt([v, v.slice(saved.LOCAL_PREFIX.length)])).join('')}</optgroup>` : '')
     + (other ? `<option value="${OTHER}">Autre modèle…</option>` : '');
 }
-/** Modèles Ollama installés sur ce Mac (vue Modèles), proposés aux agents : relus au plus toutes les 5 minutes. */
+/** Modèles Ollama installés sur ce Mac (vue Modèles), proposés aux agents : relus au plus toutes les 5 minutes.
+ *  Repeint les champs de l'Espace agents ; `onChange` sert aux autres (Salon). */
 let localModels: string[] = [], localAt = 0;
-async function loadLocalModels(): Promise<void> {
+export async function loadLocalModels(onChange?: () => void): Promise<void> {
   if (!ai.cc.onMac() || Date.now() - localAt < 300000) return;
   localAt = Date.now();
   const r = await native.call('models', 'status', { project: '', server: '' }, 30000);
@@ -421,6 +422,7 @@ async function loadLocalModels(): Promise<void> {
   if (list.join() === localModels.join()) return;
   localModels = list;
   document.querySelectorAll<HTMLSelectElement>('.ag-compose select[name=model]').forEach(s => { if (s.value !== OTHER) s.innerHTML = modelOptions(s.value); });
+  onChange?.();
 }
 /** Bouton « Sous-agents » de la consigne : dit le réglage en cours et ouvre sa fenêtre (subagents.ts). */
 const subHTML = (pid: string): string => `<button type="button" class="btn ag-sub" data-ag-sub="${esc(pid)}" title="${esc(subagents.HINT)}">${icon('bot')}<span>${esc(subagents.label(pid))}</span></button>`;

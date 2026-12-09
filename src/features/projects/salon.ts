@@ -20,7 +20,7 @@
 import * as bridge from '../../integrations/remote.ts';
 import * as quota from '../../integrations/quota.ts';
 import * as usage from '../../integrations/usage.ts';
-import { syncFeed, nameOf, live, working, copyStage, copyAct, answerHTML, modelName, modelOptions, EFFORTS, cleanUp, sideMenu, machineOptions, keepMachine } from './sessions.ts';
+import { syncFeed, nameOf, live, working, copyStage, copyAct, answerHTML, modelName, modelOptions, loadLocalModels, EFFORTS, cleanUp, sideMenu, machineOptions, keepMachine } from './sessions.ts';
 import * as infra from './infra.ts';
 import * as monitor from './monitor.ts';
 import * as pub from './pubcard.ts';
@@ -1468,6 +1468,8 @@ function setTune(id: string): void {
   const c = tuneFor(id), m = sel('model'), e = sel('effort');
   if (m) m.innerHTML = models(c.model);
   if (e) e.value = EFFORTS.some(x => x[0] === c.effort) ? c.effort : '';
+  // Modèles Ollama du Mac : la liste arrive après coup, on repeint sans perdre le choix en cours.
+  void loadLocalModels(() => { const s = sel('model'); if (s) s.innerHTML = models(s.value); });
 }
 /** Liste des modèles du champ, « Auto » en un mot (la place est comptée). */
 const models = (cur: string): string => modelOptions(cur, false).replace('>Auto (selon la consigne)<', '>Auto<');
@@ -1751,7 +1753,7 @@ function bind(r: HTMLElement): void {
   }, true);
   r.addEventListener('change', e => {
     const t = target(e); if (!(t instanceof HTMLSelectElement) || !t.closest('.sl-comp')) return;
-    if (t.name === 'model' || t.name === 'effort') { const id = curId(); if (id && !id.startsWith('run:')) saved.setSession(id, picked()); else saved.setDefaults(picked()); }
+    if (t.name === 'model' || t.name === 'effort') { const id = curId(); if (id && !id.startsWith('run:')) saved.setSession(id, picked()); saved.setDefaults(picked()); }
     if (t.name === 'machine' && p) { keepMachine(p.id, t.value); paint(); }
     showAuto();
   });
