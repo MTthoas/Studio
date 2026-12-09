@@ -508,7 +508,7 @@ async function tune(f: HTMLFormElement, t: HTMLSelectElement): Promise<void> {
   const pick = (n: string) => f.querySelector<HTMLSelectElement>(`select[name=${n}]`)?.value ?? '';
   const c = { model: pick('model'), effort: pick('effort') };
   if (t.name === 'model') t.dataset.prev = c.model;
-  if (f.dataset.session) saved.setSession(f.dataset.session, c); else saved.setDefaults(c);
+  if (f.dataset.session) saved.setSession(f.dataset.session, c); else saved.setDefaults(c, (f.dataset.draft ?? '').split('|')[0]);
 }
 
 /** Retient ce qui est écrit dans le formulaire, pour le retrouver après avoir navigué ailleurs (voir drafts.ts). */
@@ -593,7 +593,7 @@ export function composerHTML(p: Project, { session = '', compact = false, machin
     <div class="ag-set" data-ag-set${setOpen() ? '' : ' hidden'}><div class="ag-set-row">
       ${bridge.local() && machine !== 'server' ? `<label class="ag-check" data-mac-only${macOnly} title="Autorise les commandes réglées dans Réglages → Autorisations (par défaut npm test et npm run …) : le code du projet peut alors s’exécuter"><input type="checkbox" name="tests"${tests ? ' checked' : ''}${read && !inRead ? ' disabled' : ''}>Commandes</label>` : ''}
       ${machine === 'server' ? `<select class="field" name="machine" aria-label="Où travailler" data-fixed><option value="${server ? `server:${esc(server)}` : 'server'}" selected>Sur le serveur</option></select>` : machineHTML(p)}
-      ${tuneHTML(saved.defaults())}
+      ${tuneHTML(saved.defaults(p.id))}
       ${compact ? '' : `<select class="field" name="fan" aria-label="Nombre d’agents" title="Plusieurs agents en parallèle, chacun dans sa copie isolée : un par note jointe, ou un par ligne de la consigne (${FAN_MAX} à la fois au plus)">${[['', 'Un agent'], ['notes', 'Un agent par note'], ['lines', 'Un agent par ligne']].map(([v, l]) => `<option value="${v}"${v === fan ? ' selected' : ''}>${l}</option>`).join('')}</select>`}
       ${compact ? '' : subHTML(p.id)}</div>${lims}</div></form>`;
 }

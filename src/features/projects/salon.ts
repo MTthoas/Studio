@@ -1345,7 +1345,7 @@ function paint(): void {
   const switched = key !== shown;
   if (switched) {
     if (shown) drafts.set(shown, ta.value);
-    ta.value = drafts.get(key); grow(ta); shown = key; feed.replaceChildren(); closeProf(); setTune(id);
+    ta.value = drafts.get(key); grow(ta); shown = key; feed.replaceChildren(); closeProf(); setTune(id, p.id);
     const form = need<HTMLFormElement>('.sl-comp', root); form.dataset.atKey = `salon:${key}`; attach.sync(form); // les images jointes restent à leur fil
     const m = sel('mode'); if (m && ta.value) m.value = drafts.mode(key);
     // Le fil entier entre d'un bloc (pas message par message : ce n'est pas du neuf).
@@ -1461,11 +1461,11 @@ function paint(): void {
 }
 
 // ---------- Modèle et effort ----------
-/** Réglage du fil : celui de la conversation s'il a été choisi sur cet appareil, sinon le dernier choisi. */
-const tuneFor = (id: string): saved.Choice => (id && !id.startsWith('run:') ? saved.ofSession(id) : null) ?? saved.defaults();
+/** Réglage du fil : celui de la conversation s'il a été choisi sur cet appareil, sinon le défaut du projet. */
+const tuneFor = (id: string, pid = S.pid): saved.Choice => (id && !id.startsWith('run:') ? saved.ofSession(id) : null) ?? saved.defaults(pid);
 const sel = (n: string): HTMLSelectElement | null => root?.querySelector<HTMLSelectElement>(`.sl-comp select[name=${n}]`) ?? null;
-function setTune(id: string): void {
-  const c = tuneFor(id), m = sel('model'), e = sel('effort');
+function setTune(id: string, pid: string): void {
+  const c = tuneFor(id, pid), m = sel('model'), e = sel('effort');
   if (m) m.innerHTML = models(c.model);
   if (e) e.value = EFFORTS.some(x => x[0] === c.effort) ? c.effort : '';
   // Modèles Ollama du Mac : la liste arrive après coup, on repeint sans perdre le choix en cours.
@@ -1753,7 +1753,7 @@ function bind(r: HTMLElement): void {
   }, true);
   r.addEventListener('change', e => {
     const t = target(e); if (!(t instanceof HTMLSelectElement) || !t.closest('.sl-comp')) return;
-    if (t.name === 'model' || t.name === 'effort') { const id = curId(); if (id && !id.startsWith('run:')) saved.setSession(id, picked()); saved.setDefaults(picked()); }
+    if (t.name === 'model' || t.name === 'effort') { const id = curId(); if (id && !id.startsWith('run:')) saved.setSession(id, picked()); saved.setDefaults(picked(), p?.id ?? S.pid); }
     if (t.name === 'machine' && p) { keepMachine(p.id, t.value); paint(); }
     showAuto();
   });

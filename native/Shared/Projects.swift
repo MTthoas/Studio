@@ -460,6 +460,16 @@ final class ProjectFolders {
         try? (cur + (cur.isEmpty || cur.hasSuffix("\n") ? "" : "\n") + line + "\n").write(toFile: file, atomically: true, encoding: .utf8)
     }
     func isRepo(_ dir: String) -> Bool { git(["rev-parse", "--is-inside-work-tree"], in: dir)?.hasPrefix("true") == true }
+    /// Un `.git` (dossier ou fichier) dans `dir` ou l'un de ses parents, sans lancer git : une erreur de git (délai,
+    /// « dubious ownership ») ne fait pas passer un vrai dépôt pour un dossier simple.
+    static func underGit(_ dir: String) -> Bool {
+        var d = (dir as NSString).standardizingPath
+        while !d.isEmpty && d != "/" {
+            if FileManager.default.fileExists(atPath: d + "/.git") { return true }
+            d = (d as NSString).deletingLastPathComponent
+        }
+        return false
+    }
 
     /// Copies isolées du projet : branche, changements, commits d'avance sur la branche principale,
     /// et ce qui a déjà été livré. Une copie dont le travail est fusionné dans la branche principale repart

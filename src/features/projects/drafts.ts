@@ -55,7 +55,7 @@ export function dropDraft(key: string): void {
 
 // ---------- Modèle et effort ----------
 export interface Choice { model: string; effort: string }
-interface Prefs { model: string; effort: string; extra: string[]; sessions: Record<string, Choice> }
+interface Prefs { model: string; effort: string; extra: string[]; sessions: Record<string, Choice>; projects: Record<string, Choice> }
 const PREFS = 'studio.cc.compose', MAX_EXTRA = 8, MAX_SESSIONS = 300;
 /** Identifiant ou alias de modèle accepté par le Mac (même règle que dans Agents.swift). */
 export const MODEL_RE = /^[a-z0-9][a-z0-9.-]{0,40}$/;
@@ -68,12 +68,15 @@ export const validModel = (v: string): boolean => MODEL_RE.test(v) || isLocal(v)
 const str = (v: unknown): string => typeof v === 'string' ? v : '';
 const choice = (v: unknown): Choice => { const c = (v ?? {}) as Partial<Choice>; return { model: str(c.model), effort: str(c.effort) }; };
 
+const byKey = (v: unknown): Record<string, Choice> => v && typeof v === 'object' && !Array.isArray(v)
+  ? Object.fromEntries(Object.entries(v as Record<string, unknown>).map(([k, c]) => [k, choice(c)])) : {};
 const prefs: Prefs = (() => {
   const o = object(PREFS), s = o.sessions;
   return {
     ...choice(o),
     extra: Array.isArray(o.extra) ? (o.extra as unknown[]).filter((x): x is string => typeof x === 'string' && validModel(x)) : [],
-    sessions: s && typeof s === 'object' && !Array.isArray(s) ? Object.fromEntries(Object.entries(s as Record<string, unknown>).map(([k, v]) => [k, choice(v)])) : {},
+    sessions: byKey(s),
+    projects: byKey(o.projects),
   };
 })();
 function savePrefs(): void {
@@ -82,9 +85,15 @@ function savePrefs(): void {
   try { localStorage.setItem(PREFS, JSON.stringify(prefs)); } catch { /* stockage plein */ }
 }
 
-/** Modèle et effort proposés pour une nouvelle consigne : les derniers choisis. */
-export const defaults = (): Choice => ({ model: prefs.model, effort: prefs.effort });
-export function setDefaults(c: Choice): void { prefs.model = c.model; prefs.effort = c.effort; savePrefs(); }
+/** Modèle et effort proposés pour une nouvelle consigne : ceux du projet (le dernier choisi dans ce projet),
+ *  sinon le dernier choisi tous projets confondus (point de départ d'un projet neuf). */
+export const defaults = (pid = ''): Choice => prefs.projects[pid] ?? { model: prefs.model, effort: prefs.effort };
+/** Retient le choix comme défaut du projet `pid` (et comme point de départ des projets qui n'en ont pas). */
+export function setDefaults(c: Choice, pid = ''): void {
+  prefs.model = c.model; prefs.effort = c.effort;
+  if (pid) prefs.projects[pid] = { model: c.model, effort: c.effort };
+  savePrefs();
+}
 /** Modèle et effort d'une conversation, si elle a été lancée ou réglée depuis cet appareil. */
 export const ofSession = (id: string): Choice | null => prefs.sessions[id] ?? null;
 export function setSession(id: string, c: Choice): void {

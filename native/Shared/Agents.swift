@@ -432,13 +432,15 @@ final class Agents {
         let imageDirs = onServer || body["internal"] as? Bool == true ? [] : AgentImages.existing(repo: dir).map { [$0] } ?? []
 
         var cwd = dir, mode = body["mode"] as? String == "edit" ? "edit" : "read", newWorktree = "", restored = "", groupNote = ""
+        // Dossier sans dépôt Git, sur ce Mac : l'agent qui modifie travaille directement dedans (ni copie, ni branche, ni PR).
+        let plain = !onServer && !ProjectFolders.underGit(dir)
         var args = ["-p", "--output-format", "stream-json", "--verbose", "--restricted", "--permission-mode", "dontAsk",
                     "--setting-sources", "", "--strict-mcp-config", "--disable-slash-commands"]
         if !resume.isEmpty {
             // Reprise : même dossier que la session d'origine, qui doit appartenir au projet.
             let known: String? = onServer ? { lock.lock(); defer { lock.unlock() }; return runs.values.first { $0.session == resume && $0.machine == "server" && $0.project == pid }?.cwd }() : ClaudeSessions.shared.cwd(project: dir, session: resume)
             guard let c = known, c == dir || c.hasPrefix(dir + "/.claude/worktrees/") || onServer else { return done(["ok": false, "message": "Session introuvable pour ce projet."]) }
-            cwd = c; mode = c.contains("/.claude/worktrees/") ? "edit" : "read"
+            cwd = c; mode = c.contains("/.claude/worktrees/") || (plain && c == dir && mode == "edit") ? "edit" : "read"
             args += ["--resume", resume]
             // La copie de la discussion a été supprimée (après publication, le plus souvent) : Studio la recrée au même
             // endroit, sur la branche de la discussion si elle existe encore, sinon depuis la branche principale.
@@ -460,6 +462,11 @@ final class Agents {
                     restored = "[Studio] La copie isolée de cette discussion avait été supprimée : elle a été recréée au même endroit. Sa branche « \(old) » étant déjà fusionnée, elle repart de la dernière version de la branche principale, sur une nouvelle branche.\n\n"
                 }
             }
+        } else if mode == "edit" && plain {
+            // Garde-fou : un projet rangé sur le dossier personnel (ou plus haut) ne s'ouvre pas en écriture entier.
+            let home = (NSHomeDirectory() as NSString).standardizingPath, d = (dir as NSString).standardizingPath
+            if d == "/" || home.hasPrefix(d + "/") || d == home { return done(["ok": false, "message": "Ce dossier est trop large pour y travailler directement : choisis le sous-dossier du projet."]) }
+            if let g = body["group"] as? String, !g.isEmpty { return done(["ok": false, "message": "Plusieurs agents en parallèle demandent un dépôt Git : sans lui, ils modifieraient les mêmes fichiers en même temps."]) }
         } else if mode == "edit" {
             // Copie isolée créée par Studio à partir de la dernière version de la branche principale distante
             // (et non par « claude --worktree », qui part de la branche où se trouve ton dossier).
@@ -471,7 +478,7 @@ final class Agents {
             let grouped = !onServer && ProjectFolders.validGroup(group) && (1...8).contains(slot)
             if grouped { newWorktree = group + "-a\(slot)"; groupNote = Self.groupPrompt(slot: slot, of: body["of"] as? Int ?? 0) }
             if !onServer {
-                guard folders.isRepo(dir) else { return done(["ok": false, "message": "Le mode « modifier » demande un dépôt Git : il travaille dans une copie isolée."]) }
+                guard folders.isRepo(dir) else { return done(["ok": false, "message": "Git ne répond pas sur ce dépôt (droits, délai) : impossible d'y créer la copie isolée."]) }
                 var from: String? = nil
                 if grouped {
                     let mother = folders.groupMother(dir, group: group)
@@ -488,7 +495,8 @@ final class Agents {
         // par --add-dir et sait lequel est lequel ; publier pousse la même branche dans chaque dépôt modifié.
         if let r = body["repos"] { folders.rememberRepos(pid, r) }
         var extraDirs: [String] = [], repoNote = ""
-        if !onServer {
+        // Dossier sans Git : les autres dépôts ne sont pas ouverts (sans copie, l'agent écrirait dans leur dossier principal).
+        if !onServer && !plain {
             let others = folders.otherRepos(pid)
             let name = cwd.range(of: "/.claude/worktrees/").map { String(cwd[$0.upperBound...]) } ?? ""
             var lines: [String] = [], failed: [String] = others.missing.map(\.name)
@@ -604,7 +612,7 @@ final class Agents {
         let captureNote = shotsDir.map(AgentImages.captureNote) ?? ""
         // Ordre pour le cache de consigne : d'abord ce qui ne change pas d'un tour à l'autre (réglages, équipe, outils, navigateur, ton),
         // à la fin ce qui varie (chemins de copie et des autres dépôts, groupe, captures, tableau d'équipe).
-        let added = [AgentTuning.prompt(mode: mode, tests: tests, items: items, shell: shell, tester: tester), team?.prompt(edit: mode == "edit", tester: tester) ?? "",
+        let added = [AgentTuning.prompt(mode: mode, tests: tests, items: items, shell: shell, tester: tester, plain: plain), team?.prompt(edit: mode == "edit", tester: tester) ?? "",
                      artifactsOK ? AgentPermissions.artifactLine : artifactsAllowed ? AgentPermissions.artifactLater : "", browse?.prompt ?? "", mobileNote, voice,
                      repoNote, groupNote, captureNote, board?.prompt ?? ""].filter { !$0.isEmpty }.joined(separator: "\n\n")
         if !added.isEmpty { args += ["--append-system-prompt", added] }
@@ -1473,11 +1481,22 @@ enum AgentTuning {
         UserDefaults.standard.set(Array(list.suffix(300)), forKey: artifactStore)
     }
 
+    /// Agent qui modifie un dossier sans dépôt Git : pas de copie, pas de commit, pas de publication à proposer.
+    static let plainEdit = """
+        Ce projet n'est pas un dépôt Git : tu travailles directement dans son dossier, et tes changements y sont aussitôt, sans copie, \
+        branche, commit ni pull request. Ne propose ni dépôt, ni git init, ni publication, ni pull request, sauf si l'utilisateur le demande ; \
+        pas de ligne « Commit: » dans ton compte rendu. Rien ne permet de revenir en arrière : ne supprime ou n'écrase un fichier qu'en l'ayant \
+        regardé, et seulement si la demande l'implique. Préfère Edit à Write sur un fichier existant.
+        """
+
     /// Texte ajouté à la consigne système de Claude Code, selon le mode de l'agent.
-    static func prompt(mode: String, tests: Bool, items: Bool = false, shell: Bool = false, tester: Bool = false) -> String {
-        [text("intro"), text(mode == "edit" ? "edit" : "read"), text("context"), mode == "edit" ? text("contextEdit") : "",
-         text("economy"), text("security"), tests && !tester ? text("tests") : "", tests && !shell ? AgentPermissions.promptLine : "", shell ? AgentPermissions.shellPrompt : "",
-         items ? AgentPermissions.itemsLine : "",
+    /// `plain` : dossier sans dépôt Git, l'agent qui modifie y travaille directement (`plainEdit`, `AgentPermissions.plainShell`).
+    static func prompt(mode: String, tests: Bool, items: Bool = false, shell: Bool = false, tester: Bool = false, plain: Bool = false) -> String {
+        let edit = mode == "edit", direct = edit && plain
+        return [text("intro"), direct ? plainEdit : text(edit ? "edit" : "read"), text("context"), edit ? text("contextEdit") : "",
+         text("economy"), text("security"), tests && !tester ? text("tests") : "", tests && !shell ? AgentPermissions.promptLine : "",
+         shell ? (direct ? AgentPermissions.plainShell : AgentPermissions.shellPrompt) : "",
+         items ? (direct ? AgentPermissions.itemsLine.replacingOccurrences(of: " (avant la ligne « Commit: »)", with: "") : AgentPermissions.itemsLine) : "",
          text("rigor"), text("behavior"), text("extra")]
             .filter { !$0.isEmpty }.joined(separator: " ")
     }
@@ -1687,6 +1706,12 @@ enum AgentPermissions {
         + "`git` et `gh` sont permis. Par défaut, ne commite ni ne pousse : Studio publie ta copie ; mais si l'utilisateur te demande "
         + "explicitement de travailler sur une branche ou une pull request (récupérer, fusionner, résoudre des conflits, commiter, pousser), fais-le. "
         + "Jamais de `push --force` ni de suppression de branche distante sans demande explicite, jamais de push sur la branche principale."
+    /// Terminal dans la bulle, dossier sans dépôt Git : l'agent écrit dans le dossier du projet lui-même.
+    static let plainShell = "Tu as un terminal complet (Bash) dans une bulle macOS : tu n'écris que dans le dossier du projet, "
+        + "les caches des outils et /tmp ; données de Studio, autres projets et autres sessions te sont illisibles. "
+        + "Une commande qui échoue sur « Operation not permitted » bute sur la bulle : ne la contourne pas, dis-le. "
+        + "Un « command not found » ne prouve pas qu'un outil manque : cherche-le (/opt/homebrew/bin, /usr/local/bin, ~/.local/bin) "
+        + "avant de dire que tu n'as pas pu vérifier. " + guardPrompt
     /// Ajouté à la consigne de tout agent qui a un terminal : ce que le garde (AgentGuard) fait confirmer.
     static let guardPrompt = "Dans ton dossier de travail, supprimer passe sans confirmation (rm, rmdir, find -delete, git rm, git clean, git reset --hard) "
         + "si chaque chemin y est écrit en clair : pas de variable, de `~`, de `sudo` ni de `xargs`. "
