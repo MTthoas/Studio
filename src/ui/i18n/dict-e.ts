@@ -240,4 +240,5 @@ export default {
   'Insérer un bloc de code': 'Insert a code block',
   'Insérer un bloc de code (⌥⌘C)': 'Insert a code block (⌥⌘C)',
   'Début du fil masqué : seules les dernières étapes sont affichées': 'Start of the thread hidden: only the latest steps are shown',
+  'Import en cours…': 'Importing…',
 } satisfies Record<string, string>;

@@ -667,7 +667,7 @@ function tabData() {
   const n = store.index().live.length;
   return `<section class="cx-sec"><h4>Sauvegarde</h4><p>${plural(n, 'note')}. <span class="cx-usage"></span></p>
     <div class="cx-grid"><button class="btn btn-primary" data-v="export-json">${icon('download')}Exporter une sauvegarde${vault.enabled() ? ' chiffrée' : ''}</button><button class="btn" data-v="export-md">${icon('download')}Markdown (.zip)</button><button class="btn" data-v="import">${icon('upload')}Importer…</button></div>
-    <p class="modal-hint">L’import accepte les fichiers Markdown, les sauvegardes JSON (chiffrées ou non) et les paquets <code>.carnet</code> d’un appareil lié.</p></section>`;
+    <p class="modal-hint">L’import reprend les notes de Notion, Evernote, Obsidian, Logseq, Bear, Joplin, Google Keep, OneNote (.docx), Simplenote, Standard Notes, Roam, Day One, Apple Notes (via Exporter), les fichiers Markdown, HTML, OPML et CSV, les archives .zip et les dossiers déposés, les sauvegardes JSON de Studio (chiffrées ou non) et les paquets <code>.carnet</code> d’un appareil lié.</p></section>`;
 }
 
 const needVault = (what: string) => `<div class="cx-need">${icon('shield')}<p>${what} sont gardées chiffrées dans le coffre. Active-le d’abord : c’est ce qui garantit qu’aucun secret n’est stocké en clair.</p><button class="btn btn-primary" data-tab="coffre">Activer le coffre</button></div>`;
