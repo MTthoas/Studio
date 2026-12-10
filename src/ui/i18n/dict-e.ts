@@ -196,6 +196,8 @@ export default {
   'Un passage cité': 'A quoted passage',
   'Une case à cocher': 'A checkbox',
   'Une ligne de séparation': 'A dividing line',
+  'Choisir une image (ou coller, déposer)': 'Choose an image (or paste, drop it)',
+  'Image illisible ou trop lourde, même réduite.': 'Unreadable image, or too large even when shrunk.',
   'Une liste ordonnée': 'An ordered list',
   'Une liste simple': 'A simple list',
   'texte': 'text',

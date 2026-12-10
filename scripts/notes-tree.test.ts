@@ -601,4 +601,35 @@ assert.ok(T.isMarkdown('<details><summary>T</summary>\nx\n</details>'));
   assert.equal(new Set(ids(n2)).size, 1);
 }
 
+// ---------- Images collées ou déposées ----------
+{
+  const img = (): Block => B('image', '', undefined, { src: 'data:image/png;base64,AAAA' });
+  // Paragraphe vide : remplacé ; un paragraphe vide est créé dessous pour continuer.
+  let p = B('p'), bs = [B('p', 'avant'), p];
+  let c = T.insertImages(bs, p, 0, [img()]);
+  assert.deepEqual(sh(bs), ['p:avant', 'image:', 'p:']); assert.equal(c?.id, bs[2].id);
+  // Curseur au milieu : le texte est coupé, l'image entre les deux moitiés.
+  p = B('p', 'abcdef'); bs = [p];
+  c = T.insertImages(bs, p, 3, [img(), img()]);
+  assert.deepEqual(sh(bs), ['p:abc', 'image:', 'image:', 'p:def']); assert.deepEqual(c, { id: bs[3].id, s: 0, e: 0 });
+  // Au début : avant le bloc, curseur gardé dedans ; à la fin : après, avec un paragraphe neuf.
+  p = B('h2', 'Titre'); bs = [p];
+  c = T.insertImages(bs, p, 0, [img()]);
+  assert.deepEqual(sh(bs), ['image:', 'h2:Titre']); assert.equal(c?.id, p.id);
+  p = B('p', 'fin'); bs = [p, B('p')];
+  c = T.insertImages(bs, p, 3, [img()]);
+  assert.deepEqual(sh(bs), ['p:fin', 'image:', 'p:']); assert.equal(c?.id, bs[2].id, 'paragraphe vide suivant réutilisé');
+  // Liste imbriquée : l'image sort au niveau où elle peut vivre, la liste reste intacte avant elle.
+  const kid = B('bullet', 'b'), top = B('bullet', 'a', [kid]); bs = [top];
+  T.insertImages(bs, kid, 1, [img()]); T.normalize(bs); ok(bs);
+  assert.deepEqual(sh(bs), [['bullet:a', ['bullet:b']], 'image:', 'p:']);
+  // Sans bloc : à la fin du document ; sans image : rien.
+  bs = [B('p', 'x')]; T.insertImages(bs, null, 0, [img()]);
+  assert.deepEqual(sh(bs), ['p:x', 'image:', 'p:']);
+  assert.equal(T.insertImages(bs, null, 0, []), null);
+  // Bloc de code : jamais coupé.
+  p = B('code', 'a\nb'); bs = [p]; T.insertImages(bs, p, 1, [img()]);
+  assert.deepEqual(sh(bs), ['code:a\nb', 'image:', 'p:']);
+}
+
 console.log('notes-tree : ok');

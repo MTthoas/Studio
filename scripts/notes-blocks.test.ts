@@ -2,6 +2,7 @@
 import assert from 'node:assert/strict';
 import type { Block, BlockType, NoteDoc } from '../src/types.ts';
 import { mk, toMarkdown, fromMarkdown, validDoc, docOf, cloneBlocks } from '../src/features/notes/blocks.ts';
+import { hideImages, restoreImages, isPastedSrc, pastedImg, analyze } from '../src/lib/markdown.ts';
 
 /** Forme lisible d'un arbre : « type:texte », ou [« type:texte », enfants]. */
 const sh = (bs: Block[]): unknown[] => bs.map(b => b.children?.length ? [`${b.type}:${b.text}`, sh(b.children)] : `${b.type}:${b.text}`);
@@ -148,6 +149,26 @@ assert.equal(toMarkdown(doc(B('callout', 'a\n\nb'))), '> [!note] a\n>\n> b');
   assert.equal(src[0].children![0].text, 'b');
   assert.ok(validDoc(doc(...cp)));
   assert.equal(new Set(Array.from({ length: 500 }, () => mk('p').id)).size, 500);
+}
+
+// ---------- Images collées (data:) ----------
+{
+  const a = 'data:image/png;base64,iVBORw0KGgo=', b = 'data:image/webp;base64,UklGRg==';
+  const src = `Avant\n\n![Capture](${a})\n\nEntre\n\n![](${b})`;
+  round(src);
+  const d = fromMarkdown(src).blocks;
+  assert.equal(d[1].type, 'image'); assert.equal(d[1].src, a); assert.equal(d[3].text, '');
+  // Les IA, la recherche et les extraits voient des repères courts ; une réécriture les rend.
+  const hid = hideImages(src);
+  assert.equal(hid, 'Avant\n\n![Capture](image-collee-1)\n\nEntre\n\n![](image-collee-2)');
+  assert.equal(restoreImages(hid, src), src);
+  assert.equal(restoreImages('Neuf\n\n![](image-collee-2)\n\n![x](image-collee-9)', src), `Neuf\n\n![](${b})\n\n![x](image-collee-9)`);
+  assert.equal(hideImages('rien ici'), 'rien ici');
+  // Seuls les data: d'image en base64 sont affichés ; le reste n'est jamais chargé.
+  assert.ok(isPastedSrc(a) && !isPastedSrc('data:text/html;base64,PGI+') && !isPastedSrc('https://x.y/i.png') && !isPastedSrc(a + '"onerror=1'));
+  assert.equal(pastedImg('a"<b', a), `<img class="note-img" src="${a}" alt="a&quot;&lt;b" draggable="false">`);
+  assert.equal(pastedImg('x', 'https://x.y/i.png'), null);
+  assert.equal(analyze(`![](${a})\nPremière ligne`).snippet, 'Première ligne');
 }
 
 console.log('notes-blocks : ok');

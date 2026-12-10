@@ -16,7 +16,7 @@ import * as tuning from '../integrations/tuning.ts';
 import * as model from './projects/model.ts';
 import * as projectsPage from './projects/page.ts';
 import * as hub from './hub.ts';
-import { renderMarkdown, esc, plain } from '../lib/markdown.ts';
+import { renderMarkdown, esc, plain, hideImages } from '../lib/markdown.ts';
 import { icon, kbd, menu, toast, errMsg } from '../ui/kit.ts';
 import type { MenuItem } from '../ui/kit.ts';
 import type { SelHost } from '../ui/selask.ts';
@@ -100,7 +100,7 @@ function reach(n: Note, force = false) {
 }
 /** Contexte et outils d'une demande sur la note `n` (`history` : échanges précédents de la conversation). */
 function request(n: Note, s: Sel | null, history: Msg[], force = false) {
-  const r = reach(n, force), max = tuning.num('ctx.note'), body = store.getBody(n) ?? '';
+  const r = reach(n, force), max = tuning.num('ctx.note'), body = hideImages(store.getBody(n) ?? '');
   const parts: string[] = [];
   if (r.note) parts.push(`Note ouverte : « ${titleOf(n)} »${r.p ? ` (projet « ${r.p.name} »)` : ''}\n<<<\n${body.length > max ? body.slice(0, max) + '\n…(note tronquée)' : body}\n>>>`);
   if (s) parts.push(`Passage sélectionné dans la note (la demande porte sur lui) :\n<<<\n${s.text}\n>>>`);

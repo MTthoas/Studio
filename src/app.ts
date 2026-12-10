@@ -2,7 +2,7 @@
 import * as store from './core/store.ts';
 import * as events from './core/events.ts';
 import * as cr from './core/crypto.ts';
-import { esc, plain, LINK_RE } from './lib/markdown.ts';
+import { esc, plain, LINK_RE, hideImages } from './lib/markdown.ts';
 import { fuzzy, fold } from './lib/fuzzy.ts';
 import { diffLines, diffWords } from './lib/diff.ts';
 import { zip } from './lib/zip.ts';
@@ -1262,7 +1262,7 @@ function paletteResults(raw: string, opts: { projects?: boolean } = {}): Palette
   if (!cmdOnly) {
     const fq = fold(q), words = fq.split(/\s+/).filter(Boolean);
     for (const n of idx.live) {
-      const t = titleOf(n), f = q ? fuzzy(q, t) : { score: 0, pos: [] }, body = store.getBody(n);
+      const t = titleOf(n), f = q ? fuzzy(q, t) : { score: 0, pos: [] }, raw = store.getBody(n), body = raw && hideImages(raw);
       let score = f ? f.score * 2 : -Infinity, sub = store.isLocked(n) ? 'Note chiffrée' : store.meta(n).snippet;
       if (q && body) {
         const fb = foldedBody(n, body);

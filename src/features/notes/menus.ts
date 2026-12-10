@@ -15,6 +15,7 @@ export const IC = {
   callout: svg('<rect x="2" y="3" width="12" height="10" rx="2.5"/><path d="M5 6.5h6M5 9.5h3.5"/>'),
   code: svg('<path d="m5.5 4.5-3 3.5 3 3.5M10.5 4.5l3 3.5-3 3.5"/>'),
   divider: svg('<path d="M2 8h12"/>'),
+  image: svg('<rect x="2" y="3" width="12" height="10" rx="2"/><circle cx="5.8" cy="6.6" r="1"/><path d="m2.5 11.5 3.5-3 2.5 2 2-1.5 3 2.5"/>'),
   table: svg('<rect x="2" y="3" width="12" height="10" rx="2"/><path d="M2 6.5h12M6.5 6.5V13"/>'),
   link: svg('<path d="M6.8 9.2a2.6 2.6 0 0 0 3.7 0l2.2-2.2a2.6 2.6 0 0 0-3.7-3.7l-.8.8M9.2 6.8a2.6 2.6 0 0 0-3.7 0L3.3 9a2.6 2.6 0 0 0 3.7 3.7l.8-.8"/>'),
   note: svg('<path d="M4 2.5h5l3 3V13a.5.5 0 0 1-.5.5h-7.5A.5.5 0 0 1 3.5 13V3a.5.5 0 0 1 .5-.5zM9 2.5v3h3M5.8 8.5h4.4M5.8 11h3"/>'),
@@ -55,6 +56,7 @@ const today = (): string => new Date().toLocaleDateString(document.documentEleme
 export const SLASH: SlashItem[] = [
   ...KINDS.map(k => ({ ...k, icon: IC[k.type as keyof typeof IC] ?? IC.p, group: 'Blocs' })),
   { type: 'divider', label: 'Séparateur', desc: 'Une ligne de séparation', hint: '---', keys: 'separateur ligne divider hr', icon: IC.divider, group: 'Blocs' },
+  { type: 'image', label: 'Image', desc: 'Choisir une image (ou coller, déposer)', hint: '', keys: 'image photo capture ecran screenshot illustration', icon: IC.image, group: 'Insérer' },
   { label: 'Tableau', desc: 'Lignes et colonnes', hint: '', keys: 'tableau table grille colonnes', icon: IC.table, group: 'Insérer', md: () => '| Colonne 1 | Colonne 2 |\n| --- | --- |\n|  |  |' },
   { label: 'Lien vers une note', desc: 'Relier une autre note', hint: '[[', keys: 'lien note wikilink relier page', icon: IC.note, group: 'Insérer', inline: () => '[[' },
   { label: 'Date du jour', desc: 'Insère la date', hint: '', keys: 'date jour aujourdhui today', icon: IC.date, group: 'Insérer', inline: today },

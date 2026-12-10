@@ -256,3 +256,30 @@ export function keepIds(prev: Block[], next: Block[]): void {
   while (i < a.length && i < b.length && a[i].type === b[i].type) { b[i].id = a[i].id; i++; }
   for (let j = 1; j <= Math.min(a.length, b.length) - i && a[a.length - j].type === b[b.length - j].type; j++) b[b.length - j].id = a[a.length - j].id;
 }
+
+/**
+ * Images collées ou déposées (`imgs`, blocs `image` déjà faits) dans `b`, curseur en `off` : un paragraphe vide est remplacé,
+ * un texte est coupé au curseur (au début : images avant le bloc ; à la fin, ou bloc sans texte : après). Sans `b` : en fin de
+ * document. Rend le curseur, dans un bloc de texte qui suit les images (un paragraphe vide est créé au besoin).
+ */
+export function insertImages(blocks: Block[], b: Block | null, off: number, imgs: Block[]): Caret | null {
+  if (!imgs.length) return null;
+  const r = b ? refIn(blocks, b.id) : undefined, last = imgs[imgs.length - 1];
+  if (!r || !b) blocks.push(...imgs);
+  else if (b.type === 'p' && !b.text.trim() && !b.children?.length) r.list.splice(r.list.indexOf(b), 1, ...imgs);
+  else if (!TEXTY(b.type) || b.type === 'code' || off >= b.text.length) insertAfterBlock(blocks, b, imgs);
+  else if (off <= 0) {
+    // Dans une liste imbriquée, l'image ne peut pas se glisser avant l'élément : elle va après.
+    if (!canNest(r.parent, imgs[0])) insertAfterBlock(blocks, b, imgs);
+    else { r.list.splice(r.list.indexOf(b), 0, ...imgs); return { id: b.id, s: 0, e: 0 }; }
+  } else {
+    const rest = mk(LISTY.has(b.type) ? b.type : 'p', b.text.slice(off));
+    b.text = b.text.slice(0, off);
+    insertAfterBlock(blocks, b, imgs); insertAfterBlock(blocks, last, [rest]);
+    return { id: rest.id, s: 0, e: 0 };
+  }
+  const rs = walk(blocks), next = rs[rs.findIndex(x => x.b === last) + 1]?.b;
+  if (next && next.type === 'p' && next.text === '') return { id: next.id, s: 0, e: 0 };
+  const p = mk('p'); insertAfterBlock(blocks, last, [p]);
+  return { id: p.id, s: 0, e: 0 };
+}
