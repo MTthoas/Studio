@@ -13,7 +13,7 @@
 :root body.pb-on.tmd-on #tmd { grid-row: 3; }
 :root body.pb-on.tmd-on.tmd-max #app { grid-template-rows: auto 0 minmax(0, 1fr); }
 :root body.focus #projbar { display: none; }
-:root body.focus.pb-on #app { grid-template-rows: 0 minmax(0, 1fr); padding-top: 8px; }
+:root body.focus.pb-on #app { grid-template-rows: 0 minmax(0, 1fr); padding: 0; }
 
 /* ---------- Barre ---------- */
 #projbar { min-width: 0; height: 40px; display: flex; align-items: center; gap: 6px; padding: 6px 0 6px 8px; -webkit-user-select: none; user-select: none; }

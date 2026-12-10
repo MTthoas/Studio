@@ -11,7 +11,7 @@
 :root body.no-list #app { grid-template-columns: var(--rail-w) var(--side-w) 0 minmax(0, 1fr); }
 :root body.no-list:is(.no-side, .side-none) #app { grid-template-columns: var(--rail-w) 0 0 minmax(0, 1fr); }
 /* Mode concentration : tout s'efface, rail compris (classe répétée pour passer devant les règles ci-dessus). */
-:root body.focus.focus.focus #app { grid-template-columns: 0 0 0 minmax(0, 1fr); padding-left: 8px; }
+:root body.focus.focus.focus #app { grid-template-columns: 0 0 0 minmax(0, 1fr); padding: 0; }
 :root #rail { grid-column: 1; } :root #sidebar { grid-column: 2; } :root #list { grid-column: 3; } :root #main { grid-column: 4; }
 :root body.side-none #sidebar { visibility: hidden; opacity: 0; }
 :root body.focus #rail { visibility: hidden; opacity: 0; }

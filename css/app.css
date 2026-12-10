@@ -99,13 +99,14 @@ code { font-family: var(--mono); font-size: .88em; }
 #app { display: grid; grid-template-columns: var(--side-w) var(--list-w) minmax(0, 1fr); height: 100dvh; padding: 8px 8px 8px 0; transition: grid-template-columns .18s ease; }
 body.no-side #app { grid-template-columns: 0 var(--list-w) minmax(0, 1fr); padding-left: 8px; }
 body.no-list #app { grid-template-columns: var(--side-w) 0 minmax(0, 1fr); }
-body.no-list.no-side #app, body.focus #app { grid-template-columns: 0 0 minmax(0, 1fr); padding-left: 8px; }
+body.no-list.no-side #app { grid-template-columns: 0 0 minmax(0, 1fr); padding-left: 8px; }
+body.focus #app { grid-template-columns: 0 0 minmax(0, 1fr); padding: 0; }
 #sidebar { grid-column: 1; } #list { grid-column: 2; } #main { grid-column: 3; }
 #sidebar, #list, #main { min-width: 0; min-height: 0; overflow: hidden; display: flex; flex-direction: column; }
 #sidebar { -webkit-user-select: none; user-select: none; }
 #list { background: var(--bg-list); border: 1px solid var(--border); border-right: 0; border-radius: 10px 0 0 10px; -webkit-user-select: none; user-select: none; }
 #main { background: var(--bg); border: 1px solid var(--border); border-radius: 0 10px 10px 0; }
-body.no-list #main, body.focus #main { border-radius: 10px; }
+body.no-list #main { border-radius: 10px; }
 body.no-side #sidebar, body.focus #sidebar, body.focus #list, body.no-list #list { visibility: hidden; border: 0; }
 #scrim { display: none; }
 
@@ -514,14 +515,16 @@ select.field { appearance: auto; padding-right: 6px; }
 .graph-ctl button:hover { background: var(--hover); color: var(--text); }
 .graph-ctl button + button { border-left: 1px solid var(--border); }
 
-/* ---------- Mode focus ---------- */
-body.focus .toolbar { opacity: 0; transition: opacity .2s; border-color: transparent; }
-body.focus .toolbar:hover, body.focus .toolbar:focus-within { opacity: 1; }
-body.focus .status { visibility: hidden; }
-body.focus .status { border-color: transparent; }
-body.focus .note { --pad: max(28px, calc((100% - 680px) / 2)) !important; }
-body.focus .title { font-size: var(--t-6); }
-body.focus .note-head { padding-top: 6vh; }
+/* ---------- Mode focus : tout l'espace à la note ----------
+   Ni cadre ni marge autour du panneau ; barre d'outils en surimpression, rangée au-dessus du bord haut sauf une bande de
+   6px qui la fait descendre au survol (et au clavier) ; barre d'état hors mise en page ; texte sur toute la largeur. */
+body.focus #main { position: relative; border: 0; border-radius: 0; }
+body.focus .toolbar { position: absolute; top: 0; left: 0; right: 0; z-index: 30; background: var(--bg); border-bottom-color: var(--border); box-shadow: 0 6px 18px -12px rgba(0, 0, 0, .25); transform: translateY(calc(-100% + 6px)); opacity: 0; transition: transform .18s ease, opacity .18s ease; }
+body.focus .toolbar:hover, body.focus .toolbar:focus-within { transform: none; opacity: 1; }
+body.focus .status { display: none; }
+body.focus .banner { margin-top: 12px; }
+body.focus .note { --pad: clamp(20px, 4vw, 72px) !important; }
+body.focus .note-head { padding-top: 22px; }
 
 /* ========== Blocs spéciaux ========== */
 /* Schéma de base de données */
