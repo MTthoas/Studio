@@ -354,24 +354,18 @@ export function markdownFiles(): { files: { name: string; text: string }[]; skip
 }
 export const markdownName = (n: Note) => fileName(n.title) + '.md';
 
-export async function importMarkdown(name: string, text: string): Promise<Note> {
-  let title = name.replace(/\.(md|markdown|txt)$/i, ''), created = Date.now(), updated = created;
-  text = text.replace(/\r\n/g, '\n');
-  const fm = text.match(/^---\n([\s\S]*?)\n---\n?/);
-  if (fm) {
-    text = text.slice(fm[0].length).replace(/^\n+/, '');
-    for (const l of fm[1].split('\n')) {
-      const m = l.match(/^(\w+):\s*(.*)$/); if (!m) continue;
-      let v = (m[2] ?? '').trim(); try { if (v.startsWith('"')) v = String(JSON.parse(v)); } catch { /* valeur brute */ }
-      if (m[1] === 'title' && v) title = v;
-      if (m[1] === 'created' && !isNaN(Date.parse(v))) created = Date.parse(v);
-      if (m[1] === 'updated' && !isNaN(Date.parse(v))) updated = Date.parse(v);
-    }
-  } else {
-    const h = text.match(/^#\s+(.+)\n?/);
-    if (h) { title = h[1].trim(); text = text.slice(h[0].length).replace(/^\n+/, ''); }
-  }
-  return createNote({ title, body: text.replace(/\n+$/, ''), created, updated });
+/** Notes venues d'un autre outil (features/notes/import.ts), écrites en un lot ; un seul rendu à la fin. */
+export async function importNotes(list: { title: string; body: string; created?: number; updated?: number; pinned?: boolean }[]): Promise<Note[]> {
+  const now = Date.now();
+  const out = list.map((x): Note => {
+    const created = x.created ?? x.updated ?? now;
+    return { id: uid(), title: x.title, body: x.body, created, updated: Math.max(created, x.updated ?? created), pinned: !!x.pinned, inbox: false, daily: null, expiresAt: null, deletedAt: null, enc: null };
+  });
+  if (!out.length) return out;
+  await db.putMany('notes', out);
+  for (const n of out) notes.set(n.id, n);
+  emit('import', null);
+  return out;
 }
 
 // ---------- Synchronisation entre appareils ----------

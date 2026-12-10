@@ -43,6 +43,8 @@ import * as plugins from './plugins/registry.ts';
 import * as notesEd from './features/notes/editor.ts';
 import type { NoteEditor, Focus } from './features/notes/editor.ts';
 import * as blocks from './features/notes/blocks.ts';
+import * as notesImport from './features/notes/import.ts';
+import { readImage } from './features/notes/images.ts';
 import * as i18n from './ui/i18n.ts';
 import * as selask from './ui/selask.ts';
 import * as noteai from './features/noteai.ts';
@@ -1183,7 +1185,8 @@ function commands() {
     c('Verrouiller toutes les notes chiffrées', 'lock', async () => { await flushAll(); toast(`${store.lockAll()} note(s) verrouillée(s)`); }, '', 'sécurité'),
     c('Exporter tout en JSON (sauvegarde complète)', 'download', exportJSON, '', 'backup sauvegarde'),
     c('Exporter tout en Markdown (.zip)', 'download', exportZip, '', 'archive md'),
-    c('Importer des fichiers (Markdown ou JSON)', 'upload', () => need('#file').click(), '', 'import restaurer'),
+    c('Importer des notes (Notion, Evernote, Obsidian…)', 'upload', () => need('#file').click(), '', 'import restaurer markdown json keep onenote bear joplin apple simplenote zip enex'),
+    c('Importer un dossier de notes…', 'upload', () => need('#dir').click(), '', 'import obsidian logseq coffre vault markdown'),
     c('Thème : automatique', 'today', () => setTheme('auto'), '', 'apparence système'),
     c('Thème : clair', 'today', () => setTheme('light'), '', 'apparence light'),
     c('Thème : sombre', 'moon', () => setTheme('dark'), '', 'apparence dark nuit'),
@@ -1353,19 +1356,28 @@ async function exportZip() {
   toast(`${files.length} note${files.length > 1 ? 's' : ''} exportée${files.length > 1 ? 's' : ''}${skipped ? ` — ${skipped} chiffrée${skipped > 1 ? 's' : ''} ignorée${skipped > 1 ? 's' : ''} (présentes dans l’export JSON)` : ''}`);
 }
 async function exportNote(n: Note) { await flush(n.id); download(store.markdownName(n), new Blob([store.toMarkdown(n)], { type: 'text/markdown;charset=utf-8' })); }
-async function importFiles(files: File[] | FileList) {
-  let notes = 0, last = null; const errors = [];
-  for (const f of files) {
+const IMG_TYPE: Record<string, string> = { png: 'image/png', jpg: 'image/jpeg', jpeg: 'image/jpeg', gif: 'image/gif', webp: 'image/webp', bmp: 'image/bmp', svg: 'image/svg+xml', avif: 'image/avif', heic: 'image/heic', heif: 'image/heif', tif: 'image/tiff', tiff: 'image/tiff' };
+const importImage: notesImport.ImageFn = async (bytes, name) =>
+  (await readImage(new File([bytes as BlobPart], name, { type: IMG_TYPE[name.split('.').pop()?.toLowerCase() ?? ''] ?? '' })))?.src ?? null;
+// Fichiers ou dossiers choisis ou déposés : notes d'autres outils (features/notes/import.ts), sauvegardes Studio, paquets .carnet.
+async function importFiles(files: { file: File; path?: string }[]) {
+  let notes = 0, last: Note | null = null; const errors: string[] = [], rest: typeof files = [];
+  for (const x of files) {
+    if (x.path || !/\.carnet$/i.test(x.file.name)) { rest.push(x); continue; }
+    try { await hub.importPacket(await x.file.text()); } catch (e) { errors.push(`${x.file.name} (${errMsg(e)})`); }
+  }
+  if (rest.length) {
+    if (rest.length > 3 || rest.some(x => x.file.size > 1e6)) toast('Import en cours…');
     try {
-      const text = await f.text();
-      if (/\.json$/i.test(f.name)) notes += await store.importJSON(await hub.openBackup(text));
-      else if (/\.carnet$/i.test(f.name)) await hub.importPacket(text);
-      else if (/\.(md|markdown|txt)$/i.test(f.name)) { last = await store.importMarkdown(f.name, text); notes++; }
-      else errors.push(f.name);
-    } catch (e) { errors.push(`${f.name} (${errMsg(e)})`); }
+      const res = await notesImport.convert(await notesImport.sources(rest), importImage);
+      for (const text of res.studio) { try { notes += await store.importJSON(await hub.openBackup(text)); } catch (e) { errors.push(errMsg(e)); } }
+      const made = await store.importNotes(res.notes);
+      notes += made.length; if (made.length === 1) last = made[0]!;
+      errors.push(...res.skipped);
+    } catch (e) { errors.push(errMsg(e)); }
   }
   if (last) openNote(last.id); else render();
-  toast(`${notes} note${notes > 1 ? 's' : ''} importée${notes > 1 ? 's' : ''}${errors.length ? ` · non importé : ${errors.join(', ')}` : ''}`);
+  toast(`${notes} note${notes > 1 ? 's' : ''} importée${notes > 1 ? 's' : ''}${errors.length ? ` · non importé : ${errors.slice(0, 5).join(', ')}${errors.length > 5 ? `… (+${errors.length - 5})` : ''}` : ''}`);
 }
 
 // ---------- Graphe ----------
@@ -1492,7 +1504,7 @@ document.addEventListener('change', e => {
   if (plugins.change(t)) return;
   if (t.matches('.md input[type=checkbox][data-line]') && ed) void toggleTask(ed.note, num(t, 'line'));
   else if (t.matches('.tg-task input')) { const n = store.get(t.dataset.note); if (n) void toggleTask(n, num(t, 'line')); }
-  else if (t instanceof HTMLInputElement && t.id === 'file' && t.files) { void importFiles([...t.files]); t.value = ''; }
+  else if (t instanceof HTMLInputElement && (t.id === 'file' || t.id === 'dir') && t.files) { void importFiles([...t.files].map(file => ({ file }))); t.value = ''; }
 });
 
 document.addEventListener('contextmenu', e => {
@@ -1532,10 +1544,10 @@ document.addEventListener('keydown', e => {
 
 // Fenêtre étroite : la barre latérale devient un volet, fermé par défaut
 matchMedia('(max-width: 900px)').addEventListener('change', e => { ui.side = !e.matches; document.body.classList.toggle('no-side', !ui.side); document.body.classList.toggle('side-open', ui.side); });
-// Glisser-déposer de fichiers .md / .json n'importe où dans la fenêtre
+// Glisser-déposer de fichiers ou de dossiers de notes n'importe où dans la fenêtre
 need('#scrim').addEventListener('click', () => { if (ui.side) toggleSidebar(); });
 addEventListener('dragover', e => { if (e.dataTransfer?.types.includes('Files')) e.preventDefault(); });
-addEventListener('drop', e => { if (e.dataTransfer?.files.length) { e.preventDefault(); importFiles([...e.dataTransfer.files]); } });
+addEventListener('drop', e => { if (e.dataTransfer?.files.length) { e.preventDefault(); void notesImport.dropped(e.dataTransfer).then(importFiles, err => toast(errMsg(err))); } }); // dossiers lus pendant l'événement
 document.addEventListener('visibilitychange', () => { if (document.hidden) flushAll(); });
 addEventListener('pagehide', flushAll);
 
