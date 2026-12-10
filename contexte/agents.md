@@ -61,6 +61,7 @@ Suivi en direct (pulse), activité, suppression groupée : salon.md. Ollama : in
 - **Description des PR** (`prContext`, `writePR`, `prBody`, `sessions.ts`) : toujours en anglais (demande du 23 nov. 2026), sur tout le travail de la branche (diff `branch` + `working`, toutes les demandes), consigne `small.pr` dans `tuning.ts` ; sans IA, liste des fichiers.
 - (suite) Republier réécrit la description (`github.updatePull`).
 - **Publication** : moteur sans interface dans `sessions.ts` (`publishPrep` → copies et `canPR`, `publishSuggest` → message d'après le diff, `publishRun(p, wt, prep, ask, hooks)` → `agent publish` puis `agent job` toutes les 1,5 s, issue `error|blocked|none|pushed|pr`).
+- **Push sur un fork** : `commitPush` (`Projects.swift`) pousse sur origin ; refus de droits (403, `deniedPush`) → essaie les autres remotes GitHub (`forkRemotes`, ex. `fork`) et rend `owner` ; `pushed[].owner` → PR `createPull` avec `head: owner:branche`. `pushCheck` fait de même.
 - Publication partagée par la fenêtre `publish` (onglet Claude Code) et la carte du Salon (28 nov. 2026, « plus une modale ») : `src/features/projects/pubcard.ts` (`sl-pub-`, `data-pub=<copie>`, actions `pub-*`), rendue par `salon.resultHTML` à la place de « prêt à publier ».
 - Carte : html figé tant que non `dirty` (la saisie modifie le DOM sans rebâtir, sinon le repeint de 1,2 s volerait le focus), `pub.after(feed)` rend le focus, `pub.input`/`pub.key`/`pub.click` passent avant les gestionnaires du Salon.
 - (suite) Piège : champ du Salon = `.sl-comp textarea` (la carte a aussi un textarea).
