@@ -50,6 +50,7 @@ Suivi en direct (pulse), activité, suppression groupée : salon.md. Ollama : in
 - Items : `src/features/projects/items.ts` les crée puis confirme (`agent.itemsDone`). Seul le Mac les crée : `agent.items` et `agent.itemsDone` hors de `REMOTE_ALLOWED`.
 - **Artifacts de Claude Code** : réglage `artifacts` d'`AgentPermissions` (défaut coupé, Mac seulement, pas en Ollama) ; ajoute l'outil `Artifact` à `--tools` et `CLAUDE_CODE_ARTIFACT=1` (en `-p` l'outil est coupé sans cette variable, non documentée).
 - Artifacts : `Agents.addArtifacts` relève `https://claude.ai/code/artifact/<id>` dans le flux → `artifacts` du résumé → lien sous la carte (`artifactsHTML`, sessions.ts). Demande une session `/login` claude.ai, pas une clé d'API.
+- **Artifacts persistés** : `Sessions.artifactsIn` relève les URL dans le transcript (hors consignes de l'utilisateur, `said`), titre pris sur l'input de l'outil Artifact (`title`/`name`, à confirmer) → `artifacts` du détail `project session`, 40 au plus. Texte tronqué par `clipKeepingLast` (garde « Commit: »).
 - **Identité Git des commits** : la page joint `author` (`github.author()`, noreply `id+login@users.noreply.github.com`) à `publish`/`sync`/`push` ;
 - (suite) `rememberAuthor` la garde (UserDefaults), `gitRun` la pose en `GIT_AUTHOR_*`/`GIT_COMMITTER_*` pour `writers` sans `user.email` (sinon `toi@localhost`).
 

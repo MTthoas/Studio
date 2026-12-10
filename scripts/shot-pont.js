@@ -132,10 +132,19 @@
     { at: s.updated, kind: 'text', text: `C’est fait : les changements sont dans la copie, prêts à être relus.\n\n![Panier avec le code promo](${home}/.git/studio-images/captures/demo/panier.png)\n![Panier sur iPhone](${home}/.git/studio-images/captures/demo/panier-etroit.png)` },
   ];
 
+  // ---------- Pages publiées (outil Artifact) : onglet « Pages » du Salon ----------
+  // Détail du fil en cours : deux pages (une titrée, une sans titre) ; le tour run-3d91 en cite une des deux et une troisième.
+  const ART = 'https://claude.ai/code/artifact/';
+  const A1 = ART + '7c1e4b9a-2d3f-4e8a-b5c6-0f1a2b3c4d5e', A2 = ART + 'e93d0a17-5b42-4c6e-8f71-3a9b2c1d0e4f', A3 = ART + '2fa8c6d1-0b7e-4d93-a2c5-6e1f8b9d7c30';
+  const liveArtifacts = [
+    { url: A1, at: at(14 * 60), title: 'Remises du panier express : avant / après', prompt: 'Montre-moi en une page l’effet des codes promo sur les totaux, panier par panier.' },
+    { url: A2, at: at(6 * 60), title: '', prompt: 'Fais un tableau de bord des coupons expirés et de leur montant, par semaine, sur les trois derniers mois.' },
+  ];
+
   // ---------- Agents lancés depuis Studio ----------
   const runs = [
     { run: 'run-3d91', project: pid, mode: 'edit', prompt: 'Ajoute les codes promo au panier express et recalcule les totaux côté API.', status: 'running', session: S_LIVE, worktree: WT,
-      started: at(22 * 60), finished: '', result: '', lastText: 'Je branche la route sur le routeur.', cost: 0, turns: 7, denials: [], quota: null, machine: '', host: '', items: { tasks: 0, notes: 0 } },
+      started: at(22 * 60), finished: '', result: '', lastText: 'Je branche la route sur le routeur.', cost: 0, turns: 7, denials: [], artifacts: [A2, A3], quota: null, machine: '', host: '', items: { tasks: 0, notes: 0 } },
     { run: 'run-2c07', project: pid, mode: 'edit', prompt: 'Refais la section héros de la page d’accueil, plus sobre.', status: 'done', session: S_2, worktree: 'refonte-accueil',
       started: at(5 * 3600 + 1800), finished: at(3 * 3600), result: 'Section héros refaite.', lastText: 'Section héros refaite, prête à publier.', cost: 0, turns: 5, denials: [], quota: null, machine: '', host: '', items: { tasks: 0, notes: 0 } },
   ];
@@ -179,7 +188,7 @@
       if (c) return { ...c, actions: codexActions(c), subagents: [] };
       const s = find(msg.session);
       if (!s) return { ok: false, message: 'Session introuvable.' };
-      return { ...s, actions: s.id === S_LIVE ? actions : quick(s), subagents: s.id === S_LIVE ? subs : [] };
+      return { ...s, actions: s.id === S_LIVE ? actions : quick(s), subagents: s.id === S_LIVE ? subs : [], artifacts: s.id === S_LIVE ? liveArtifacts : [] };
     }
     if (action === 'subagent') {
       const a = subs.find((x) => x.id === msg.agent);

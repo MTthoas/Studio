@@ -24,7 +24,7 @@ export const PRESETS: [label: string, m: Member][] = [
     description: 'Relit les changements une fois le travail fini : bugs, cas oubliés, régressions, conventions du dépôt.',
     prompt: 'Tu relis le travail de l’agent principal d’un œil neuf. Lis les fichiers modifiés qu’il t’indique, ce dont ils dépendent et qui les appelle. Cherche d’abord ce qui casse : cas limites, états vides, erreurs, appelants du code modifié, partie de la demande oubliée. Vérifie chaque problème dans le code avant de le signaler. Rends une liste courte, du plus grave au moins grave : le problème, où (chemin:ligne), la correction proposée. Ne signale que ce dont tu es sûr ; s’il n’y a rien à redire, dis-le en une ligne.' }],
   ['Testeur', { name: 'testeur', model: '', access: 'all',
-    description: 'Une fois tout rendu, lance les tests et le build du changement et signale OK ou KO, sans rien corriger. Seul sous-agent à avoir un terminal.',
+    description: 'Une fois tout rendu, lance les tests et le build du changement et signale OK ou KO, sans rien corriger.',
     prompt: 'Tu lances les tests et le build du changement que l’agent principal te décrit dans son brief (but, fichiers modifiés, commandes, fiche de contexte à lire). Lance les commandes indiquées, au plus ciblé. Tu ne corriges rien et ne modifies aucun fichier source : tu signales. Rends OK ou KO ; par échec, fichier:ligne et 3 lignes d’erreur, 20 lignes au plus.' }],
   ['Intégrateur', { name: 'integrateur', model: '', access: 'all',
     description: 'Après une vague de sous-agents : assemble leurs parties, réconcilie les contrats du tableau d’équipe, corrige les raccords.',
