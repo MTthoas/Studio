@@ -1,7 +1,7 @@
 /* Double barre : un rail d'icônes (zones, recherche, réglages), toujours là, puis la barre de la zone ouverte (#sidebar),
    qui disparaît quand la zone n'a rien à lister (`body.side-none` : Accueil, Réglages). Rendu par `renderRail` (src/app.ts).
    Importé après sidebar.css mais avant les règles d'app.css : d'où le `:root` en tête des sélecteurs. Sélection = fond plein, jamais de trait d'accent. */
-:root { --rail-w: 52px; }
+:root { --rail-w: 68px; }
 
 /* ---------- Grille : rail | barre | liste | contenu ---------- */
 :root #app { grid-template-columns: var(--rail-w) var(--side-w) var(--list-w) minmax(0, 1fr); padding: 8px 8px 8px 0; }
@@ -37,6 +37,10 @@
 :root #rail .rail-dot { position: absolute; top: 7px; right: 7px; width: 6px; height: 6px; border-radius: 50%; background: var(--accent); box-shadow: 0 0 0 2px var(--frame); }
 :root #rail .rail-dot.live { background: var(--c-green); }
 :root #rail .rail-update { color: var(--text-2); }
+/* Zones : le nom sous l'icône (10 déc. 2026, « les onglets sont durs à trouver »). Recherche et pied restent en icônes seules. */
+:root #rail .rail-zones .rail-btn { width: 60px; height: auto; min-height: 46px; padding: 6px 2px 5px; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 3px; }
+:root #rail .rail-lb { max-width: 100%; font-size: 10px; line-height: 1.15; font-weight: 500; text-align: center; overflow-wrap: anywhere; }
+:root #rail .rail-zones .rail-dot { top: 5px; right: 17px; }
 
 /* ---------- Icône Agents (`agentIcon`, src/ui/kit.ts) : tête en volume, tons tirés d'une seule teinte `--ag-c` ----------
    Aplats et dégradés courts à l'intérieur de la forme : ni halo, ni lueur. Au rail : grise au repos, teintée au survol,

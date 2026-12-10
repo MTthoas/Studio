@@ -8,7 +8,8 @@ import * as ai from '../../integrations/ai.ts';
 import * as tuning from '../../integrations/tuning.ts';
 import * as github from '../../integrations/github/api.ts';
 import { esc, renderMarkdown } from '../../lib/markdown.ts';
-import { plainText } from '../../lib/diagram.ts';
+import { plainText, fence as diagramFence } from '../../lib/diagram.ts';
+import * as codeblock from '../../ui/codeblock.ts';
 import { fold } from '../../lib/fuzzy.ts';
 import { icon, rel, modal, menu, need, toast, confirmBox, errMsg, $, paintIfChanged, drawKey, morphInto } from '../../ui/kit.ts';
 import * as review from './review.ts';
@@ -69,7 +70,7 @@ let treesRead = false;
 /** Projet auquel appartiennent `trees` : les autres projets n'ont pas d'état de copie connu. */
 let treesFor = '';
 const ms = (iso: string) => Date.parse(iso) || 0;
-const short = (path: string, root: string | null) => path.includes('/.claude/worktrees/') ? path.replace(/^.*\/\.claude\/worktrees\/[^/]+\//, '') : root && path.startsWith(root + '/') ? path.slice(root.length + 1) : path.replace(/^\/Users\/[^/]+/, '~');
+export const short = (path: string, root: string | null) => path.includes('/.claude/worktrees/') ? path.replace(/^.*\/\.claude\/worktrees\/[^/]+\//, '') : root && path.startsWith(root + '/') ? path.slice(root.length + 1) : path.replace(/^\/Users\/[^/]+/, '~');
 export const modelName = (m: string) => saved.isLocal(m) ? `${m.slice(saved.LOCAL_PREFIX.length)} (local)` : m.replace(/^claude-/, '').replace(/-(\d)-(\d)$/, ' $1.$2').replace(/-/g, ' ');
 export const live = (r: AgentRun) => r.status === 'running' || r.status === 'starting';
 /** Agent au travail sur une conversation. Les runs lancés par Studio font foi : `s.live` (journal modifié il y a moins de 45 s,
@@ -953,7 +954,7 @@ function listHTML(list: Session[]): string {
 // ---------- Fil d'une session ----------
 type Detail = Session & { actions: Action[] };
 export interface Block { key: string; html: string }
-const FEED_MAX = 80; // nombre d'étapes renvoyées par le Mac (voir Sessions.swift)
+export const FEED_MAX = 300; // nombre d'étapes renvoyées par le Mac (voir Sessions.swift, server/sessions.ts)
 
 /** Heure d'une étape ; avec la date si ce n'est pas aujourd'hui. */
 function clock(iso: string): string {
@@ -962,8 +963,9 @@ function clock(iso: string): string {
   return d.toLocaleString('fr-FR', today ? { hour: '2-digit', minute: '2-digit' } : { day: 'numeric', month: 'short', hour: '2-digit', minute: '2-digit' });
 }
 
-/** Markdown d'une réponse de Claude, sans les blocs propres aux notes (tags, liens entre notes, cases cochables). */
-export const answerHTML = (text: string): string => renderMarkdown(text)
+/** Markdown d'une réponse de Claude, sans les blocs propres aux notes (tags, liens entre notes, cases cochables) ;
+ *  un bloc de code y porte son langage et un bouton Copier (ui/codeblock.ts), les schémas restent des schémas. */
+export const answerHTML = (text: string): string => renderMarkdown(text, { fence: (lang, code) => diagramFence(lang, code) ?? codeblock.html(lang, code) })
   .replace(/<a class="(?:tag|wikilink)[^>]*>(.*?)<\/a>/g, '$1')
   .replace(/<input type="checkbox"/g, '<input type="checkbox" disabled');
 

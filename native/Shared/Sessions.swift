@@ -311,7 +311,7 @@ final class ClaudeSessions {
             guard let f = self.file(folder, session), let st = self.refresh(f) else { return done(["ok": false, "message": "Session introuvable."]) }
             var r = self.summary(f, st)
             r["ok"] = true
-            r["actions"] = st.actions.suffix(80).map { $0.json }
+            r["actions"] = st.actions.suffix(300).map { $0.json }
             r["subagents"] = self.subagents(folder, session)
             done(r)
         }
@@ -378,7 +378,7 @@ final class ClaudeSessions {
             var r = self.summary(f, st)
             r["ok"] = true
             r["agent"] = self.subSummary(f, st)
-            r["actions"] = st.actions.suffix(80).map { $0.json }
+            r["actions"] = st.actions.suffix(300).map { $0.json }
             r["subagents"] = self.subagents(folder, session)
             done(r)
         }
