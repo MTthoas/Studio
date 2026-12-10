@@ -184,23 +184,23 @@ const I: Record<string, string> = {
 // Marque : un cercle vermillon, un signet incliné découpé en creux (reprend l'icône de l'application).
 export const logo = () => `<svg class="logo" viewBox="0 0 20 20" aria-hidden="true"><circle cx="4.2" cy="10" r="2.7" fill="currentColor"/><rect x="10" y="1" width="2.4" height="18" rx="1.2" fill="#F04A23"/></svg>`;
 export const icon = (name: string): string => `<svg class="ic" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">${I[name] || ''}</svg>`;
-/** Icône de la page Agents : une tête d'agent en volume (face éclairée, tranche sombre, visière, reflets, ombre au sol nette),
- *  en aplats et dégradés courts tirés d'une seule teinte (`--ag-c`, couleur courante par défaut ; tons et survol : css/rail.css,
- *  préfixe agi-). `key` rend les identifiants de dégradés uniques par emplacement ET stables d'un rendu à l'autre
- *  (`paintIfChanged` ne redessine pas un rail identique) : une clé par endroit affiché en même temps (« rail », « side »…). */
+/** Icône « Agents » (rail, barre d'onglets du téléphone) : une tête de chat, puisque les agents sont des chats (10 déc. 2026,
+ *  « enlève le robot et mets un chat »). Même silhouette que la cheffe d'équipe du Salon (oreilles pointues, `ui/catface.ts`),
+ *  en volume : dessous plus sombre, dégradé court tiré d'une seule teinte (`--ag-c`, couleur courante par défaut ; tons et
+ *  survol : css/rail.css, préfixe agi-), intérieur des oreilles, yeux à reflet, truffe. `key` rend l'identifiant du dégradé
+ *  unique par emplacement ET stable d'un rendu à l'autre (`paintIfChanged` ne redessine pas un rail identique). */
+const CAT_HEAD = 'M50 37C56 37 61 38 65 40L73.6 27.4C75.6 24.8 79 25.8 79.2 29L80 46.6C81.6 50.2 82 53.6 82 57C82 69.6 68 78 50 78S18 69.6 18 57C18 53.6 18.4 50.2 20 46.6L20.8 29C21 25.8 24.4 24.8 26.4 27.4L35 40C39 38 44 37 50 37Z';
 export const agentIcon = (key: string): string => {
   const id = `agi-${key.replace(/[^\w-]/g, '')}`;
   return `<svg class="ic agi" viewBox="0 0 24 24" aria-hidden="true"><defs>`
-    + `<linearGradient id="${id}-f" x1="0" y1="0" x2="0" y2="1"><stop class="agi-s1" offset="0"/><stop class="agi-s2" offset=".7"/></linearGradient>`
-    + `<linearGradient id="${id}-v" x1="0" y1="0" x2="1" y2="1"><stop class="agi-s3" offset="0"/><stop class="agi-s4" offset="1"/></linearGradient></defs>`
-    + '<ellipse class="agi-floor" cx="12" cy="21.8" rx="6.8" ry="1.15"/><g class="agi-body">'
-    + '<rect class="agi-lo" x="11.25" y="3.4" width="1.5" height="3.6" rx=".75"/><circle class="agi-hi" cx="12" cy="3.1" r="1.75"/><circle class="agi-gloss" cx="11.4" cy="2.55" r=".55"/>'
-    + '<rect class="agi-lo" x="2.3" y="10.4" width="2.7" height="5.2" rx="1.1"/><rect class="agi-lo" x="19" y="10.4" width="2.7" height="5.2" rx="1.1"/>'
-    + '<rect class="agi-lo" x="4" y="7.7" width="16" height="12.3" rx="4"/>'
-    + `<rect x="4" y="6.2" width="16" height="12.3" rx="4" fill="url(#${id}-f)"/><rect class="agi-gloss" x="6.6" y="7.1" width="5.6" height="1" rx=".5"/>`
-    + `<rect x="6.2" y="9.3" width="11.6" height="6.7" rx="3.1" fill="url(#${id}-v)"/>`
-    + '<rect class="agi-eye" x="8.5" y="11" width="2.1" height="3.2" rx="1.05"/><rect class="agi-eye" x="13.4" y="11" width="2.1" height="3.2" rx="1.05"/>'
-    + '<rect class="agi-gloss agi-glint" x="7.7" y="10.05" width="2.6" height=".65" rx=".33"/></g></svg>';
+    + `<linearGradient id="${id}-f" x1="0" y1="0" x2="0" y2="1"><stop class="agi-s1" offset="0"/><stop class="agi-s2" offset=".72"/></linearGradient></defs>`
+    + '<ellipse class="agi-floor" cx="12" cy="21.9" rx="6.6" ry="1.1"/><g class="agi-body" transform="translate(12 11.1) scale(.33) translate(-50 -51.5)">'
+    + `<path class="agi-lo" transform="translate(0 4.6)" d="${CAT_HEAD}"/><path fill="url(#${id}-f)" d="${CAT_HEAD}"/>`
+    + '<path class="agi-ear" d="M25 33.6L31.4 41.4L24.2 44.8ZM75 33.6L68.6 41.4L75.8 44.8Z"/>'
+    + '<path class="agi-shine" d="M31.5 45.4C37 42 43.5 40.8 49 41"/>'
+    + '<ellipse class="agi-eye" cx="39" cy="58" rx="4.9" ry="6"/><ellipse class="agi-eye" cx="61" cy="58" rx="4.9" ry="6"/>'
+    + '<circle class="agi-gloss" cx="40.9" cy="55.6" r="1.7"/><circle class="agi-gloss" cx="62.9" cy="55.6" r="1.7"/>'
+    + '<path class="agi-nose" d="M47.4 65.6H52.6L50 68.6Z"/><path class="agi-mouth" d="M45.6 71Q47.8 73.2 50 71Q52.2 73.2 54.4 71"/></g></svg>';
 };
 
 // Raccourcis : 'mod+shift+k' -> ⇧⌘K sur Mac, Ctrl+Shift+K ailleurs.

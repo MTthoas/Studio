@@ -210,6 +210,12 @@ export const tabsOf = (p: Project, tab = ''): [string, string, string][] => TABS
   || ((p.kind !== 'social' || SOCIAL_TABS.has(t[0])) && (t[0] === 'recos' ? p.kind === 'social'
     : t[0] === 'salon' ? claudeAvailable() : t[0] === 'boutique' ? commerce.available() && commerce.concerns(p) : t[0] === 'mobile' ? mobile.concerns(p) : true)));
 /** Onglet d'arrivée d'un projet : le Salon quand Claude Code est joignable, sinon la Vue d'ensemble (web pur : pas de Salon). */
+/** Pages d'un projet pour la barre latérale (zone Projet), rangées par famille : c'est elle qui tient lieu d'onglets. Les fils
+ *  (Salon) sont la zone Agents du rail ; la vue technique Claude Code n'y figure que si on y est. */
+export function sideTabs(p: Project, tab: string): [string, [string, string, string][]][] {
+  const have = tabsOf(p, tab).filter(t => t[0] !== 'salon' && (t[0] !== 'sessions' || tab === 'sessions'));
+  return FAMILIES.map(([title, keys]): [string, [string, string, string][]] => [title, have.filter(t => keys.includes(t[0]))]).filter(f => f[1].length);
+}
 export const defaultTab = (p?: Project | null): string => p?.kind === 'social' ? 'recos' : claudeAvailable() ? 'salon' : 'overview';
 const curTab = (p?: Project | null): string => { const t = app.viewState().tab; return t && TABS.some(x => x[0] === t) && (t !== 'salon' || claudeAvailable()) ? t : defaultTab(p); };
 const panelsHTML = (p: Project, tab: string) => registry.projectPanels(p, tab).map(x => section(x.id, x.title, x.icon, '<p class="nf-empty">Chargement…</p>', 'pj-panel')).join('');
@@ -437,19 +443,10 @@ function serverBadge(p: Project): string {
   return `<button type="button" class="lv-chip pj-srv" data-pj-tab="server" title="${esc(all.map(s => s.name).join(', '))} · ouvrir l’onglet Serveur">${icon('server')}${esc(label)}</button>`;
 }
 
-/** Rangée d'onglets des pages d'outils d'un projet (10 déc. 2026, « les onglets sont durs à trouver ») : toutes les vues
- *  d'un coup d'œil, Agents en tête pour revenir au Salon. Claude Code, Tâches et Flux restent portés par le Salon (voir
- *  HIDDEN_TABS) et n'y figurent que si on y est. Le Salon, plein écran, garde son menu « Outils du projet ». */
-function tabsHTML(p: Project, tab: string): string {
-  const have = tabsOf(p, tab).filter(t => t[0] === tab || t[0] === 'salon' || !HIDDEN_TABS.has(t[0]) || (t[0] === 'tasks' && p.kind === 'social'));
-  return `<nav class="lv-tabs pj-tabs" style="--c:var(--c-${p.hue})" aria-label="Vues du projet">${have.map(([k, l]) => `<button type="button" data-pj-tab="${k}"${k === tab ? ' class="sel" aria-current="page"' : ''}>${esc(l)}</button>`).join('')}</nav>`;
-}
-
 function detailHTML(p: Project, tab: string): string {
   return `<div class="pj-head" style="--c:var(--c-${p.hue})"><div class="pj-title"><button type="button" class="pj-icbtn" data-pj="icon" title="Changer la couleur" aria-label="Changer la couleur du projet">${projIcons.tile(p, 'pi-lg')}</button><h1>${esc(p.name)}</h1></div>
       <div class="pj-bar"><div class="pj-links" data-k="${esc(`${model.formatRepos(p.stack)}|${p.site ?? ''}|${p.linear ?? ''}`)}">${p.stack.map(r => `<a class="lv-chip pj-chip-repo" href="https://github.com/${esc(r.name)}" target="_blank" rel="noopener" title="${esc(`${model.ROLES[r.role].label} · ${r.name}`)}">${model.roleTag(r.role, 'sm')}${esc(r.name.split('/')[1] ?? r.name)}</a>`).join('')}${p.linear ? `<span class="lv-chip">${icon('linear')}${esc(p.linear)}</span>` : ''}${p.site ? `<a class="lv-chip" href="${esc(p.site)}" target="_blank" rel="noopener">${icon('link')}${esc(p.site.replace(/^https:\/\//, ''))}</a>` : ''}<span class="lv-chip">#${esc(p.tag)}</span>${serverBadge(p)}</div><div class="pj-acts"><button class="btn btn-ghost pj-note" data-pj="edit">${icon('notes')}Note du projet</button><button class="btn btn-ghost pj-note" data-pj="claude" title="Conversation bornée à ce projet : Claude ne voit que ses données">${icon('sparkle')}Claude</button></div></div>
 </div>
-    ${tabsHTML(p, tab)}
     <div class="pj-body" data-tab="${tab}">${tabBody(p, tab)}</div>`;
 }
 

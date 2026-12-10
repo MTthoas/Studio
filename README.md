@@ -283,7 +283,7 @@ Comme les automatisations, la planification tourne tant que l'application est ou
 
 En bas de la barre latérale, une jauge montre en permanence l'usage de l'IA : fenêtre de 5 h et semaine de l'abonnement Claude Code, tokens du mois face au budget pour les clés API Claude et OpenAI, modèle local chargé. Un clic ouvre le détail de toutes les sources. Chaque fournisseur est un « lecteur » de [`src/integrations/quota.ts`](src/integrations/quota.ts) (`register`) : en ajouter un ne demande rien d'autre.
 
-Le rail de gauche compte deux zones de plus : **Tableau de bord** (vue d'ensemble : agents en cours, projets, activité) et **Utilisation** (jetons et appels par modèle et par jour, sur 7, 30 ou 90 jours). La barre du haut, sur toutes les pages, montre la charge CPU et GPU de la machine qui exécute les agents : le Mac, ou le serveur quand l'app passe par le service autonome.
+La navigation tient en trois barres, une question chacune. La barre du haut choisit le projet (« Tous », puis un onglet par projet, la recherche ⌘K à droite). Le rail de gauche, en icônes seules, choisit l'activité : Accueil, Agents, Projet, Notes, Activité, Plus. La barre latérale liste les éléments de l'activité : les pages du projet par famille, les notes et leurs tags. La zone **Activité** réunit le **Tableau de bord** (vue d'ensemble : agents en cours, projets, activité) et l'**Utilisation** (jetons et appels par modèle et par jour, sur 7, 30 ou 90 jours), avec un sélecteur en tête de page. La barre du haut, sur toutes les pages, montre aussi la charge CPU et GPU de la machine qui exécute les agents : le Mac, ou le serveur quand l'app passe par le service autonome.
 
 ### Serveurs et pilotage à distance
 

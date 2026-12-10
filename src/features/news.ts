@@ -56,6 +56,17 @@ interface Item {
 
 // Les plus récentes d'abord.
 const NEWS: Item[] = [
+  { id: 'trois-barres-20261210', date: '2026-12-10', icon: 'sidebar', hue: 'violet',
+    title: 'Navigation en trois barres',
+    lead: 'Chaque barre répond à une question : en haut le projet, à gauche l’activité, à côté l’élément à ouvrir.',
+    bits: [
+      ['folder', 'Barre du haut', '« Tous » puis un onglet par projet ; la recherche `⌘K` est à droite, à un seul endroit'],
+      ['list', 'Rail', 'six icônes sans texte : Accueil, Agents, Projet, Notes, Activité, Plus ; le nom s’affiche au survol'],
+      ['board', 'Zone Projet', 'les pages du projet (code, tests, site, serveur) sont listées dans la barre latérale, par famille'],
+      ['chart', 'Activité', 'Tableau de bord et Utilisation partagent une zone, avec un sélecteur en tête de page'],
+    ],
+    where: ['Rail', 'Projet'],
+    visual: { kind: 'flow', steps: [['Projet', 'violet', 'folder'], ['Activité', 'blue', 'list'], ['Élément', 'amber', 'notes'], ['Page', 'green', 'play']] } },
   { id: 'salon-plein-ecran-20261128', date: '2026-11-28', icon: 'sparkle', hue: 'violet', mac: true,
     title: 'Salon plein écran',
     lead: 'Le Salon occupe tout l’écran : le projet se choisit en tête de la liste des fils, rangés par urgence.',

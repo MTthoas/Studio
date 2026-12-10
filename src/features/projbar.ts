@@ -1,6 +1,7 @@
-// Barre des projets : la première des deux barres, tout en haut de l'app (la seconde est la barre de la vue, `.toolbar`).
-// Les projets ouverts récemment en onglets (8 au plus) : couleur, nom, point vert qui pulse si des agents travaillent,
-// compteur orange si un fil attend l'utilisateur. ⌘1…⌘9 et ⌃Tab pour passer de l'un à l'autre, « + Ouvrir ⌘K » pour chercher.
+// Barre des projets : la première des trois barres, tout en haut de l'app. Elle répond à une seule question : quel projet.
+// « Tous » en tête (rien de filtré), puis les projets ouverts récemment en onglets (8 au plus) : couleur, nom, point vert
+// qui pulse si des agents travaillent, compteur orange si un fil attend l'utilisateur. ⌘1…⌘9 et ⌃Tab pour passer de l'un à
+// l'autre. À droite, la recherche (⌘K), seule entrée de recherche de l'app, puis la charge de la machine.
 // Glisser un onglet le range (déposé sur un onglet épinglé, il s'épingle) ; clic droit : épingler, déplacer, fermer de la barre.
 // Rien ici ne connaît app.ts : la navigation et la palette arrivent par `configure` (pas d'import circulaire).
 import { esc } from '../lib/markdown.ts';
@@ -15,10 +16,12 @@ import { t } from '../ui/i18n.ts';
 type Project = ReturnType<typeof model.projects>[number];
 /** Ce que l'app fournit : le projet affiché, comment en ouvrir un « ici », la palette, et (option) le nombre de fils « À toi ». */
 export interface Deps {
-  /** Projet affiché ; `all` quand le Salon montre tous les projets (aucun onglet n'est alors choisi). */
+  /** Projet affiché ; `all` quand rien n'est filtré (Salon de tous les projets, liste des projets) : « Tous » est choisi. */
   current(): { pid: string; all: boolean };
   /** Ouvre le projet dans la vue en cours si elle a un sens pour lui (Salon filtré, même onglet), sinon sa page. */
   open(pid: string): unknown;
+  /** « Tous » : les fils de tous les projets, ou la liste des projets. */
+  openAll(): unknown;
   palette(): void;
   /** Fils qui attendent l'utilisateur (« À toi » du Salon). Absent : les copies à relire du projet. */
   waiting?(pid: string): number;
@@ -95,9 +98,10 @@ function build(): string {
   if (cur.pid !== lastPid) { lastPid = cur.pid; if (cur.pid) track(cur.pid); } // seulement au changement : « Fermer de la barre » tient
   const list = tabs(), sel = cur.all ? '' : cur.pid, claude = page.claudeAvailable();
   if (claude) list.forEach(p => page.preloadSessions(p));
-  const open = `<button type="button" class="pb-open" data-pb-act="palette" title="Chercher un projet, un fil ou une note (${keys('mod+k')})" aria-label="Ouvrir un projet ou un fil">${icon('plus')}<span>Ouvrir</span>${kbd('mod+k')}</button>${SYS}`;
+  const open = `<button type="button" class="pb-open" data-pb-act="palette" title="Chercher un projet, un fil, une note ou une commande (${keys('mod+k')})" aria-label="Rechercher">${icon('search')}<span>Rechercher</span>${kbd('mod+k')}</button>${SYS}`;
+  const all = `<button type="button" class="pb-tab pb-all${cur.all ? ' sel' : ''}" role="tab" aria-selected="${cur.all}" tabindex="${cur.all ? 0 : -1}" data-pb-act="all" title="Tous les projets">${icon('dash')}<span class="pb-name">Tous</span></button><i class="pb-sep" aria-hidden="true"></i>`;
   if (!list.length) return `<div class="pb-scroll"><p class="pb-empty">Aucun projet pour l’instant</p><button type="button" class="pb-create" data-act="pj-create">Nouveau projet</button></div>${open}`;
-  const focusable = list.some(p => p.id === sel) ? sel : list[0]?.id;
+  const focusable = cur.all ? '' : list.some(p => p.id === sel) ? sel : list[0]?.id;
   const tab = (p: Project, i: number): string => {
     const s = claude ? status(p.id) : { live: 0, wait: 0 }, on = p.id === sel, k = i < 9 ? `mod+${i + 1}` : '', pin = pinned(p.id);
     return `<button type="button" class="pb-tab${on ? ' sel' : ''}${pin ? ' pinned' : ''}" role="tab" aria-selected="${on}" tabindex="${p.id === focusable ? 0 : -1}" draggable="true" data-pb="${esc(p.id)}">`
@@ -110,7 +114,7 @@ function build(): string {
   };
   const cut = list.findIndex(p => !pinned(p.id));
   const items = list.map((p, i) => (i === cut && cut > 0 ? '<i class="pb-sep" aria-hidden="true"></i>' : '') + tab(p, i)).join('');
-  return `<div class="pb-scroll"><div class="pb-tabs" role="tablist" aria-label="Projets ouverts">${items}</div></div>${open}`;
+  return `<div class="pb-scroll"><div class="pb-tabs" role="tablist" aria-label="Projets ouverts">${all}${items}</div></div>${open}`;
 }
 
 /** Redessine la barre (appelé après chaque rendu de la barre latérale : vue, conversations, archives). Ne réécrit rien si rien n'a changé. */
@@ -232,6 +236,7 @@ export function mount(h: HTMLElement): void {
     const t = target(e), act = t.closest<HTMLElement>('[data-pb-act]')?.dataset.pbAct;
     if (act === 'palette') { openPalette(); return; }
     if (act === 'retry') { refresh(); return; }
+    if (act === 'all') { Promise.resolve(deps?.openAll()).catch((err: unknown) => { console.error(err); toast(errMsg(err)); }); return; }
     const tab = tabOf(e); if (tab) go(tab.dataset.pb ?? '');
   });
   h.addEventListener('auxclick', e => { const tab = tabOf(e); if (tab && e.button === 1) { e.preventDefault(); hide(tab.dataset.pb ?? ''); } }); // clic molette : ferme

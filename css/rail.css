@@ -1,7 +1,9 @@
-/* Double barre : un rail d'icônes (zones, recherche, réglages), toujours là, puis la barre de la zone ouverte (#sidebar),
-   qui disparaît quand la zone n'a rien à lister (`body.side-none` : Accueil, Réglages). Rendu par `renderRail` (src/app.ts).
+/* Trois barres, trois questions (refonte du 10 déc. 2026). En haut, la barre des projets : quel projet (css/projbar.css).
+   Ici, le rail : quelle activité, en icônes seules (le nom vient en bulle au survol), toujours là. Puis la barre de la zone
+   ouverte (#sidebar) : quel élément ; elle disparaît quand la zone n'a rien à lister (`body.side-none` : Accueil, Agents,
+   Activité, Réglages). Rendu par `renderRail` et `renderSidebar` (src/app.ts).
    Importé après sidebar.css mais avant les règles d'app.css : d'où le `:root` en tête des sélecteurs. Sélection = fond plein, jamais de trait d'accent. */
-:root { --rail-w: 68px; }
+:root { --rail-w: 52px; }
 
 /* ---------- Grille : rail | barre | liste | contenu ---------- */
 :root #app { grid-template-columns: var(--rail-w) var(--side-w) var(--list-w) minmax(0, 1fr); padding: 8px 8px 8px 0; }
@@ -15,16 +17,17 @@
 :root body.focus #rail { visibility: hidden; opacity: 0; }
 
 /* ---------- Rail ---------- */
-:root #rail { min-width: 0; min-height: 0; overflow: hidden; display: flex; flex-direction: column; align-items: center; gap: 4px; padding: 4px 0 6px; -webkit-user-select: none; user-select: none; }
+:root #rail { position: relative; z-index: 6; min-width: 0; min-height: 0; overflow: visible; display: flex; flex-direction: column; align-items: center; gap: 4px; padding: 4px 0 6px; -webkit-user-select: none; user-select: none; }
 :root #rail > * { flex: none; }
 :root #rail .rail-logo { flex: none; width: 36px; height: 36px; padding: 0; justify-content: center; margin-bottom: 2px; }
 :root #rail .rail-logo .logo { width: 22px; height: 22px; }
-:root #rail .rail-zones { display: flex; flex-direction: column; gap: 4px; margin-top: 10px; }
-/* Écrire et Salon d'abord (les deux mondes de l'app), Accueil et Plus un cran plus bas (28 nov. 2026). */
-:root #rail .rail-rest { margin-top: 6px; padding-top: 10px; border-top: 1px solid var(--border); }
+:root #rail .rail-zones { display: flex; flex-direction: column; gap: 6px; margin-top: 10px; }
+/* Le quotidien d'abord (Accueil, Agents, Projet, Notes) ; Activité et Plus un cran plus bas, après un filet. */
+:root #rail .rail-rest { margin-top: 8px; padding-top: 12px; border-top: 1px solid var(--border); }
 :root #rail .rail-foot { margin-top: auto; display: flex; flex-direction: column; gap: 2px; }
 :root #rail .rail-btn { position: relative; width: 36px; height: 36px; display: grid; place-items: center; border-radius: 9px; color: var(--text-3); transition: background-color var(--mo-d2, .12s) var(--mo-out, ease), color var(--mo-d2, .12s) var(--mo-out, ease), scale var(--mo-d4, .2s) var(--mo-spring, ease); }
 :root #rail .rail-btn .ic { width: 18px; height: 18px; }
+:root #rail .rail-btn .agi { width: 22px; height: 22px; }
 :root #rail .rail-foot .rail-btn { height: 32px; }
 :root #rail .rail-foot .rail-btn .ic { width: 16px; height: 16px; }
 :root #rail .rail-btn:hover { background: var(--hover); color: var(--text); }
@@ -37,24 +40,32 @@
 :root #rail .rail-dot { position: absolute; top: 7px; right: 7px; width: 6px; height: 6px; border-radius: 50%; background: var(--accent); box-shadow: 0 0 0 2px var(--frame); }
 :root #rail .rail-dot.live { background: var(--c-green); }
 :root #rail .rail-update { color: var(--text-2); }
-/* Zones : le nom sous l'icône (10 déc. 2026, « les onglets sont durs à trouver »). Recherche et pied restent en icônes seules. */
-:root #rail .rail-zones .rail-btn { width: 60px; height: auto; min-height: 46px; padding: 6px 2px 5px; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 3px; }
-:root #rail .rail-lb { max-width: 100%; font-size: 10px; line-height: 1.15; font-weight: 500; text-align: center; overflow-wrap: anywhere; }
-:root #rail .rail-zones .rail-dot { top: 5px; right: 17px; }
+/* Icônes seules (10 déc. 2026, « sans texte, uniquement avec logo ») : le nom de la zone vient en bulle, à droite du bouton,
+   après un court délai (tout de suite quand on glisse d'une icône à l'autre). `data-tip` est traduit par i18n. */
+:root #rail [data-tip]::after {
+  content: attr(data-tip); position: absolute; left: calc(100% + 10px); top: 50%; z-index: 60; translate: -4px -50%; padding: 4px 8px; border-radius: 6px;
+  font: 500 var(--t-1)/1.3 var(--font); white-space: nowrap; color: var(--text); background: var(--surface-2); box-shadow: var(--shadow);
+  opacity: 0; visibility: hidden; pointer-events: none; transition: opacity var(--mo-d2, .12s) var(--mo-out, ease), translate var(--mo-d2, .12s) var(--mo-out, ease), visibility 0s linear var(--mo-d2, .12s);
+}
+:root #rail .rail-logo { position: relative; }
+@media (hover: hover) {
+  :root #rail [data-tip]:is(:hover, :focus-visible)::after { opacity: 1; visibility: visible; translate: 0 -50%; transition-delay: .35s, .35s, .35s; }
+  :root #rail:has([data-tip]:hover) [data-tip]:hover::after { transition-delay: .12s, .12s, .12s; }
+}
 
-/* ---------- Icône Agents (`agentIcon`, src/ui/kit.ts) : tête en volume, tons tirés d'une seule teinte `--ag-c` ----------
-   Aplats et dégradés courts à l'intérieur de la forme : ni halo, ni lueur. Au rail : grise au repos, teintée au survol,
-   violette (couleur de la zone) quand choisie. Survol : la tête se soulève d'un rien au-dessus de son ombre (suit data-motion). */
-:root .agi { --ag-c: currentColor; --ag-hi: color-mix(in srgb, var(--ag-c) 55%, #fff); --ag-lo: color-mix(in srgb, var(--ag-c) 66%, #000); overflow: visible; }
+/* ---------- Icône Agents (`agentIcon`, src/ui/kit.ts) : tête de chat en volume, tons tirés d'une seule teinte `--ag-c` ----------
+   Aplats et dégradé court à l'intérieur de la forme : ni halo, ni lueur. Au rail : grise au repos, teintée au survol,
+   violette quand la zone est choisie. Survol : la tête se soulève d'un rien au-dessus de son ombre (suit data-motion). */
+:root .agi { --ag-c: currentColor; --ag-hi: color-mix(in srgb, var(--ag-c) 62%, #fff); --ag-lo: color-mix(in srgb, var(--ag-c) 58%, #000); --ag-ink: color-mix(in srgb, var(--ag-c) 16%, #0c0b12); overflow: visible; }
 :root .agi .agi-s1 { stop-color: var(--ag-hi); }
 :root .agi .agi-s2 { stop-color: var(--ag-c); }
-:root .agi .agi-s3 { stop-color: color-mix(in srgb, var(--ag-c) 30%, #14121a); }
-:root .agi .agi-s4 { stop-color: color-mix(in srgb, var(--ag-c) 10%, #060509); }
 :root .agi .agi-lo { fill: var(--ag-lo); }
-:root .agi .agi-hi { fill: var(--ag-hi); }
-:root .agi .agi-eye { fill: color-mix(in srgb, var(--ag-c) 22%, #fff); }
-:root .agi .agi-gloss { fill: #fff; opacity: .55; }
-:root .agi .agi-glint { opacity: .3; }
+:root .agi .agi-ear { fill: var(--ag-lo); stroke: var(--ag-lo); stroke-width: 1.6; stroke-linejoin: round; opacity: .8; }
+:root .agi .agi-shine { fill: none; stroke: #fff; stroke-width: 2.4; stroke-linecap: round; opacity: .42; }
+:root .agi .agi-eye { fill: var(--ag-ink); }
+:root .agi .agi-gloss { fill: #fff; opacity: .9; }
+:root .agi .agi-nose { fill: var(--ag-ink); stroke: var(--ag-ink); stroke-width: 1.4; stroke-linejoin: round; }
+:root .agi .agi-mouth { fill: none; stroke: var(--ag-ink); stroke-width: 1.5; stroke-linecap: round; stroke-linejoin: round; opacity: .75; }
 :root .agi .agi-floor { fill: var(--ag-lo); opacity: .32; transform-box: fill-box; transform-origin: center; transition: scale var(--mo-d3, .2s) var(--mo-spring, ease); }
 :root .agi .agi-body { transition: translate var(--mo-d3, .2s) var(--mo-spring, ease); }
 :root #rail .rail-btn .agi { --ag-c: var(--text-3); }
@@ -127,3 +138,17 @@
   :root #app, :root body:is(.no-side, .side-none) #app { grid-template-columns: 0 0 minmax(0, 1fr) 0; padding: 0; }
   :root body:is(.pane-main, .no-list, .focus) #app, :root body.no-list:is(.no-side, .side-none) #app { grid-template-columns: 0 0 0 minmax(0, 1fr); padding: 0; }
 }
+
+/* ---------- Zone Projet : le projet choisi en titre, ses pages par famille, ses serveurs et terminaux ---------- */
+:root #sidebar .side-pj { display: inline-flex; align-items: center; gap: 9px; min-width: 0; }
+:root #sidebar .side-pj b { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-weight: 600; }
+:root #sidebar .side-group > .side-sub3 { height: 26px; padding-left: 33px; }
+:root #sidebar .side-terms > .side-sub2 { height: 28px; padding-left: 8px; font-size: var(--t-2); }
+:root #sidebar .side-terms > .side-sub2 > .ic { width: 15px; height: 15px; }
+
+/* ---------- Activité : deux pages, un sélecteur dans la barre de la vue (tient lieu de fil d'Ariane) ---------- */
+.tb-seg { display: inline-flex; gap: 2px; padding: 2px; border-radius: 8px; background: var(--hover); }
+.tb-seg button { height: 24px; padding: 0 10px; border-radius: 6px; font: 500 var(--t-1) var(--font); color: var(--text-2); cursor: pointer; transition: background-color var(--mo-d2, .12s) var(--mo-out, ease), color var(--mo-d2, .12s) var(--mo-out, ease); }
+.tb-seg button:hover { color: var(--text); }
+.tb-seg button.sel { color: var(--text); background: var(--surface); box-shadow: 0 0 0 1px var(--border-2); }
+.tb-seg button:focus-visible { outline: 2px solid color-mix(in srgb, var(--text) 55%, transparent); outline-offset: -2px; }
