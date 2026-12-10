@@ -695,7 +695,11 @@ button.sl-pub-chip:hover { color: var(--text); background: var(--hover); }
 
 /* ---- Liste des fils : titre, « Nouveau fil », lignes sur deux niveaux, consommation en pied ---- */
 .pj-lounge .sl-side-h { height: 48px; gap: 4px; padding: 0 8px 0 6px; }
-.pj-lounge .sl-side-h .sl-n { flex: none; margin: 0; font-size: var(--t-1); }
+/* Le compteur de fils cède sa place à « Planification » : les filtres, dessous, comptent déjà par état. */
+.pj-lounge .sl-side-h .sl-n { display: none; }
+/* Planification : une page de la zone Agents, ouverte d'ici. */
+.sl-sched { flex: none; width: 28px; height: 28px; color: var(--text-3); }
+.sl-sched .ic { width: 15px; height: 15px; }
 .sl-add { display: flex; align-items: center; gap: 10px; flex: none; height: 34px; margin: 0 6px 8px; padding: 0 8px; border-radius: 8px; color: var(--text-2); font: 500 var(--t-2) var(--font); transition: background var(--mo-d2), color var(--mo-d2), scale var(--mo-d2) var(--mo-out); }
 .sl-add > i { flex: none; width: 20px; height: 20px; display: grid; place-items: center; border: 1px solid var(--border-2); border-radius: 6px; color: var(--text-3); }
 .sl-add .ic { width: 12px; height: 12px; }

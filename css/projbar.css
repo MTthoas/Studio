@@ -5,7 +5,7 @@
 
 /* ---------- Grille : barre des projets | rail, barre, liste, contenu (| terminaux) ---------- */
 :root body.pb-on #app { grid-template-rows: auto minmax(0, 1fr); padding-top: 0; }
-:root body.pb-on #projbar { grid-row: 1; grid-column: 1 / -1; }
+:root body.pb-on #projbar { grid-row: 1; grid-column: 1 / -1; position: relative; z-index: 7; }
 :root body.pb-on :is(#rail, #sidebar, #list, #main) { grid-row: 2; }
 :root body.pb-on.tmd-on #app { grid-template-rows: auto minmax(0, 1fr) auto; }
 :root body.pb-on.tmd-on :is(#rail, #sidebar, #list) { grid-row: 2 / span 2; }
@@ -60,14 +60,21 @@
 .pb-tab.pb-before::before { left: -2px; }
 .pb-tab.pb-after::after { right: -2px; }
 
-/* ---------- « + Ouvrir ⌘K » ---------- */
+/* ---------- « Tous » : rien de filtré (fils de tous les projets, liste des projets), toujours en tête ---------- */
+.pb-all { padding: 0 9px 0 8px; }
+.pb-all .ic { width: 14px; height: 14px; color: var(--text-3); }
+.pb-all:is(:hover, .sel) .ic { color: var(--text); }
+
+/* ---------- Recherche (⌘K) : la seule entrée de recherche de l'app, dessinée comme un champ ---------- */
 .pb-open {
-  flex: none; display: inline-flex; align-items: center; gap: 6px; height: 28px; padding: 0 6px 0 8px; margin-right: 8px; border-radius: var(--r);
-  color: var(--text-2); font-size: var(--t-2); cursor: pointer; transition: background-color var(--mo-d2, .12s) var(--mo-out, ease), color var(--mo-d2, .12s) var(--mo-out, ease);
+  flex: none; display: inline-flex; align-items: center; gap: 8px; width: 220px; height: 28px; padding: 0 6px 0 9px; margin-right: 8px; border-radius: 8px;
+  color: var(--text-3); font-size: var(--t-2); cursor: pointer; background: var(--hover); box-shadow: inset 0 0 0 1px var(--border);
+  transition: background-color var(--mo-d2, .12s) var(--mo-out, ease), color var(--mo-d2, .12s) var(--mo-out, ease), box-shadow var(--mo-d2, .12s) var(--mo-out, ease);
 }
+.pb-open > span { flex: 1; min-width: 0; text-align: left; }
 .pb-open .ic { width: 14px; height: 14px; }
 .pb-open kbd { padding: 1px 3px; min-width: 0; font-size: 11px; }
-.pb-open:hover { background: var(--hover); color: var(--text); }
+.pb-open:hover { background: var(--active); color: var(--text-2); box-shadow: inset 0 0 0 1px var(--border-2); }
 .pb-open:focus-visible { outline: 2px solid color-mix(in srgb, var(--text) 55%, transparent); outline-offset: -2px; }
 
 /* ---------- Charge de la machine : CPU et GPU, tout à droite (sysmon.ts) ---------- */
@@ -101,13 +108,14 @@
 /* ---------- Fenêtres étroites ---------- */
 @media (max-width: 900px) {
   .pb-tab { max-width: 160px; }
+  .pb-open { width: 150px; }
 }
 @media (max-width: 640px) {
   /* La barre prend l'encoche ; la barre de la vue, juste dessous, n'en a plus besoin. */
   #projbar { height: calc(40px + env(safe-area-inset-top, 0px)); padding-top: calc(6px + env(safe-area-inset-top, 0px)); border-bottom: 1px solid var(--border); }
   :root body.pb-on :is(.toolbar, .list-head) { padding-top: 0; height: 48px; }
   .pb-key, .pb-open > span, .pb-open kbd { display: none; }
-  .pb-open { padding: 0 8px; }
+  .pb-open { width: auto; padding: 0 8px; }
   .pb-tab { max-width: 140px; padding: 0 8px; }
 }
 @media (hover: none) { .pb-key { display: none; } }

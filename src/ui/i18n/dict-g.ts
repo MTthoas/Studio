@@ -62,4 +62,19 @@ export default {
   'Compté par Studio à chaque réponse de l’IA qu’il appelle lui-même (assistant, automatisations). Les agents lancés dans les projets n’y figurent pas. Aucun montant en argent : les fournisseurs ne l’exposent pas à Studio.': 'Counted by Studio for every AI reply it requests itself (assistant, automations). Agents run in projects are not included. No money amounts: providers don’t expose them to Studio.',
   // Barre du haut : charge de la machine
   'Charge de la machine qui exécute les agents': 'Load of the machine that runs the agents',
+  // Trois barres (refonte du 10 déc. 2026) : barre des projets, rail, barre de zone
+  'Chercher un projet, un fil, une note ou une commande ({0})': 'Search a project, thread, note or command ({0})',
+  'Retour aux fils': 'Back to threads',
+  'Planification : confier une consigne pour plus tard': 'Scheduling: hand over an instruction for later',
+  // Nouveauté « Navigation en trois barres »
+  'Navigation en trois barres': 'Three-bar navigation',
+  'Chaque barre répond à une question : en haut le projet, à gauche l’activité, à côté l’élément à ouvrir.': 'Each bar answers one question: the project at the top, the activity on the left, the item to open next to it.',
+  'Barre du haut': 'Top bar',
+  '« Tous » puis un onglet par projet ; la recherche `⌘K` est à droite, à un seul endroit': '“All” then one tab per project; search `⌘K` sits on the right, in a single place',
+  'Rail': 'Rail',
+  'six icônes sans texte : Accueil, Agents, Projet, Notes, Activité, Plus ; le nom s’affiche au survol': 'six icons without text: Home, Agents, Project, Notes, Activity, More; the name shows on hover',
+  'Zone Projet': 'Project zone',
+  'les pages du projet (code, tests, site, serveur) sont listées dans la barre latérale, par famille': 'the project’s pages (code, tests, site, server) are listed in the sidebar, by family',
+  'Tableau de bord et Utilisation partagent une zone, avec un sélecteur en tête de page': 'Dashboard and Usage share one zone, with a switch at the top of the page',
+  'Élément': 'Item',
 } as Record<string, string>;

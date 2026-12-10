@@ -109,11 +109,8 @@ const VIEWS: Record<string, { label: string; icon: string }> = {
   inbox: { label: 'Boîte de réception', icon: 'inbox' }, ephemeral: { label: 'Éphémères', icon: 'hourglass' },
   graph: { label: 'Graphe', icon: 'graph' }, trash: { label: 'Corbeille', icon: 'trash' },
 };
-/** Teinte des icônes de la barre latérale, une par zone et non plus une par vue (25 nov. 2026 : l'arc-en-ciel ne disait rien) :
- *  Accueil = accent de la marque, « Écrire » = ambre, « Piloter » = violet, le reste en gris. Le vert reste réservé à « au travail ». */
-const SIDE_HUE: Record<string, string> = { home: 'accent', all: 'amber', journal: 'amber', ephemeral: 'amber', inbox: 'amber', today: 'amber', planner: 'violet', projets: 'violet', agents: 'violet', tasks: 'violet', claude: 'violet' };
-/** Catégories de « Plus » dans la barre latérale (les vues absentes sont sautées). Le Journal est sous « Écrire », les extensions allumées sous « Extensions ». */
-const MORE_CATS: [string, string[]][] = [['Écriture', ['ephemeral']], ['Outils', ['models', 'graph']], ['Connexions', ['linear', 'github']], ['Divers', ['trash', 'news', 'help']]];
+/** Catégories de « Plus » dans la barre latérale (les vues absentes sont sautées) : ce qui n'est ni un projet, ni une note, ni un chiffre. */
+const MORE_CATS: [string, string[]][] = [['Connexions', ['linear', 'github']], ['Outils', ['models', 'agents']], ['Extensions', ['commerce']], ['Studio', ['news', 'help']]];
 const titleOf = (n: Note) => n.title.trim() || 'Sans titre';
 const WIDE = new Set(['planner', 'models', 'commerce', 'graph', 'home', 'claude', 'settings', 'tasks', 'linear', 'github', 'agents', 'help', 'news', 'projets', 'journal', 'dashboard', 'usage']); // vues sans colonne de liste
 
@@ -175,7 +172,7 @@ function viewNotes(v = ui.view) {
 async function setView(v: ViewState, { keepNote = false } = {}) {
   if (v.type !== 'projets') { const row = $(`#sidebar .side-item[data-view="${v.type}"]`); if (row) preSelect(row); } // palette, raccourci : la barre répond avant le rendu
   if (pending.size) await flushAll();
-  ui.view = v; zonePick = '';
+  ui.view = v;
   if (v.type === 'today') ui.id = (await store.dailyNote()).id;
   else if (!WIDE.has(v.type) && !keepNote) {
     const list = viewNotes();
@@ -231,30 +228,58 @@ document.addEventListener('pointerdown', e => { // dès l'appui : le clic ne sui
   if (row && e.button === 0 && !e.ctrlKey && e.pointerType !== 'touch' && !t.closest('[data-side-more], [data-tree-toggle]')) preSelect(row);
 }, true);
 
-/** Zones du rail (première barre). Une vue appartient à une zone (`zoneOf`) ; la seconde barre ne liste que la zone ouverte. */
-type Zone = 'home' | 'write' | 'pilot' | 'dash' | 'usage' | 'more' | 'none';
+/** Trois barres, trois questions (refonte du 10 déc. 2026). Barre du haut : quel projet. Rail (icônes seules) : quelle activité.
+ *  Barre latérale : quel élément de cette activité. Une vue appartient à une zone (`zoneOf`), et chaque chose n'a qu'une adresse. */
+type Zone = 'home' | 'pilot' | 'proj' | 'write' | 'stats' | 'more' | 'none';
 const ZONES: Record<Zone, { label: string; icon: string; side: boolean }> = {
-  home: { label: 'Accueil', icon: 'home', side: false }, write: { label: 'Écrire', icon: 'notes', side: true },
-  pilot: { label: 'Agents', icon: 'agent', side: true }, dash: { label: 'Tableau de bord', icon: 'dash', side: false }, usage: { label: 'Utilisation', icon: 'chart', side: false }, more: { label: 'Plus', icon: 'more', side: true }, none: { label: '', icon: '', side: false },
+  home: { label: 'Accueil', icon: 'home', side: false }, pilot: { label: 'Agents', icon: 'agent', side: false },
+  proj: { label: 'Projet', icon: 'folder', side: true }, write: { label: 'Notes', icon: 'notes', side: true },
+  stats: { label: 'Activité', icon: 'chart', side: false }, more: { label: 'Plus', icon: 'more', side: true }, none: { label: '', icon: '', side: false },
 };
-const ZONE_OF: Record<string, Zone> = { home: 'home', dashboard: 'dash', usage: 'usage', settings: 'none', all: 'write', tag: 'write', journal: 'write', ephemeral: 'write', inbox: 'write', today: 'write', projets: 'pilot', planner: 'pilot', claude: 'pilot', agents: 'pilot', tasks: 'pilot' };
-const zoneOf = (type: string): Zone => ZONE_OF[type] ?? 'more';
-/** Zone choisie au rail sans changer de vue (« Plus ») ; oubliée au changement de vue. */
-let zonePick: Zone | '' = '';
-const zone = (): Zone => zonePick || zoneOf(ui.view.type);
+const ZONE_OF: Record<string, Zone> = { home: 'home', dashboard: 'stats', usage: 'stats', settings: 'none', planner: 'pilot', claude: 'pilot',
+  all: 'write', tag: 'write', journal: 'write', ephemeral: 'write', inbox: 'write', today: 'write', tasks: 'write', trash: 'write', graph: 'write' };
+/** Zone d'une vue. Un projet a deux faces : ses fils (zone Agents, le Salon apporte sa propre liste) et ses pages (zone Projet). */
+const zoneOf = (v: ViewState): Zone => {
+  if (v.type !== 'projets') return ZONE_OF[v.type] ?? 'more';
+  const p = projectsModel.byId(v.project ?? '');
+  return p && (v.tab ?? projectsPage.defaultTab(p)) === 'salon' && projectsPage.claudeAvailable() ? 'pilot' : 'proj';
+};
+/** Zone affichée : toujours celle de la vue ouverte (le rail ne montre jamais une zone pendant que la page en montre une autre). */
+const zone = (): Zone => zoneOf(ui.view);
+/** Vues de « Plus » disponibles ici (Modèles : app Mac ; Boutiques : extension allumée), et le menu que le rail en tire. */
+const plusViews = (): string[] => [...(models.available() ? ['models'] : []), 'agents', ...(commerce.available() ? ['commerce'] : []), 'linear', 'github', 'news', 'help'];
+function plusItems(): MenuItem[] {
+  const have = plusViews(), out: MenuItem[] = [];
+  for (const [label, types] of MORE_CATS) {
+    const here = types.filter(t => have.includes(t)); if (!here.length) continue;
+    if (out.length) out.push('-');
+    out.push({ label }, ...here.map(t => ({ label: VIEWS[t]?.label ?? t, icon: VIEWS[t]?.icon ?? 'more', run: () => setView({ type: t }) })));
+  }
+  return out;
+}
+/** Dernière page ouverte de chaque projet (zone Projet) et dernière page d'Activité : le rail y ramène. */
+const PROJ_TAB = 'studio.proj.tab';
+const projTabs = read<Record<string, string>>(PROJ_TAB, {});
+let statsLast = 'dashboard';
+/** Page d'un projet où ramène la zone Projet : la dernière ouverte si elle existe encore, sinon la vue d'ensemble. */
+function projTab(p: { id: string; kind?: string }): string {
+  const full = projectsModel.byId(p.id), have = full ? projectsPage.tabsOf(full).map(t => t[0]) : [], last = projTabs[p.id];
+  return last && last !== 'salon' && have.includes(last) ? last : full?.kind === 'social' ? 'recos' : 'overview';
+}
 
 function renderRail(z: Zone, dots: Partial<Record<Zone, number>>) {
-  const btn = (k: Zone) => `<button class="rail-btn" data-zone="${k}" title="${ZONES[k].label}" aria-label="${ZONES[k].label}">${ZONES[k].icon === 'agent' ? agentIcon('rail') : icon(ZONES[k].icon)}<span class="rail-lb">${ZONES[k].label}</span>${dots[k] ? `<i class="rail-dot${k === 'pilot' ? ' live' : ''}"></i>` : ''}</button>`;
+  // Icônes seules (10 déc. 2026) : le nom vient en bulle au survol (`data-tip`, css/rail.css) et reste lu par les lecteurs d'écran.
+  const btn = (k: Zone) => `<button class="rail-btn" data-zone="${k}" data-tip="${ZONES[k].label}" aria-label="${ZONES[k].label}">${ZONES[k].icon === 'agent' ? agentIcon('rail') : icon(ZONES[k].icon)}${dots[k] ? `<i class="rail-dot${k === 'pilot' ? ' live' : ''}"></i>` : ''}</button>`;
+  const lock = vault.isOpen() ? 'Chiffré de bout en bout' : 'Non chiffré';
   paintIfChanged(need('#rail'), `
-    <button class="ws rail-logo" data-act="workspace" aria-label="Menu Studio" title="Studio">${logo()}</button>
-    <button class="rail-btn" data-act="palette" title="Rechercher (${keys(SC.palette)})" aria-label="Rechercher">${icon('search')}</button>
-    <div class="rail-zones">${btn('write')}${btn('pilot')}${btn('dash')}${btn('usage')}</div>
-    <div class="rail-zones rail-rest">${btn('home')}${btn('more')}</div>
+    <button class="ws rail-logo" data-act="workspace" aria-label="Menu Studio" data-tip="Studio">${logo()}</button>
+    <div class="rail-zones">${btn('home')}${projectsPage.claudeAvailable() ? btn('pilot') : ''}${btn('proj')}${btn('write')}</div>
+    <div class="rail-zones rail-rest">${btn('stats')}${btn('more')}</div>
     <div class="rail-foot">
-      ${update.ready() ? `<button class="rail-btn rail-update" data-open-conn="maj" title="La nouvelle version est téléchargée : elle s’installe à la relance, ou quand tu quittes Studio" aria-label="Relancer pour mettre à jour">${icon('refresh')}<i class="rail-dot"></i></button>`
-        : update.available() ? `<button class="rail-btn rail-update" data-open-conn="maj" title="Une nouvelle version de Studio est disponible" aria-label="Mise à jour disponible">${icon('download')}<i class="rail-dot"></i></button>` : ''}
-      <button class="rail-btn" data-open-conn="${vault.enabled() ? 'appareils' : 'coffre'}" title="${vault.isOpen() ? 'Chiffré de bout en bout' : 'Non chiffré'}" aria-label="${vault.isOpen() ? 'Chiffré de bout en bout' : 'Non chiffré'}">${icon(vault.isOpen() ? 'shield' : 'unlock')}</button>
-      <button class="rail-btn" data-view="settings" title="Réglages (${keys(SC.settings)})" aria-label="Réglages">${icon('gear')}</button>
+      ${update.ready() ? `<button class="rail-btn rail-update" data-open-conn="maj" data-tip="Relancer pour mettre à jour" aria-label="Relancer pour mettre à jour">${icon('refresh')}<i class="rail-dot"></i></button>`
+        : update.available() ? `<button class="rail-btn rail-update" data-open-conn="maj" data-tip="Mise à jour disponible" aria-label="Mise à jour disponible">${icon('download')}<i class="rail-dot"></i></button>` : ''}
+      <button class="rail-btn" data-open-conn="${vault.enabled() ? 'appareils' : 'coffre'}" data-tip="${lock}" aria-label="${lock}">${icon(vault.isOpen() ? 'shield' : 'unlock')}</button>
+      <button class="rail-btn" data-view="settings" data-tip="Réglages" aria-label="Réglages (${keys(SC.settings)})">${icon('gear')}</button>
     </div>`);
   // La sélection se pose sur les boutons en place : le rail n'est pas reconstruit à chaque changement de vue (pastilles et
   // icônes ne clignotent plus) et son fond glisse d'une zone à l'autre (groupe « rail » de ui/motion.ts).
@@ -264,24 +289,37 @@ function renderRail(z: Zone, dots: Partial<Record<Zone, number>>) {
     if (on) b.setAttribute('aria-current', 'page'); else b.removeAttribute('aria-current');
   }
 }
-/** Clic sur une zone du rail : ouvre sa vue par défaut ; sur la zone déjà ouverte, replie ou rouvre la seconde barre. */
-async function pickZone(k: Zone): Promise<void> {
-  const here = zone() === k && ZONES[k].side;
-  if (here) { if (zonePick === k && zoneOf(ui.view.type) !== k && ui.side) { zonePick = ''; renderSidebar(); return; } toggleSidebar(); return; }
+/** Projet « en cours » : celui de la page ouverte (sauf Salon « Tous »), sinon le dernier ouvert. */
+function contextProject(): string {
+  const v = ui.view;
+  if (v.type === 'projets') return v.project && !(zoneOf(v) === 'pilot' && salon.current().all) ? v.project : '';
+  return projectsModel.byId(salonLast)?.id ?? '';
+}
+/** Clic sur une zone du rail : ouvre sa vue ; sur la zone déjà ouverte, replie ou rouvre la barre latérale.
+ *  Agents et Projet gardent le projet en cours : on passe de ses fils à ses pages sans le rechoisir.
+ *  « Plus » n'a pas de page à lui : il déroule un menu de ses vues (une fois dans l'une d'elles, la barre latérale les liste). */
+async function pickZone(k: Zone, anchor?: HTMLElement): Promise<void> {
+  if (zone() === k && ZONES[k].side) { toggleSidebar(); return; }
+  if (k === 'more') { menu(anchor ?? need('#rail [data-zone="more"]'), plusItems()); return; }
   if (!ui.side && ZONES[k].side) toggleSidebar();
-  if (k === 'more') { zonePick = 'more'; renderSidebar(); return; }
-  zonePick = '';
-  const pid = projectsPage.claudeAvailable() ? (projectsModel.byId(salonLast)?.id ?? '') : '';
-  await (k === 'home' ? setView({ type: 'home' }) : k === 'dash' ? setView({ type: 'dashboard' }) : k === 'usage' ? setView({ type: 'usage' }) : k === 'write' ? setView({ type: 'all' }) : pid ? openSideRow({ pjOpen: pid, pjTab: 'salon' }) : setView({ type: 'projets' }));
+  const ctx = contextProject(), first = projectsModel.projects()[0]?.id ?? '';
+  if (k === 'pilot') {
+    const from = ui.view.type === 'projets' ? ctx : '', pid = from || salon.scopeOf() || ctx || first;
+    // Depuis une page de projet : ses fils. D'ailleurs : le Salon tel qu'on l'a laissé (un projet, ou « Tous »).
+    await (from ? openSideRow({ pjOpen: from, pjTab: 'salon' }) : pid ? setView({ type: 'projets', project: pid, tab: 'salon' }) : setView({ type: 'projets' }));
+  } else if (k === 'proj') {
+    const p = projectsModel.byId(ctx);
+    await setView(p ? { type: 'projets', project: p.id, tab: projTab(p) } : { type: 'projets' });
+  } else await setView({ type: k === 'home' ? 'home' : k === 'stats' ? statsLast : 'all' });
   if (ZONES[k].side && !ui.side && matchMedia('(max-width: 900px)').matches) toggleSidebar(); // tiroir : setView l'a fermé, on veut voir la zone
 }
 
 // Barre d'onglets du téléphone (≤ 640 px) : les cinq entrées du quotidien à portée de pouce, au lieu du tiroir seul.
 const TABS: [string, string, string][] = [['home', 'home', 'Accueil'], ['all', 'notes', 'Notes'], ['tasks', 'check', 'Tâches'], ['agents', 'bot', 'Agents'], ['menu', 'sidebar', 'Menu']];
-const tabbarHTML = () => `<nav class="tabbar" aria-label="Navigation">${TABS.map(([k, ic, label]) => `<button type="button" data-tab="${k}"${k === 'menu' ? ' data-act="sidebar"' : k === 'agents' ? '' : ` data-view="${k}"`}>${icon(ic)}<span>${label}</span></button>`).join('')}</nav>`;
+const tabbarHTML = () => `<nav class="tabbar" aria-label="Navigation">${TABS.map(([k, ic, label]) => `<button type="button" data-tab="${k}"${k === 'menu' ? ' data-act="sidebar"' : k === 'agents' ? '' : ` data-view="${k}"`}>${k === 'agents' ? agentIcon('tab') : icon(ic)}<span>${label}</span></button>`).join('')}</nav>`;
 function syncTabbar() {
-  const v = ui.view, z = zoneOf(v.type);
-  const on: Record<string, boolean> = { home: v.type === 'home', all: z === 'write' && v.type !== 'today', tasks: v.type === 'tasks', agents: v.type === 'projets', menu: ui.side };
+  const v = ui.view, z = zoneOf(v);
+  const on: Record<string, boolean> = { home: v.type === 'home', all: z === 'write' && v.type !== 'today' && v.type !== 'tasks', tasks: v.type === 'tasks', agents: v.type === 'projets', menu: ui.side };
   for (const b of document.querySelectorAll<HTMLElement>('.tabbar [data-tab]')) { const sel = !!on[b.dataset.tab ?? '']; b.classList.toggle('sel', sel); if (sel) b.setAttribute('aria-current', 'page'); else b.removeAttribute('aria-current'); }
 }
 
@@ -291,66 +329,53 @@ function renderSidebar() {
   const count: Record<string, number> = { planner: planner.pending(), tasks: todo.openCount(), linear: notifs.unreadCount(), github: github.unseenCount(), ephemeral: idx.live.filter(n => n.expiresAt).length, news: news.pending() };
   // Une note de l'arborescence ouverte prend la surbrillance : la vue de liste (« Notes ») ne la partage pas.
   const tree = treeHTML(idx.live), inTree = tree.includes(' side-tree sel');
-  const item = (type: string, sel = v.type === type) => `<button class="side-item${sel ? ' sel' : ''}" data-view="${type}" style="--ic:var(--${SIDE_HUE[type] === 'accent' ? 'accent' : `c-${SIDE_HUE[type] ?? 'gray'}`})">${icon(VIEWS[type]?.icon ?? 'notes')}<span>${VIEWS[type]?.label ?? type}</span>${count[type] ? sideCount(type, count[type]) : ''}</button>`;
+  const item = (type: string, sel = v.type === type) => `<button class="side-item${sel ? ' sel' : ''}" data-view="${type}">${icon(VIEWS[type]?.icon ?? 'notes')}<span>${VIEWS[type]?.label ?? type}</span>${count[type] ? sideCount(type, count[type]) : ''}</button>`;
   const tags = [...idx.tags].filter(([t]) => !t.startsWith('projet/')).sort((a, b) => a[0].localeCompare(b[0], 'fr'));
-  // Le quotidien reste à l'écran ; le reste se range sous « Plus » (déplié d'office quand la vue ouverte s'y trouve).
-  const more = [...(count.ephemeral || v.type === 'ephemeral' ? ['ephemeral'] : []), ...(models.available() ? ['models'] : []), 'linear', 'github', 'graph', 'trash', 'news', 'help'];
-  const moreCount = (count.linear ?? 0) + (count.github ?? 0);
   const salonOn = projectsPage.claudeAvailable();
-  // « Salon » en tête de « Piloter », toujours à la même place : le Salon du dernier projet ouvert (sinon du premier), nommé à droite.
-  // Il ne disparaît plus quand un projet est ouvert (la liste sautait de 30 px) ; ses fils se lisent sous le projet.
+  // Mémoire du rail : dernier projet ouvert, sa dernière page (zone Projet), dernière page d'Activité.
   if (v.type === 'projets' && v.project && v.project !== salonLast) { salonLast = v.project; try { localStorage.setItem(SALON_LAST, v.project); } catch { /* plein */ } }
-  const salonPid = salonOn ? (projectsModel.byId(salonLast)?.id ?? projectsModel.projects()[0]?.id ?? '') : '';
-  const salonP = projectsModel.byId(salonPid), salonTab = v.type === 'projets' && v.project === salonPid && (v.tab ?? projectsPage.defaultTab(salonP)) === 'salon';
-  // « Salon » est global : la ligne est choisie quand le filtre est « Tous » ; un projet filtré se lit sur sa propre ligne.
-  const salonAll = salonTab && salon.current().all, salonLiveAll = projectsModel.projects().reduce((a, x) => a + projectsPage.sideSessions(x.id).filter(t => t.live).length, 0);
-  const salonTop = salonP ? `<button class="side-item side-salon-top${salonAll ? ' sel' : ''}" data-pj-open="${esc(salonPid)}" data-pj-tab="salon" data-salon-all="1" style="--ic:var(--c-violet)" title="Agents : les fils de tous les projets">${agentIcon('side')}<span>Agents</span><small class="side-ctx"><b>Tous les projets</b></small>${salonLiveAll ? sideCount('salon:all', salonLiveAll) : ''}</button>` : '';
-  const kids = (rows: string) => rows ? `<div class="side-kids">${rows}</div>` : '';
-  const projRows = projectsModel.projects().slice(0, 8).map(p => {
-      const open = v.type === 'projets' && v.project === p.id, tab = v.tab ?? projectsPage.defaultTab(p);
-      // Sous chaque projet, ouvert ou non : ses fils du Salon (récents, au travail, en PR), pastille d'état en tête ; un clic ouvre le fil.
-      // Ils ne disparaissent plus quand on change de projet ou qu'on quitte le Salon (25 nov. 2026).
-      if (salonOn) projectsPage.preloadSessions(p);
-      const talks = salonOn ? projectsPage.sideSessions(p.id) : [], working = talks.filter(s => s.live).length;
-      const pick = open && tab === 'salon' ? salon.chosenThread(p.id) : '';
-      // Sous « Serveur » : les serveurs du projet, celui qui est affiché en surbrillance.
-      const servers = open ? projectsPage.sideServers(p.id) : [], serving = tab === 'server' && servers.some(s => s.sel);
-      return `<button class="side-item side-sub${open && tab === projectsPage.defaultTab(p) && tab !== 'salon' ? ' sel' : ''}${open ? ' open' : ''}" data-pj-open="${esc(p.id)}">${projIcons.tile(p)}<span>${esc(p.name)}</span>${working && p.id !== salonPid ? sideCount('pj:' + p.id, working) : ''}<i class="side-more" data-side-more role="button" aria-label="Actions">${icon('more')}</i></button>`
-        // Les autres onglets (Claude Code compris) restent dans la barre d'onglets de la fiche : ici, seulement les fils, l'onglet ouvert et les serveurs.
-        // Rangés dans `.side-kids`, qui trace l'arborescence (trait vertical, coude par ligne : css/rail.css).
-        + kids((salonOn ? talks.map(s => `<button class="side-item side-sub2 side-talk${s.id === pick ? ' sel' : ''}${!s.live && s.stage ? ` ${s.stage.cls}` : ''}" data-pj-open="${esc(p.id)}" data-pj-tab="salon" data-pj-session="${esc(s.id)}" data-pj-salon="1" title="${esc(s.title)}${s.live ? ' · en cours' : s.stage ? ` · ${esc(s.stage.label)}` : ''}"><i class="ss-live${s.live ? ' on' : s.stage ? ` ${s.stage.cls}` : ''}"></i><span>${esc(s.title)}</span>${!s.live && s.stage?.cls === 'st-review' ? `<em class="side-stage">${esc(s.stage.label)}</em>` : ''}<i class="side-more" data-side-more role="button" aria-label="Actions">${icon('more')}</i></button>`).join('') : '')
-        + (open ? projectsPage.tabsOf(p, tab ?? '').slice(1).filter(([k]) => k !== 'salon' && (k === tab || (k === 'server' && servers.length > 0))).map(([k, l, ic]) => `<button class="side-item side-sub2${tab === k && !(k === 'server' && serving) ? ' sel' : ''}" data-pj-open="${esc(p.id)}" data-pj-tab="${k}">${icon(ic)}<span>${esc(l)}</span></button>`
-          + (k === 'server' ? servers.map(s => `<button class="side-item side-sub3${tab === 'server' && s.sel ? ' sel' : ''}" data-pj-open="${esc(p.id)}" data-pj-tab="server" data-pj-server="${esc(s.id)}" title="${esc(s.dest)}">${icon('server')}<span>${esc(s.name)}</span><i class="side-more" data-side-more role="button" aria-label="Actions">${icon('more')}</i></button>`).join('') : '')).join('') : '')
-        // Les terminaux du projet (app Mac) : pastille d'état et port ; un clic ouvre le tiroir sur l'onglet.
-        + terminal.sideHTML(p.id));
-  });
-  // Double barre : le rail (zones, recherche, réglages) est toujours là ; la barre de droite ne montre que la zone ouverte,
-  // et disparaît quand la zone n'a rien à lister (Accueil, Réglages) : l'espace va au contenu.
-  const z = zone(), live = salonOn ? projectsModel.projects().reduce((a, p) => a + projectsPage.sideSessions(p.id).filter(s => s.live).length, 0) : 0;
-  renderRail(z, { pilot: live, more: moreCount });
+  if (v.type === 'projets' && v.project && v.tab && zoneOf(v) === 'proj' && projTabs[v.project] !== v.tab) { projTabs[v.project] = v.tab; write(PROJ_TAB, projTabs); }
+  if (v.type === 'dashboard' || v.type === 'usage') statsLast = v.type;
+  if (salonOn) projectsModel.projects().slice(0, 12).forEach(p => projectsPage.preloadSessions(p));
+  const working = (pid: string): number => (salonOn ? projectsPage.sideSessions(pid).filter(s => s.live).length : 0);
+  // Le rail (zones, réglages) est toujours là ; la barre latérale ne montre que la zone ouverte, et disparaît quand la zone
+  // n'a rien à lister (Accueil, Agents dont le Salon apporte ses fils, Activité, Réglages) : l'espace va au contenu.
+  const z = zone(), live = projectsModel.projects().reduce((a, p) => a + working(p.id), 0);
+  renderRail(z, { pilot: live, more: (count.linear ?? 0) + (count.github ?? 0) });
   document.body.classList.toggle('side-none', !ZONES[z].side);
-  const head = (actions = '') => `<div class="side-head"><span class="side-title">${ZONES[z].label}</span>${actions}</div>`;
+  const head = (title: string, actions = '') => `<div class="side-head"><span class="side-title">${title}</span>${actions}</div>`;
   // En tête de zone, l'action principale sur une ligne entière (« + Nouvelle note », « + Nouveau projet ») ;
-  // puis des sections à petit intitulé, une action discrète à droite au besoin.
+  // puis des sections à petit intitulé.
   const newRow = (act: string, label: string, hint = '') => `<button class="side-new" data-act="${act}"${hint ? ` title="${label} (${hint})"` : ''}><i class="side-new-ic">${icon('plus')}</i><span>${label}</span></button>`;
-  const cat = (label: string, act = '') => `<div class="side-cat">${label}${act}</div>`;
-  const body = z === 'write' ? head(voice.available() ? `<button class="icon-btn" data-act="voice" title="Note vocale" aria-label="Note vocale">${icon('mic')}</button>` : '')
+  const cat = (label: string) => `<div class="side-cat">${label}</div>`;
+  const more = plusViews();
+  // Zone Projet : les pages du projet choisi dans la barre du haut, rangées par famille (plus de rangée d'onglets dans la
+  // page) ; ses serveurs sous « Serveur », ses terminaux en pied. Sans projet choisi (« Tous ») : la liste des projets.
+  const proj = z === 'proj' && v.type === 'projets' ? projectsModel.byId(v.project ?? '') : undefined;
+  const projBody = (): string => {
+    if (!proj) return head('Projets') + `<div class="side-scroll">
+      ${newRow('pj-create', 'Nouveau projet')}
+      <div class="side-group">${projectsModel.projects().map(p => `<button class="side-item side-sub" data-pj-open="${esc(p.id)}" data-pj-tab="${projTab(p)}">${projIcons.tile(p)}<span data-no-i18n>${esc(p.name)}</span>${working(p.id) ? sideCount('pj:' + p.id, working(p.id)) : ''}</button>`).join('') || `<p class="side-empty">Aucun projet pour l’instant.</p>`}</div>
+    </div>`;
+    const tab = v.tab ?? projectsPage.defaultTab(proj), servers = projectsPage.sideServers(proj.id), serving = tab === 'server' && servers.some(s => s.sel), terms = terminal.sideHTML(proj.id);
+    const row = ([k, l, ic]: [string, string, string]) => `<button class="side-item${tab === k && !(k === 'server' && serving) ? ' sel' : ''}" data-pj-open="${esc(proj.id)}" data-pj-tab="${k}">${icon(ic)}<span>${esc(l)}</span></button>`
+      + (k === 'server' ? servers.map(s => `<button class="side-item side-sub3${tab === 'server' && s.sel ? ' sel' : ''}" data-pj-open="${esc(proj.id)}" data-pj-tab="server" data-pj-server="${esc(s.id)}" title="${esc(s.dest)}">${icon('server')}<span>${esc(s.name)}</span><i class="side-more" data-side-more role="button" aria-label="Actions">${icon('more')}</i></button>`).join('') : '');
+    return head(`<span class="side-pj">${projIcons.tile(proj)}<b data-no-i18n>${esc(proj.name)}</b></span>`) + `<div class="side-scroll">
+      ${projectsPage.sideTabs(proj, tab).map(([title, tabs]) => `${cat(title)}<div class="side-group">${tabs.map(row).join('')}</div>`).join('')}
+      ${terms ? `${cat('Terminaux')}<div class="side-group side-terms">${terms}</div>` : ''}
+    </div>`;
+  };
+  const body = z === 'write' ? head(ZONES.write.label, voice.available() ? `<button class="icon-btn" data-act="voice" title="Note vocale" aria-label="Note vocale">${icon('mic')}</button>` : '')
       + `<div class="side-scroll">
       ${newRow('new', 'Nouvelle note', keys(SC.newNote))}
-      <div class="side-group">${item('all', v.type === 'all' && !inTree)}${tree}${item('journal')}${count.ephemeral || v.type === 'ephemeral' ? item('ephemeral') : ''}</div>
+      <div class="side-group">${item('all', v.type === 'all' && !inTree)}${tree}${item('journal')}${item('tasks')}</div>
       ${tags.length ? sideFold('tags', 'tags', ui.tagsOpen, 'Tags', '', `<div class="side-group">${tags.map(([t, c]) => `<button class="side-item${v.type === 'tag' && v.tag === t ? ' sel' : ''}" data-tag="${esc(t)}"><i class="tag-dot" style="--c:var(--c-${hue(t)})"></i><span>${esc(t)}</span>${sideCount('tag:' + t, c)}</button>`).join('')}</div>`) : ''}
+      ${cat('Ranger')}<div class="side-group">${item('graph')}${count.ephemeral || v.type === 'ephemeral' ? item('ephemeral') : ''}${item('trash')}</div>
     </div>`
-    : z === 'pilot' ? head()
+    : z === 'proj' ? projBody()
+    : z === 'more' ? head(ZONES.more.label)
       + `<div class="side-scroll">
-      ${newRow('pj-create', 'Nouveau projet')}
-      ${salonOn ? `<div class="side-group">${salonTop}${item('planner')}</div>` : ''}
-      ${cat('Projets', `<button class="side-cat-act${v.type === 'projets' && !v.project ? ' sel' : ''}" data-view="projets" title="Tous les projets" aria-label="Tous les projets">${icon('list')}</button>`)}
-      <div class="side-group">${projRows.join('') || `<p class="side-empty">Aucun projet pour l’instant.</p>`}</div>
-    </div>`
-    : z === 'more' ? head()
-      + `<div class="side-scroll">
-      ${commerce.available() ? `<div class="side-cat">Extensions</div><div class="side-group">${item('commerce')}</div>` : ''}
-      ${MORE_CATS.map(([label, types]) => { const here = types.filter(t => more.includes(t)); return here.length ? `<div class="side-cat">${label}</div><div class="side-group">${here.map(t => item(t)).join('')}</div>` : ''; }).join('')}
+      ${MORE_CATS.map(([label, types]) => { const here = types.filter(t => more.includes(t)); return here.length ? `${cat(label)}<div class="side-group">${here.map(t => item(t)).join('')}</div>` : ''; }).join('')}
     </div>`
     : '<div class="side-scroll"></div>';
   const html = `${body}
@@ -433,19 +458,28 @@ async function openSideRow(d: Record<string, string | undefined>): Promise<void>
   if (d.pjOpen && d.pjServer !== undefined) projectsPage.openServer(d.pjOpen, d.pjServer);
   await setView({ type: 'projets', project: d.pjOpen || d.projectOpen || null, ...(d.pjTab ? { tab: d.pjTab } : {}) });
 }
-/** Barre des projets, palette : ouvre le projet « ici ». Dans une page de projet, le même onglet s'il existe pour lui
- *  (Salon filtré sur ce projet, Code, Tâches…) ; ailleurs, son onglet par défaut (le Salon filtré quand Claude Code est là). */
+/** Barre du haut, palette : ouvre le projet dans l'activité en cours. Zone Projet : la même page si elle existe pour lui,
+ *  sinon sa dernière page. Partout ailleurs : ses fils (le Salon filtré sur lui quand Claude Code est là). */
 function openProjectHere(pid: string): Promise<void> | undefined {
   const p = projectsModel.byId(pid); if (!p) return;
-  const v = ui.view, cur = v.type === 'projets' && v.project ? v.tab || projectsPage.defaultTab(projectsModel.byId(v.project)) : '';
-  const tab = cur && projectsPage.tabsOf(p).some(t => t[0] === cur) ? cur : projectsPage.defaultTab(p);
-  return openSideRow({ pjOpen: p.id, pjTab: tab });
+  const v = ui.view;
+  if (zoneOf(v) === 'proj') {
+    const cur = v.project ? v.tab ?? '' : '';
+    return openSideRow({ pjOpen: p.id, pjTab: cur && cur !== 'salon' && projectsPage.tabsOf(p).some(t => t[0] === cur) ? cur : projTab(p) });
+  }
+  return openSideRow({ pjOpen: p.id, pjTab: projectsPage.defaultTab(p) });
 }
-/** Projet affiché, pour la barre des projets ; `all` quand le Salon montre tous les projets. */
+/** Onglet « Tous » de la barre du haut : zone Projet, la liste des projets ; ailleurs, les fils de tous les projets. */
+function openAllProjects(): Promise<void> | undefined {
+  const pid = projectsModel.byId(salonLast)?.id ?? projectsModel.projects()[0]?.id ?? '';
+  if (zoneOf(ui.view) === 'proj' || !pid || !projectsPage.claudeAvailable()) return setView({ type: 'projets' });
+  return openSideRow({ pjOpen: pid, pjTab: 'salon', salonAll: '1' });
+}
+/** Projet affiché, pour la barre du haut ; `all` quand rien n'est filtré (Salon « Tous », liste des projets). */
 function shownProject(): { pid: string; all: boolean } {
-  const v = ui.view; if (v.type !== 'projets' || !v.project) return { pid: '', all: false };
-  const tab = v.tab || projectsPage.defaultTab(projectsModel.byId(v.project));
-  return { pid: v.project, all: tab === 'salon' && salon.current().all };
+  const v = ui.view; if (v.type !== 'projets') return { pid: '', all: false };
+  if (!v.project) return { pid: '', all: true };
+  return { pid: v.project, all: zoneOf(v) === 'pilot' && salon.current().all };
 }
 /** Menu d'une ligne de projet de la barre latérale : bouton « … » au survol, ou clic droit sur la ligne. */
 function sideRowMenu(row: HTMLElement, anchor: Element | { x: number; y: number }): void {
@@ -538,6 +572,9 @@ const crumb = (cur: string, trail: [string, string][] = []) => {
   return `<div class="crumb">${parent && !WIDE.has(v.type) ? `<span>${esc(parent)}</span>${sep}` : ''}${trail.map(([l, a]) => (a ? `<button ${a}>${esc(l)}</button>` : `<span>${esc(l)}</span>`) + sep).join('')}<span class="crumb-cur">${esc(cur)}</span>${cat.html(v.type + (v.type === 'projets' ? ':' + (v.project ?? '') : ''))}</div>`;
 };
 
+/** Activité : Tableau de bord et Utilisation sont deux pages d'une même zone ; ce sélecteur tient lieu de fil d'Ariane. */
+const statsCrumb = (): string => `<div class="crumb"><div class="tb-seg" role="tablist" aria-label="Activité">${(['dashboard', 'usage'] as const).map(k => `<button type="button" role="tab" data-view="${k}" aria-selected="${ui.view.type === k}"${ui.view.type === k ? ' class="sel"' : ''}>${VIEWS[k]?.label ?? k}</button>`).join('')}</div>${cat.html(ui.view.type)}</div>`;
+
 function renderMain() {
   const main = need('#main');
   const keep: Keep | null = ed && ed.note.id === ui.id && ed.ne ? { f: ed.ne.state(), top: $('.note-scroll')?.scrollTop ?? 0, focus: ed.ne.hasFocus() } : null;
@@ -547,14 +584,14 @@ function renderMain() {
   dashboard.unmount(); usagePage.unmount();
   if (ui.view.type === 'graph') return mountGraph(main);
   if (ui.view.type === 'home') return home.mount(main);
-  if (ui.view.type === 'dashboard') return dashboard.mount(main, { tbLeft, crumb, setView: v => setView(v as ViewState) });
-  if (ui.view.type === 'usage') return usagePage.mount(main, { tbLeft, crumb, setView: v => setView(v as ViewState) });
+  if (ui.view.type === 'dashboard') return dashboard.mount(main, { tbLeft, crumb: statsCrumb, setView: v => setView(v as ViewState) });
+  if (ui.view.type === 'usage') return usagePage.mount(main, { tbLeft, crumb: statsCrumb, setView: v => setView(v as ViewState) });
   if (ui.view.type === 'claude') return chat.mount(main);
   if (ui.view.type === 'journal') return journal.mount(main);
   if (ui.view.type === 'settings') return hub.mountSettings(main, ui.view.tab || 'coffre');
   if (ui.view.type === 'tasks') return todo.mount(main);
   if (ui.view.type === 'agents') return automations.mount(main);
-  if (ui.view.type === 'planner') return planner.mount(main, tbLeft());
+  if (ui.view.type === 'planner') return planner.mount(main, tbLeft() + (projectsPage.claudeAvailable() ? tb('to-agents', 'back', 'Retour aux fils') : ''));
   if (ui.view.type === 'projets') return projectsPage.mount(main);
   if (ui.view.type === 'models') return models.mount(main);
   if (ui.view.type === 'commerce') return commerce.mountAll(main);
@@ -1400,6 +1437,7 @@ async function onClick(e: MouseEvent): Promise<void> {
     if (act === 'new') { await newNote(); return; }
     if (act === 'pj-create') { await projectsPage.createDialog(); return; }
     if (act === 'workspace') { workspaceMenu(anchor); return; }
+    if (act === 'to-agents') { await pickZone('pilot'); return; }
     if (act === 'more-views') { ui.moreOpen = !ui.moreOpen; saveUI(); renderSidebar(); return; }
     if (act === 'tags') { ui.tagsOpen = !ui.tagsOpen; saveUI(); renderSidebar(); return; }
     if (act === 'palette') { openPalette(); return; }
@@ -1427,7 +1465,7 @@ async function onClick(e: MouseEvent): Promise<void> {
   if (await plugins.click(t)) return;
   if (await hub.click(e)) return;
   let x: HTMLElement | null;
-  if ((x = t.closest('#rail [data-zone]'))) { await pickZone((x.dataset.zone ?? 'home') as Zone); return; }
+  if ((x = t.closest('#rail [data-zone]'))) { await pickZone((x.dataset.zone ?? 'home') as Zone, x); return; }
   if ((x = t.closest('#sidebar [data-side-more]'))) { const row = x.closest<HTMLElement>('[data-pj-open]'); if (row) sideRowMenu(row, x); return; }
   if ((x = t.closest('[data-pj-open], [data-project-open]')) && !t.closest('.pj')) { await openSideRow(x.dataset); return; }
   if ((x = t.closest('[data-chat]'))) { await setView(x.dataset.chat ? { type: 'claude', chat: x.dataset.chat } : { type: 'claude' }); return; }
@@ -1643,7 +1681,7 @@ async function start() {
   if (ui.view.type === 'today') ui.id = (await store.dailyNote()).id;
   if (!store.get(ui.id)) ui.id = WIDE.has(ui.view.type) ? null : viewNotes()[0]?.id ?? null;
   if (matchMedia('(max-width: 900px)').matches) ui.side = false;
-  projbar.configure({ current: shownProject, open: openProjectHere, palette: () => openPalette('', { projects: true }) });
+  projbar.configure({ current: shownProject, open: openProjectHere, openAll: openAllProjects, palette: () => openPalette() });
   render();
   notifs.init(shared); github.init(shared);
   // Notes et tâches envoyées par les agents Claude Code à leur projet (app Mac) : créées ici, à leur arrivée.
