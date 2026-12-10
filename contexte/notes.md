@@ -31,7 +31,8 @@ Page Claude (`chat.ts`) : voir agents.md. Choix des notes d'un projet (`pickNote
 - (suite) Styles `.nai`/`.selask` en bas de `css/app.css`. La bulle ne s'ouvre plus seule sur une sélection dans l'éditeur (`auto:false`).
 - **Sous-notes** : champ `Note.parent` ; `parentOf`, `childrenOf`, `ancestors`, `within` dans `src/core/store.ts` (une parente à la corbeille rend la note racine).
 - Sous-notes, barre latérale : `treeHTML` (`src/app.ts`, directement sous « Notes », sans section à part ni doublon, branches dépliées dans `ui.treeOpen`, clic `data-tree-toggle`) ; actions `newSubNote`, `parentDialog`, `setParent`.
-- **Largeur et trait sous le titre** : `css/app.css` section Note ; `--pad` sur `.note` = marge latérale fixe (pleine largeur, 26 nov. 2026 ; seul le mode focus garde une colonne étroite).
+- **Largeur et trait sous le titre** : `css/app.css` section Note ; `--pad` sur `.note` = marge latérale fixe (pleine largeur, 26 nov. 2026).
+- **Mode focus** (`body.focus`, `setFocus` dans `app.ts`) : bloc « Mode focus » de `css/app.css` ; plein cadre (padding 0 aussi dans `rail.css` et `projbar.css`), `.toolbar` en absolu rangée hors champ sauf 6px (survol/`:focus-within`), `.status` en `display:none`, `--pad: clamp(20px, 4vw, 72px)`.
 - `.note-head.scrolled` (trait) posé par `edge` dans `mountNote` (`app.ts`), écouteur `scroll` sur le conteneur qui défile (`scroller`).
 - **Éditeur en blocs** (demande du 30 nov. 2026, « vrai outil de notes ») : `src/features/notes/blocks.ts` (pur : `toMarkdown`, `fromMarkdown`, `docOf`, `validDoc`, `mk`) et `editor.ts` (DOM, un contenteditable par bloc, rendu en ligne hors édition).
 - Contrat `Note.doc` {v:1, blocks} = source de vérité ; `body` régénéré par `toMarkdown` à chaque modif. `docOf` garde doc s'il est valide et correspond au body, sinon le body gagne (IA, `toggleTask`, agent) ; `syncDoc` d'`app.ts` recharge sans `onChange`.
