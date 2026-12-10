@@ -56,6 +56,17 @@ interface Item {
 
 // Les plus récentes d'abord.
 const NEWS: Item[] = [
+  { id: 'note-rapide-globale-20261211', date: '2026-12-11', icon: 'bolt', hue: 'amber', mac: true,
+    title: 'Note rapide partout',
+    lead: '⌃⌥N ouvre un petit panneau de note par-dessus n’importe quelle app, sans quitter ce que tu fais.',
+    bits: [
+      ['keyboard', 'Raccourci global', '`⌃⌥N` depuis n’importe quelle app ou fenêtre, sur l’écran et le bureau en cours'],
+      ['hash', 'Rangement', 'comme la capture rapide : `#tag` range la note, `#todo` l’ajoute aux tâches, sinon boîte de réception'],
+      ['compose', 'Ouvrir', '`↩` range et referme, `⌘↩` range et ouvre la note dans Studio, `Échap` garde le brouillon'],
+      ['lock', 'Coffre', 'coffre verrouillé : rien n’est écrit, le brouillon attend le déverrouillage'],
+    ],
+    where: ['Fenêtre', 'Note rapide'],
+    visual: { kind: 'flow', steps: [['⌃⌥N', 'blue', 'keyboard'], ['Note', 'amber', 'compose'], ['Boîte de réception', 'green', 'inbox']] } },
   { id: 'trois-barres-20261210', date: '2026-12-10', icon: 'sidebar', hue: 'violet',
     title: 'Navigation en trois barres',
     lead: 'Chaque barre répond à une question : en haut le projet, à gauche l’activité, à côté l’élément à ouvrir.',
