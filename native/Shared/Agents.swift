@@ -123,6 +123,7 @@ final class Agents {
             .map { q -> [String: Any] in
                 var d: [String: Any] = ["id": q.id, "session": q.session, "text": String(q.text.prefix(4000)), "at": f.string(from: q.at)]
                 if !q.images.isEmpty { d["images"] = q.images }
+                if q.sealed != nil { d["sealed"] = true }
                 return d
             }
         return ["ok": true, "runs": mine.map(summary), "queued": queued]
@@ -155,6 +156,34 @@ final class Agents {
             return ["ok": true]
         }
         return ["ok": false, "message": "Ce message a déjà été transmis."]
+    }
+
+    /// Force un message déjà en attente : il quitte la file et part dans la boîte d'AgentGuard du tour en cours, sans le couper,
+    /// avec ses images (gardées). `prompt` : le texte emballé par le portier (porter.force) ; vide = le texte du message.
+    /// Notes scellées, serveur ou tour sans boîte : refusé, le message reste en file.
+    func forceQueued(project: String, id: String, prompt: String, target: String) -> [String: Any] {
+        lock.lock()
+        guard let (key, q) = queues.first(where: { $0.key.hasPrefix(project + "|") && $0.value.contains { $0.id == id } }),
+              let m = q.first(where: { $0.id == id }) else { lock.unlock(); return ["ok": false, "message": "Ce message a déjà été transmis."] }
+        lock.unlock()
+        if m.sealed != nil { return ["ok": false, "message": "Message avec des notes liées : il part à la fin du tour."] }
+        guard let live = mailboxRun(project: project, session: m.session) else { return ["ok": false, "message": "Ce tour ne reçoit pas de message forcé (serveur ou app à mettre à jour) : il part à la fin."] }
+        let text = prompt.isEmpty ? m.text : prompt
+        guard text.utf8.count <= 100_000 else { return ["ok": false, "message": "Message trop long."] }
+        // Retiré de la file d'abord (sous verrou) : une fin de tour simultanée ne le remet pas une seconde fois.
+        lock.lock()
+        guard let now = queues[key], now.contains(where: { $0.id == id }) else { lock.unlock(); return ["ok": false, "message": "Ce message a déjà été transmis."] }
+        let left = now.filter { $0.id != id }
+        queues[key] = left.isEmpty ? nil : left
+        lock.unlock()
+        if AgentGuard.shared.post(run: live, text: text + AgentImages.block(m.images), target: target) {
+            return ["ok": true, "injected": true, "session": m.session]
+        }
+        // Boîte fermée entre-temps (tour fini) : le message reprend sa place en tête de file, et la reprise est relancée
+        // au cas où la fin de tour aurait déjà vidé la file sans lui (flushQueues ne relance que les fils au repos).
+        lock.lock(); queues[key] = [m] + (queues[key] ?? []); lock.unlock()
+        flushQueues()
+        return ["ok": false, "message": "Le tour vient de finir : le message part avec la reprise."]
     }
 
     /// Lit une image jointe à une consigne, pour la montrer dans le fil (action de pont `agent` / `image`).

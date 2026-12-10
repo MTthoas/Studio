@@ -22,7 +22,7 @@ import * as echo from './projects/echo.ts';
 import * as porter from './projects/porter.ts';
 import * as saved from './projects/drafts.ts';
 import { CC_MODELS } from '../integrations/ai.ts';
-import { feedBlocks, syncFeed, toEnd, nameOf, live, working, STATUS, modelName, agentCount, COUNT_HINT, newGroup, copyStrip, copyAct, COPY_ACTS, groupOfCopy } from './projects/sessions.ts';
+import { feedBlocks, syncFeed, toEnd, nameOf, live, working, STATUS, modelName, agentCount, COUNT_HINT, newGroup, copyStrip, copyAct, COPY_ACTS, groupOfCopy, forceQueued } from './projects/sessions.ts';
 import { exchanges, exchangeBlocks, teamHTML, settled } from './projects/team.ts';
 import type { BoardMsg } from './projects/team.ts';
 import type { AgentRun, Session, Action, Queued, Worktree, SubAgent } from './projects/sessions.ts';
@@ -711,6 +711,20 @@ export function mount(main: HTMLElement, o: { layout: number; auto: boolean }): 
     }
     const cp = t.closest<HTMLElement>('[data-aw-copy]');
     if (cp) { void copyGesture(cp.dataset.awCopy ?? '', cp.dataset.wt ?? '', i, cp as HTMLButtonElement); return; }
+    // Message en file : « Forcer » le remet pendant le tour, la corbeille le retire.
+    const qb = t.closest<HTMLButtonElement>('[data-ag="forceq"], [data-ag="unqueue"]'), qx = panes()[i];
+    if (qb && qx) {
+      const q = (queuedBy.get(qx.project) ?? []).find(y => y.id === qb.dataset.q);
+      qb.disabled = true;
+      void (async () => {
+        let ok = false;
+        if (q && qb.dataset.ag === 'forceq') ok = await forceQueued(qx.project, q);
+        else if (q) { const r = await bridge.call('agent', 'unqueue', { project: qx.project, queued: q.id }, 10000); ok = !!r.ok; if (!r.ok) toast(r.message ?? 'Impossible.'); }
+        if (!ok) qb.disabled = false;
+        await loadRuns(qx.project); paint();
+      })();
+      return;
+    }
     if (t.closest('[data-ag="copy"]')) { const md = t.closest('.ss-msg')?.querySelector('.md') as HTMLElement | null; if (md) void navigator.clipboard.writeText(plainText(md)).then(() => toast('Réponse copiée')); return; }
     if (pane && i !== st.focus) { st.focus = i; save(); grid.querySelectorAll('.aw-pane').forEach(p => p.classList.toggle('focus', p === pane)); }
   });

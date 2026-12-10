@@ -318,7 +318,9 @@
     return undefined;
   }
   if (type === 'agent') {
-    if (action === 'list') return { runs, queued: [] };
+    // `globalThis.__fakeQueued = 1` : un message en file sur le fil en cours (bouton « Forcer ») ; `forceQueued` le retire.
+    if (action === 'list') return { runs, queued: globalThis.__fakeQueued ? [{ id: 'q-demo', session: S_LIVE, text: 'Garde aussi les anciens codes promo valides jusqu’à fin décembre.', at: new Date(Date.now() - 40000).toISOString() }] : [] };
+    if (action === 'forceQueued') { globalThis.__fakeQueued = 0; return { injected: true, session: S_LIVE }; }
     // Captures d'agent (salon.ts `captures`) : l'image vient de `window.__shotImage` (base64 PNG), posée par un `js=`.
     if (action === 'image') return window.__shotImage ? { ok: true, type: 'image/png', data: window.__shotImage } : { ok: false, message: 'Image introuvable.' };
     if (action === 'worktrees') return { worktrees, fetching: false };

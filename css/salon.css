@@ -154,7 +154,10 @@ button.sl-av:focus-visible, .sl-who:focus-visible, .sl-to:focus-visible, .sl-mem
 .sl-msg.cont header { display: none; }
 .sl-msg.cont > .sl-av { visibility: hidden; height: 0; }
 .sl-msg.cont .sl-bd > .sl-bub:first-of-type { border-top-left-radius: 12px; }
-.sl-msg.queued { opacity: .7; }
+/* Message en file : estompé, sauf son bouton « Forcer » (.q-force, app.css) qui reste net. */
+.sl-msg.queued .sl-bd > :not(header, .sl-acts), .sl-msg.queued .sl-av, .sl-msg.queued header > :not(.q-force) { opacity: .7; }
+/* Même gabarit que le badge « en attente » (.sl-tag : 16 px, rayon 4 px) pour que la ligne reste droite. */
+.sl-msg.queued .q-force { align-self: center; height: 16px; margin-left: 2px; padding: 0 6px; border-radius: 4px; font-size: 11px; line-height: 14px; }
 .sl-msg.sending .sl-bd > :not(header) { opacity: .75; }
 .sl-msg.me .sl-bd > :not(header) { transition: opacity var(--mo-d3); }
 .sl-msg.sent .sl-tag { color: var(--c-green, var(--text-3)); }
@@ -1010,9 +1013,8 @@ button.sl-auto:active { scale: var(--mo-press); }
 @media (hover: none) { .sl-q kbd, .ag-send kbd { display: none; } .sl-keys { visibility: hidden; flex-basis: 0; } }
 @media (max-width: 480px) { .sl-mode-b { min-width: 24px; padding: 0 6px; } }
 /* « Forcer » : coupe le tour en cours, visible seulement quand l'agent du fil travaille. */
-.sl-force { display: inline-flex; align-items: center; gap: 5px; padding-inline: 8px 10px; border-color: transparent; border-radius: 9px; background: none; color: var(--text-2); }
+.sl-force { display: inline-flex; align-items: center; gap: 5px; padding-inline: 10px; border-color: transparent; border-radius: 9px; background: none; color: var(--text-2); }
 .sl-force:hover { background: var(--hover); color: var(--text); }
-.sl-force .ic { width: 13px; height: 13px; }
 
 /* Onglet Serveur de la colonne : monitoring en direct (monitor.ts). */
 .sl-mon { flex: 1; min-height: 0; overflow: auto; padding: 12px 14px; display: flex; flex-direction: column; gap: 12px; animation: sl-fade var(--mo-d4) var(--mo-out); }
@@ -1085,10 +1087,11 @@ button.sl-auto:active { scale: var(--mo-press); }
   .sl-comp-row .vc-mic .ic, .sl-comp-row .at-add .ic { width: 22px; height: 22px; }
   .sl-comp-row .vc-mic { color: var(--text-2); }
   .sl-comp-row .btn { height: 44px; border-radius: 12px; }
-  /* Envoyer et Forcer en icônes (libellé gardé pour les lecteurs d'écran) : toute l'action tient sur une ligne. */
-  .sl-send, .sl-force { width: 44px; padding: 0; justify-content: center; }
-  .sl-send > span, .sl-force > span { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
-  .sl-send .ic, .sl-force .ic { width: 20px; height: 20px; }
+  /* Envoyer en icône (libellé gardé pour les lecteurs d'écran) ; Forcer garde son texte (pas d'icône, refusée le 10 déc. 2026). */
+  .sl-send { width: 44px; padding: 0; justify-content: center; }
+  .sl-send > span { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
+  .sl-send .ic { width: 20px; height: 20px; }
+  .sl-force { padding-inline: 10px; }
   .sl-comp-row > select { flex: 1 1 0; min-width: 0; max-width: 128px; field-sizing: fixed; text-overflow: ellipsis; }
   .sl-keys { display: none; }
   .sl-hint:not(:empty) { order: -1; flex-basis: 100%; }
