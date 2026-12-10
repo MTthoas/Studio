@@ -32,7 +32,7 @@ import * as registry from '../plugins/registry.ts';
 import * as motion from '../ui/motion.ts';
 import * as i18n from '../ui/i18n.ts';
 import type { AppEvent } from '../core/events.ts';
-import { renderMarkdown, esc, plain } from '../lib/markdown.ts';
+import { renderMarkdown, esc, plain, hideImages } from '../lib/markdown.ts';
 import { fold } from '../lib/fuzzy.ts';
 import { $, $$, el, icon, kbd, rel, modal, confirmBox, toast, download, need, target, errMsg, num } from '../ui/kit.ts';
 
@@ -447,7 +447,7 @@ export function askAI(prefill = '', opts: { improve?: boolean } = {}): void {
     busy = true; status.innerHTML = '<span class="spin"></span> Réflexion…'; steps.innerHTML = ''; out.hidden = true;
     const opt = (k: string) => !!$<HTMLInputElement>(`[data-o="${k}"]`, m.node)?.checked;
     try {
-      const ctx = n && opt('ctx') ? `Note ouverte : « ${titleOf(n)} »\n\n${noteContext(store.getBody(n) ?? '')}` : '';
+      const ctx = n && opt('ctx') ? `Note ouverte : « ${titleOf(n)} »\n\n${noteContext(hideImages(store.getBody(n) ?? ''))}` : '';
       void journal.record(ta.value, n && opt('ctx') ? `Demander à l’IA · ${titleOf(n)}` : 'Demander à l’IA');
       const picked = [...m.node.querySelectorAll<HTMLInputElement>('[data-pick]:checked')].map(c => c.dataset.pick ?? '');
       if (n && opt('ctx')) picked.push(n.id);

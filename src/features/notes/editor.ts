@@ -2,7 +2,7 @@
 // Le bloc actif s'affiche en texte brut (Markdown en ligne) ; les autres sont rendus. Aucun accès au store ici : l'application
 // reçoit les changements par `onChange` et réécrit le Markdown de la note (blocks.ts `toMarkdown`).
 import type { Block, BlockType, NoteDoc } from '../../types.ts';
-import { esc, renderInline, renderBlocks } from '../../lib/markdown.ts';
+import { esc, renderInline, renderBlocks, pastedImg } from '../../lib/markdown.ts';
 import type { RenderState } from '../../lib/markdown.ts';
 import { fold } from '../../lib/fuzzy.ts';
 import * as i18n from '../../ui/i18n.ts';
@@ -12,6 +12,8 @@ import { LISTY, TEXTY, canNest, within } from './tree.ts';
 import type { Ref } from './tree.ts';
 import { IC, KINDS, SLASH, kindOf, live, hasMarks, WRAP, wrapped, stripRange, linkFor, placeNear } from './menus.ts';
 import type { Fmt, SlashItem } from './menus.ts';
+import { imageFiles, readImage } from './images.ts';
+import { toast } from '../../ui/kit.ts';
 
 export interface EditorOpts {
   doc: NoteDoc;
@@ -170,7 +172,11 @@ export function mount(host: HTMLElement, o: EditorOpts): NoteEditor {
 
   // ---------- Historique (annuler / rétablir) ----------
   type Snap = { j: string; f: Focus | null };
-  const json = (): string => JSON.stringify(doc.blocks);
+  // Les images collées (data:, des centaines de Ko) ne sont pas recopiées dans chaque étape : une clé courte les remplace.
+  const parked = new Map<string, string>(), keyOf = new Map<string, string>();
+  const park = (src: string): string => { let k = keyOf.get(src); if (!k) { k = `\u0000img${keyOf.size}`; keyOf.set(src, k); parked.set(k, src); } return k; };
+  const json = (): string => JSON.stringify(doc.blocks, (k, v: unknown) => k === 'src' && typeof v === 'string' && v.length > 256 ? park(v) : v);
+  const unjson = (j: string): Block[] => JSON.parse(j, (k, v: unknown) => k === 'src' && typeof v === 'string' ? parked.get(v) ?? v : v) as Block[];
   let hist: Snap[] = [{ j: json(), f: null }], hp = 0, idle = 0;
   const commit = (): void => {
     clearTimeout(idle); idle = 0;
@@ -180,7 +186,7 @@ export function mount(host: HTMLElement, o: EditorOpts): NoteEditor {
   /** Annuler (-1) / rétablir (+1). La cible se calcule après `commit()` : la frappe en cours devient d'abord une étape. */
   const jump = (dir: -1 | 1): void => {
     commit(); const to = hp + dir; if (to < 0 || to >= hist.length) return;
-    hp = to; doc = { v: 1, blocks: JSON.parse(hist[hp].j) as Block[] }; ensureOne();
+    hp = to; doc = { v: 1, blocks: unjson(hist[hp].j) }; ensureOne();
     paint(hist[hp].f); o.onChange(doc);
   };
 
@@ -206,7 +212,7 @@ export function mount(host: HTMLElement, o: EditorOpts): NoteEditor {
     const handle = ro ? '' : `<button type="button" class="bplus" data-plus contenteditable="false" tabindex="-1" title="${esc(i18n.t('Ajouter un bloc dessous (⌥ : dessus)'))}" aria-label="${esc(i18n.t('Ajouter un bloc'))}">${IC.plus}</button><span class="bh" contenteditable="false" title="${esc(i18n.t('Glisser pour déplacer, cliquer pour le menu'))}" aria-hidden="true"><i></i><i></i><i></i><i></i><i></i><i></i></span>`;
     let body: string, w = '';
     if (b.type === 'divider') body = '<hr class="bhr">';
-    else if (b.type === 'image') body = `<div class="bimg bw">${renderInline(`![${b.text}](${b.src ?? ''})`, st)}</div>`;
+    else if (b.type === 'image') body = `<div class="bimg bw">${pastedImg(b.text, b.src ?? '') ?? renderInline(`![${b.text}](${b.src ?? ''})`, st)}</div>`;
     else if (b.type === 'code') {
       const html = renderBlocks('```' + (b.lang ?? '') + '\n' + b.text + '\n```', st);
       if (!html.startsWith('<pre><code>') && !html.startsWith('<p>')) w = html;
@@ -409,6 +415,14 @@ export function mount(host: HTMLElement, o: EditorOpts): NoteEditor {
       return;
     }
     const type = it.type; if (!type) return;
+    if (type === 'image') {
+      // Le « /… » tapé disparaît ; l'image arrive au curseur, choisie dans le sélecteur de fichiers.
+      edit(() => { b.text = rest; return { id: b.id, s: Math.min(S.start, rest.length), e: Math.min(S.start, rest.length) }; });
+      const i = document.createElement('input'); i.type = 'file'; i.accept = 'image/*'; i.multiple = true;
+      i.onchange = () => { const fs = [...(i.files ?? [])].filter(f => f.type.startsWith('image/')); if (fs.length) void addImages(fs, b.id, Math.min(S.start, rest.length)); };
+      i.click();
+      return;
+    }
     edit(() => {
       let t = b;
       if (rest.trim() === '' || type === 'p') { b.text = rest; }
@@ -1063,8 +1077,29 @@ export function mount(host: HTMLElement, o: EditorOpts): NoteEditor {
   });
   menu.addEventListener('mousedown', e => { e.preventDefault(); const b = (e.target as HTMLElement).closest<HTMLElement>('[data-i]'); if (b) pickSlash(+(b.dataset.i ?? 0)); });
 
+  // ---------- Images collées ou déposées ----------
+  /** Insère les images au curseur `off` du bloc `id` (voir `T.insertImages`), le curseur passe dessous pour continuer d'écrire. */
+  async function addImages(files: File[], id: string | null, off: number): Promise<void> {
+    const got = await Promise.all(files.slice(0, 12).map(f => readImage(f).catch(() => null)));
+    const ok = got.filter((x): x is NonNullable<typeof x> => !!x);
+    if (ok.length < got.length) toast(i18n.t('Image illisible ou trop lourde, même réduite.'));
+    if (!ok.length || ro) return;
+    edit(() => {
+      const b = id ? byId(id) ?? null : null;
+      return T.insertImages(doc.blocks, b, Math.min(off, b?.text.length ?? 0), ok.map(x => mk('image', x.alt, { src: x.src })));
+    });
+  }
+
   root.addEventListener('paste', e => {
-    const bt = (e.target as HTMLElement).closest<Ed>('.bt'); if (!bt || ro) return;
+    if (ro) return;
+    const imgs = imageFiles(e.clipboardData, true);
+    if (imgs.length) {
+      e.preventDefault();
+      const at = (e.target as HTMLElement).closest<HTMLElement>('.blk'), ed = at?.querySelector<Ed>(':scope > .brow .bt');
+      void addImages(imgs, at ? idOf(at) : null, ed ? Math.min(...caretOf(ed)) : Infinity);
+      return;
+    }
+    const bt = (e.target as HTMLElement).closest<Ed>('.bt'); if (!bt) return;
     let text = e.clipboardData?.getData('text/plain') ?? ''; if (!text) return;
     e.preventDefault();
     const b = byId(idOf(bt)); text = text.replace(/\r\n?/g, '\n');
@@ -1099,10 +1134,31 @@ export function mount(host: HTMLElement, o: EditorOpts): NoteEditor {
     const b = byId(blk.dataset.id ?? ''); const row = blk.querySelector<HTMLElement>(':scope > .brow'); if (!b || !row) return null;
     const rect = row.getBoundingClientRect(); return { b, after: e.clientY > rect.top + rect.height / 2, rect };
   };
+  const filesIn = (e: DragEvent): boolean => !dragId && !ro && [...(e.dataTransfer?.types ?? [])].includes('Files');
+  /** Bloc sous le pointeur pendant un dépôt de fichiers : l'image va avant ou après lui. */
+  const fileAt = (e: DragEvent): { b: Block; after: boolean; rect: DOMRect } | null => {
+    const blk = (e.target as HTMLElement).closest?.<HTMLElement>('.blk'), b = blk && byId(blk.dataset.id ?? ''), row = blk?.querySelector<HTMLElement>(':scope > .brow');
+    if (!b || !row) return null; const rect = row.getBoundingClientRect(); return { b, after: e.clientY > rect.top + rect.height / 2, rect };
+  };
   root.addEventListener('dragover', e => {
+    if (filesIn(e)) {
+      e.preventDefault(); if (e.dataTransfer) e.dataTransfer.dropEffect = 'copy';
+      const d = fileAt(e), rr = root.getBoundingClientRect(); dropLine.hidden = !d;
+      if (d) dropLine.style.top = (d.after ? d.rect.bottom : d.rect.top) - rr.top + root.scrollTop + 'px';
+      return;
+    }
     if (!dragId) return; e.preventDefault();
     const d = dropAt(e), rr = root.getBoundingClientRect(); if (!d) { dropLine.hidden = true; return; }
     dropLine.hidden = false; dropLine.style.top = (d.after ? d.rect.bottom : d.rect.top) - rr.top + root.scrollTop + 'px';
+  });
+  root.addEventListener('dragleave', e => { if (!dragId && !root.contains(e.relatedTarget as Node | null)) dropLine.hidden = true; });
+  root.addEventListener('drop', e => {
+    if (!filesIn(e)) return;
+    const imgs = imageFiles(e.dataTransfer); dropLine.hidden = true; if (!imgs.length) return; // .md… : import de notes (app.ts)
+    // Sinon l'import de fichiers de la fenêtre (app.ts) en ferait une note et redessinerait la page sous l'éditeur.
+    e.preventDefault(); e.stopPropagation();
+    const d = fileAt(e);
+    void addImages(imgs, d?.b.id ?? null, d ? (d.after ? Infinity : 0) : Infinity);
   });
   root.addEventListener('drop', e => { if (!dragId) return; e.preventDefault(); const d = dropAt(e), src = byId(dragId); dragId = null; dropLine.hidden = true; if (d && src) moveTo(src, d.b, d.after); });
   root.addEventListener('dragend', () => { dragId = null; dropLine.hidden = true; for (const el of root.querySelectorAll<HTMLElement>('.blk')) { el.draggable = false; el.classList.remove('dragging'); } });

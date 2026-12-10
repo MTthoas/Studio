@@ -13,6 +13,7 @@ import * as registry from '../plugins/registry.ts';
 import { shopTools } from './shopify/tools.ts';
 import { parseTrigger, TRIGGERS, type AppEvent, type Trigger } from '../core/events.ts';
 import { fold } from '../lib/fuzzy.ts';
+import { hideImages, restoreImages } from '../lib/markdown.ts';
 import { errMsg } from '../ui/kit.ts';
 import * as usage from './usage.ts';
 import * as tuning from './tuning.ts';
@@ -120,7 +121,7 @@ export function projectContext(p: Project | null, skip: Iterable<string> = []): 
   if (!p) return { text: '', used: [] };
   const no = new Set(skip), max = tuning.num('ctx.contexts'), parts: string[] = [], used: string[] = []; let total = 0;
   for (const n of contextsOf(p)) {
-    const body = store.getBody(n);
+    const raw = store.getBody(n), body = raw == null ? null : hideImages(raw);
     if (no.has(n.id) || body == null || !shareable(n)) continue;
     const chunk = stripContextTag(stripProjectTags(body)).trim(); if (!chunk) continue;
     const part = `## ${titleOf(n)}\n\n${total + chunk.length > max ? chunk.slice(0, Math.max(0, max - total)) + '\n…(tronqué)' : chunk}`;
@@ -179,7 +180,7 @@ function noteTools(ctx: RunContext, scope: sc.Scope): Tool[] {
       run: i => {
         const words = fold(str(i.requete)).split(/\s+/).filter(Boolean);
         return store.index().live.filter(visible).map(n => {
-          const hay = fold(n.title + '\n' + (store.getBody(n) ?? ''));
+          const hay = fold(n.title + '\n' + hideImages(store.getBody(n) ?? ''));
           const score = words.length ? words.reduce((s, w) => s + (hay.includes(w) ? 1 : 0) + (fold(n.title).includes(w) ? 2 : 0), 0) : n.updated / 1e13;
           return { n, score };
         }).filter(x => x.score > 0).sort((a, b) => b.score - a.score).slice(0, 8)
@@ -187,7 +188,7 @@ function noteTools(ctx: RunContext, scope: sc.Scope): Tool[] {
       } },
     { name: 'lire_note', description: 'Lit le contenu Markdown complet d’une note à partir de son titre exact.',
       schema: { type: 'object', properties: { titre: { type: 'string' } }, required: ['titre'] },
-      run: i => { const n = find(str(i.titre)); if (!n) throw new Error(`Note introuvable, privée ou non sélectionnée par l’utilisateur :${str(i.titre)}`); return { titre: titleOf(n), contenu: (store.getBody(n) ?? '').slice(0, tuning.num('ctx.note')) }; } },
+      run: i => { const n = find(str(i.titre)); if (!n) throw new Error(`Note introuvable, privée ou non sélectionnée par l’utilisateur :${str(i.titre)}`); return { titre: titleOf(n), contenu: hideImages(store.getBody(n) ?? '').slice(0, tuning.num('ctx.note')) }; } },
     { name: 'lister_taches', description: 'Liste les tâches non cochées (- [ ]) de toutes les notes, regroupées par note.',
       schema: { type: 'object', properties: {} },
       run: () => store.openTasks().filter(g => visible(g.note))
@@ -226,7 +227,8 @@ function noteTools(ctx: RunContext, scope: sc.Scope): Tool[] {
       describe: i => `Remplacer le contenu de « ${str(i.titre)} »`, preview: i => str(i.contenu),
       run: async i => {
         const n = find(str(i.titre)); if (!n) throw new Error(`Note introuvable, privée ou non sélectionnée par l’utilisateur :${str(i.titre)}`);
-        const text = str(i.contenu).trim(); if (!text) throw new Error('Contenu vide : la note n’a pas été modifiée.');
+        // Les images collées lui ont été montrées en repères `image-collee-N` (hideImages) : on les remet.
+        const text = restoreImages(str(i.contenu).trim(), store.getBody(n) ?? ''); if (!text) throw new Error('Contenu vide : la note n’a pas été modifiée.');
         // Le projet de la note ne change pas : ses tags #projet/… sont gardés, jamais ceux qu'aurait écrits le modèle.
         const tags = (store.getBody(n) ?? '').match(/(^|\s)#projet\/[\p{L}\d][\p{L}\d_-]*/gu)?.map(t => t.trim()) ?? [];
         const body = tags.length ? `${stripProjectTags(text).trim()}\n\n${[...new Set(tags)].join(' ')}` : text;

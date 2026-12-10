@@ -59,6 +59,25 @@ export function calcHtml(expr: string) {
 
 const safeUrl = (u: string) => /^(https?:|mailto:|#|\/|\.\/)/i.test(u) ? u : null;
 
+// Images collées dans une note : `![légende](data:image/…;base64,…)`, gardées dans le Markdown même
+// (synchronisation, chiffrement, historique et export les suivent). Seules images affichées : rien ne part sur le réseau.
+const PASTED_SRC = 'data:image\\/(?:png|jpeg|gif|webp);base64,[A-Za-z0-9+/=]+';
+const PASTED_RE = new RegExp(`!\\[([^\\]\\n]*)\\]\\((${PASTED_SRC})\\)`, 'g');
+export const isPastedSrc = (u: string): boolean => new RegExp(`^${PASTED_SRC}$`).test(u);
+/** HTML d'une image collée (`src` en data:), ou null pour toute autre adresse. `alt` brut, échappé ici. */
+export const pastedImg = (alt: string, src: string): string | null =>
+  isPastedSrc(src) ? `<img class="note-img" src="${src}" alt="${esc(alt)}" draggable="false">` : null;
+/** Texte d'une note pour une IA, la recherche ou un extrait : chaque image collée devient `![légende](image-collee-N)`. */
+export const hideImages = (md: string): string => {
+  if (!md.includes('data:image/')) return md;
+  let i = 0; return md.replace(PASTED_RE, (_, alt: string) => `![${alt}](image-collee-${++i})`);
+};
+/** Inverse de `hideImages` : remet les images de `from` (corps d'origine) à la place des repères recopiés par une IA. */
+export function restoreImages(md: string, from: string): string {
+  const srcs = [...from.matchAll(PASTED_RE)].map(m => m[2]);
+  return srcs.length ? md.replace(/\]\(image-collee-(\d+)\)/g, (m, k: string) => srcs[+k - 1] ? `](${srcs[+k - 1]})` : m) : md;
+}
+
 /** Rendu d'une ligne de Markdown (gras, liens, tags, minuteurs…) ; `st.timer` numérote les minuteurs d'un bloc à l'autre. */
 export const renderInline = (text: string, st: RenderState): string => inline(text, st);
 /** Rendu d'un fragment de Markdown (paragraphe, tableau, calcul, bloc de code) avec un état partagé : les minuteurs et blocs spéciaux gardent leur numéro d'un fragment à l'autre. */
@@ -69,6 +88,7 @@ function inline(text: string, st: RenderState): string {
   const hold = (html: string) => `\u0000${held.push(html) - 1}\u0000`;
   let s = text.replace(/`([^`\n]+)`/g, (_, c) => hold(/^=\s*\S/.test(c) ? calcHtml(c.replace(/^=\s*/, '')) : `<code>${esc(c)}</code>`));
   s = esc(s);
+  s = s.replace(PASTED_RE, (m, alt: string, url: string) => hold(pastedImg(unesc(alt), url) ?? m));
   // Images distantes : jamais chargées automatiquement (une image peut servir de mouchard
   // ou de canal de fuite) — la politique de sécurité de la page les bloquerait de toute façon.
   s = s.replace(/!\[([^\]]*)\]\(([^)\s]+)\)/g, (m, alt, url) => safeUrl(unesc(url)) ? hold(`<a class="ext-img" href="${url}" target="_blank" rel="noopener noreferrer" title="Image distante non chargée">🖼 ${alt || 'image'}</a>`) : m);
@@ -189,7 +209,7 @@ export function analyze(body: string): Omit<NoteMeta, "body"> {
     for (const m of free.matchAll(TAG_RE)) if (!notTag(m[2])) tags.add(m[2].toLowerCase());
     const t = raw.match(TASK_RE);
     if (t) { const status = statusOf(t[2]); tasks.push({ line, text: t[3].trim(), done: status === 'done', status }); }
-    if (!snippet && l.trim()) snippet = plain(l).slice(0, 160);
+    if (!snippet && l.trim() && !/^!\[[^\]]*\]\([^)\s]*\)$/.test(l.trim())) snippet = plain(l).slice(0, 160);
   });
   return { tags: [...tags], links, tasks, snippet };
 }

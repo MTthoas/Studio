@@ -11,6 +11,7 @@
 // Le clair (sans la consigne, que le Mac a déjà) a la mise en forme de la consigne jointe d'origine : le Mac l'ajoute à la fin.
 import * as store from '../core/store.ts';
 import * as tuning from './tuning.ts';
+import { hideImages } from '../lib/markdown.ts';
 import * as ai from './ai.ts';
 import { b64, random } from '../core/crypto.ts';
 import type { Project } from '../features/projects/model.ts';
@@ -30,7 +31,7 @@ export async function seal(prompt: string, ids: string[], ctxOf: Project | null 
   let total = 0;
   const MAX_NOTE = tuning.num('ctx.attach'), MAX_ALL = tuning.num('ctx.attachAll');
   for (const id of ids) {
-    const n = store.get(id), body = n ? store.getBody(n) : null;
+    const n = store.get(id), raw = n ? store.getBody(n) : null, body = raw == null ? null : hideImages(raw);
     if (!n || body == null || !ai.linkable(n)) { refused.push(titleOf(id)); continue; }
     const chunk = body.length > MAX_NOTE ? body.slice(0, MAX_NOTE) + '\n…(tronquée)' : body;
     if (total + chunk.length > MAX_ALL) { refused.push(titleOf(id)); continue; }
