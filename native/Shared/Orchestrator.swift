@@ -70,7 +70,7 @@ final class Orchestrator {
     }
 
     /// Issue de la publication d'une copie : poussée, rien à pousser (avec la raison), ou tâche arrêtée (erreur, conflits).
-    private enum Outcome { case pushed(String, String), skipped(String), stopped }
+    private enum Outcome { case pushed(String, String, owner: String), skipped(String), stopped }
 
     /// Publie la copie et ses copies sœurs (autres dépôts du projet) qui ont du travail, l'une après l'autre,
     /// sur la même branche. La première qui échoue arrête tout : les suivantes attendent un nouvel essai.
@@ -88,8 +88,9 @@ final class Orchestrator {
             switch one(j, home: dir, wt: c.wt, label: many ? c.repo : "", message: message, branch: branch) {
             case .stopped: return
             case .skipped(let why): last = why
-            case .pushed(let b, let msg):
-                set(j) { $0.pushed.append(["repo": c.repo, "branch": b]); if $0.branch.isEmpty { $0.branch = b; $0.message = msg } }
+            case .pushed(let b, let msg, let owner):
+                // `owner` : branche poussée sur un fork (pas de droits sur origin), la PR part de « owner:branche ».
+                set(j) { $0.pushed.append(owner.isEmpty ? ["repo": c.repo, "branch": b] : ["repo": c.repo, "branch": b, "owner": owner]); if $0.branch.isEmpty { $0.branch = b; $0.message = msg } }
             }
         }
         set(j) {
@@ -184,7 +185,7 @@ final class Orchestrator {
         }
         let b = r["branch"] as? String ?? ""
         note("Branche \(b) poussée, à jour avec \(base).")
-        return .pushed(b, msg)
+        return .pushed(b, msg, owner: r["owner"] as? String ?? "")
     }
 
     private func startAgent(project: String, session: String, prompt: String) -> [String: Any] {

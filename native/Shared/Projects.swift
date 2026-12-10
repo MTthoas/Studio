@@ -141,9 +141,9 @@ final class ProjectFolders {
         mine[repo.lowercased()] = path; all[id] = mine; repoFolders = all
         forgetMemo(id)
     }
-    /// Dépôt GitHub (« propriétaire/nom ») du remote origin d'un dossier.
-    func remote(_ dir: String) -> String? {
-        guard let url = git(["remote", "get-url", "origin"], in: dir)?.trimmingCharacters(in: .whitespacesAndNewlines),
+    /// Dépôt GitHub (« propriétaire/nom ») d'un remote d'un dossier (origin par défaut).
+    func remote(_ dir: String, name: String = "origin") -> String? {
+        guard let url = git(["remote", "get-url", name], in: dir)?.trimmingCharacters(in: .whitespacesAndNewlines),
               let m = url.range(of: #"github\.com[:/]([\w.-]+/[\w.-]+?)(\.git)?$"#, options: .regularExpression) else { return nil }
         return String(url[m]).replacingOccurrences(of: #"^github\.com[:/]"#, with: "", options: .regularExpression).replacingOccurrences(of: ".git", with: "")
     }
@@ -384,7 +384,26 @@ final class ProjectFolders {
     func pushCheck(_ id: String) -> [String: Any] {
         guard let dir = path(id) else { return ["ok": false, "message": "Choisis d'abord le dossier du projet."] }
         let r = gitRun(["push", "--dry-run", "origin", "HEAD"], in: dir, timeout: 60)
-        return r.ok ? ["ok": true, "git": Self.gitPath] : ["ok": false, "git": Self.gitPath, "message": Self.gitError(r.err)]
+        if r.ok { return ["ok": true, "git": Self.gitPath] }
+        // Dépôt d'un autre (droits refusés sur origin) : le push passera par un fork s'il y en a un d'accessible.
+        if Self.deniedPush(Self.gitError(r.err)) {
+            for f in forkRemotes(dir) where gitRun(["push", "--dry-run", f.name, "HEAD"], in: dir, timeout: 60).ok { return ["ok": true, "git": Self.gitPath, "fork": f.repo] }
+        }
+        return ["ok": false, "git": Self.gitPath, "message": Self.gitError(r.err)]
+    }
+
+    /// Push refusé faute de droits (ou d'identifiants) sur le dépôt visé.
+    static func deniedPush(_ why: String) -> Bool {
+        why.lowercased().contains("auth") || why.contains("403") || why.contains("could not read") || why.contains("Permission denied") || why.contains("n'ont pas accès")
+    }
+    /// Remotes GitHub autres qu'origin (forks du contributeur, ex. « fork » → Nairod/Studio), à essayer quand origin refuse le push.
+    func forkRemotes(_ dir: String) -> [(name: String, repo: String)] {
+        let names = (git(["remote"], in: dir) ?? "").split(separator: "\n").map { $0.trimmingCharacters(in: .whitespaces) }
+        let origin = remote(dir)?.lowercased()
+        return names.filter { !$0.isEmpty && $0 != "origin" }.compactMap { n in
+            guard let r = remote(dir, name: n), r.lowercased() != origin else { return nil }
+            return (n, r)
+        }
     }
 
     /// Changements à relire : non commités (par rapport à HEAD) ou ceux de la branche (par rapport à la branche principale).
@@ -913,8 +932,15 @@ final class ProjectFolders {
         let push = gitRun(["push", "-u", "--force-with-lease", "origin", branch], in: wt, timeout: 90)
         guard push.ok else {
             let why = Self.gitError(push.err)
-            let auth = why.lowercased().contains("auth") || why.contains("403") || why.contains("could not read") || why.contains("Permission denied")
-            return ["ok": false, "message": "Le push a échoué" + (why.isEmpty ? "." : " : \(why)") + (auth ? " — dans le Terminal, lance une fois « git push » dans ce dépôt pour enregistrer tes identifiants." : "")]
+            let auth = Self.deniedPush(why)
+            // Pas le droit d'écrire sur origin (dépôt d'un autre) : on pousse sur le fork du contributeur ; la PR part de
+            // « propriétaire:branche » (`owner` dans la réponse).
+            if auth {
+                for f in forkRemotes(wt) where gitRun(["push", "-u", "--force-with-lease", f.name, branch], in: wt, timeout: 90).ok {
+                    return ["ok": true, "branch": branch, "owner": String(f.repo.split(separator: "/").first ?? "")]
+                }
+            }
+            return ["ok": false, "message": "Le push a échoué" + (why.isEmpty ? "." : " : \(why)") + (auth ? " — dans le Terminal, lance une fois « git push » dans ce dépôt pour enregistrer tes identifiants, ou ajoute un remote vers ton fork (git remote add fork …)." : "")]
         }
         return ["ok": true, "branch": branch]
     }

@@ -57,7 +57,7 @@ export interface Worktree {
 }
 interface Sister { repo: string; branch: string; head?: string; changes: number; ahead: number; pushed: boolean; upToDate?: boolean; merged?: boolean; conflicts?: string[] }
 /** Tâche de l'orchestrateur (Orchestrator.swift) : publication ou mise à jour d'une copie. */
-interface Job { job: string; kind: 'publish' | 'sync'; worktree: string; status: 'running' | 'done' | 'error' | 'blocked'; step: string; log: string[]; conflicts: string[]; branch: string; message: string; /** Une branche par dépôt modifié (absent avec une app Mac ancienne). */ pushed?: { repo: string; branch: string }[] }
+interface Job { job: string; kind: 'publish' | 'sync'; worktree: string; status: 'running' | 'done' | 'error' | 'blocked'; step: string; log: string[]; conflicts: string[]; branch: string; message: string; /** Une branche par dépôt modifié (absent avec une app Mac ancienne). */ pushed?: { repo: string; branch: string; owner?: string }[] }
 /** La copie a du travail à publier (changements en cours, ou commits ni poussés ni fusionnés). */
 const hasWork = (c: Pick<Worktree, 'changes' | 'ahead' | 'merged' | 'upToDate'>) => c.changes > 0 || (c.ahead > 0 && !c.merged && !c.upToDate);
 
@@ -1307,7 +1307,7 @@ export function branchName(subject: string): string {
 
 /** Page GitHub de création de la PR, déjà remplie (marche avec n'importe quel jeton, ou sans). */
 const compareURL = (repo: string, base: string, branch: string, title: string, body: string) =>
-  `https://github.com/${repo}/compare/${encodeURIComponent(base)}...${encodeURIComponent(branch)}?quick_pull=1&title=${encodeURIComponent(title)}&body=${encodeURIComponent(body.slice(0, 3500))}`;
+  `https://github.com/${repo}/compare/${encodeURIComponent(base)}...${encodeURIComponent(branch).replace('%3A', ':')}?quick_pull=1&title=${encodeURIComponent(title)}&body=${encodeURIComponent(body.slice(0, 3500))}`;
 /** Corps final d'une PR : la description (en anglais), les PR sœurs, la signature. */
 const prBody = (desc: string, related = '') => `${desc.trim()}${related ? `\n\n**Related:** ${related}` : ''}\n\n---\n🤖 Generated with [Claude Code](https://claude.com/claude-code) from Studio`;
 /** Description de PR toujours en anglais, sur tout le travail de la branche (déjà commité + en cours, toutes les demandes),
@@ -1421,7 +1421,7 @@ export async function publishRun(p: Project, wt: string, prep: PubPrep, ask: Pub
   if (j.status === 'blocked') return { kind: 'blocked', conflicts: j.conflicts, log };
   if (j.status !== 'done') return { kind: 'error', message: j.step || 'La publication a échoué.', log };
   // Une branche par dépôt modifié (copies sœurs) ; une app Mac ancienne ne donne que celle du dépôt des agents.
-  const pushed = (j.pushed?.length ? j.pushed : j.branch ? [{ repo: '', branch: j.branch }] : []).map(x => ({ repo: x.repo || repo || '', branch: x.branch }));
+  const pushed = (j.pushed?.length ? j.pushed : j.branch ? [{ repo: '', branch: j.branch }] : []).map(x => ({ repo: x.repo || repo || '', branch: x.branch, owner: x.owner ?? '' }));
   // Rien n'a été poussé : le travail était déjà fusionné dans la branche principale.
   if (!pushed.length) return { kind: 'none', step: j.step, log };
   const names = pushed.map(x => x.repo).filter(r => r && ask.wantPR(r));
@@ -1432,14 +1432,16 @@ export async function publishRun(p: Project, wt: string, prep: PubPrep, ask: Pub
   const linked = (me: string) => names.length > 1 ? names.filter(n => n !== me).map(n => `${n}@${pushed.find(x => x.repo === n)?.branch ?? ''}`).join(', ') : '';
   const opened: { repo: string; number: number; url: string; updated: boolean }[] = [], failed: { repo: string; branch: string; url: string; text: string }[] = [];
   let perm = !canPR;
-  for (const { repo: r, branch } of pushed) {
+  for (const { repo: r, branch, owner } of pushed) {
     if (!r || !names.includes(r)) continue;
     let base = 'main';
+    // Branche poussée sur le fork du contributeur (pas de droits sur r) : la PR part de « owner:branche ».
+    const head = owner ? `${owner}:${branch}` : branch;
     const bodyFor = prBody(desc, linked(r));
     try {
       if (!canPR) throw new Error('GitHub n’est pas connecté dans Studio');
       base = (await github.project(r)).info.default_branch;
-      const pr = await github.createPull(r, { head: branch, base, title: ask.title, body: bodyFor });
+      const pr = await github.createPull(r, { head, base, title: ask.title, body: bodyFor });
       opened.push({ repo: r, number: pr.number, url: pr.html_url, updated: false });
     } catch (e) {
       const why = errMsg(e).replace(/\.$/, ''), status = e instanceof github.GitHubError ? e.status : 0;
@@ -1455,7 +1457,7 @@ export async function publishRun(p: Project, wt: string, prep: PubPrep, ask: Pub
       const text = status === 404 ? `Le dépôt ${r} existe (la branche vient d’y être poussée), mais ton jeton GitHub n’y a pas accès : un jeton à accès précis ne voit que les dépôts choisis à sa création. Ajoute ${r} dans « Repository access » du jeton sur GitHub (avec « Pull requests : lecture et écriture »), ou remplace-le dans Réglages → GitHub.`
         : status === 403 ? `Ton jeton GitHub voit ${r} mais n’a pas le droit d’y ouvrir une pull request (permission « Pull requests : lecture et écriture »).`
         : `La pull request de ${r} n’a pas pu être ouverte d’ici : ${why}.`;
-      failed.push({ repo: r, branch, url: compareURL(r, base, branch, ask.title, bodyFor), text });
+      failed.push({ repo: r, branch, url: compareURL(r, base, head, ask.title, bodyFor), text });
     }
   }
   trees0();
