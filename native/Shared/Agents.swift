@@ -822,7 +822,7 @@ final class Agents {
 
     private func withOk(_ r: Run) -> [String: Any] { lock.lock(); defer { lock.unlock() }; var s = summary(r); s["ok"] = true; return s }
 
-    private static let artifactRe = try! NSRegularExpression(pattern: "https://claude\\.ai/code/artifact/[A-Za-z0-9-]+")
+    static let artifactRe = try! NSRegularExpression(pattern: "https://claude\\.ai/code/artifact/[A-Za-z0-9-]+")
     /// Relève les adresses de pages publiées (`https://claude.ai/code/artifact/<id>`), sans doublon (ancre `#vue` retirée).
     /// Appelée verrou pris (comme tout `ingest`).
     private static func addArtifacts(_ run: Run, in text: String) {
@@ -956,22 +956,22 @@ struct AgentTeam {
     var hasTester: Bool { members.contains { $0.name == Self.testerName } }
 
     /// Valeur de --agents ; nil sans spécialiste. Un spécialiste « lecture seule » ne reçoit que les outils de lecture
-    /// de l'agent ; les autres héritent de ses outils, Bash excepté : seul le testeur le garde (`disallowedTools` retire Bash
-    /// aux autres, MCP du navigateur compris dans l'héritage). Sans consigne propre, son rôle en tient lieu.
+    /// de l'agent ; les autres héritent de tous ses outils, Bash et MCP du navigateur compris (demande du 11 déc. 2026 :
+    /// sans terminal, un designer ne pouvait ni builder ni capturer). `tester` faux (l'agent n'a pas de Bash à transmettre) :
+    /// le testeur est retiré, l'agent ne délègue pas à un membre qui ne pourrait rien lancer. Sans consigne propre, son rôle en tient lieu.
     func json(tools: [String], tester: Bool = true) -> String? {
-        if members.isEmpty { return nil }
         var o: [String: Any] = [:]
-        for m in members {
+        for m in shown(tester) {
             let isTester = m.name == Self.testerName
             // Consigne d'un sous-agent : son rôle, la ligne du tableau, la ligne testeur ou non-testeur ; jamais les blocs de l'agent principal.
             var d: [String: Any] = ["description": m.description, "prompt": (m.prompt.isEmpty ? m.description : m.prompt) + Self.craftLine + Self.boardLine + (isTester ? Self.testerLine : Self.otherLine)]
             if !m.model.isEmpty { d["model"] = m.model }
             // Jamais l'outil Artifact (~16 000 tokens par appel) : seul l'agent principal publie des pages.
             if m.readOnly { d["tools"] = tools.filter { Self.readTools.contains($0) } }
-            else { d["disallowedTools"] = (isTester ? [] : ["Bash"]) + ["Artifact"] }
+            else { d["disallowedTools"] = ["Artifact"] }
             o[m.name] = d
         }
-        guard let data = try? JSONSerialization.data(withJSONObject: o, options: [.sortedKeys]) else { return nil }
+        guard !o.isEmpty, let data = try? JSONSerialization.data(withJSONObject: o, options: [.sortedKeys]) else { return nil }
         return String(data: data, encoding: .utf8)
     }
 
@@ -982,10 +982,11 @@ struct AgentTeam {
     static let boardLine = "\nRends un résultat bref : faits et chemins, pas de code recopié. Si l'agent principal t'indique un tableau d'équipe, "
         + "lis-le d'abord, ne modifie que les fichiers qu'il te réserve, note dans ton fichier (« - [HH:MM] → destinataire : texte ») "
         + "ce que les autres doivent savoir, et relis-le avant de rendre."
-    /// Le testeur signale, il ne corrige pas ; les autres ne lancent ni tests ni build.
+    /// Le testeur signale, il ne corrige pas ; les autres vérifient leur part (typage, build, capture), la passe finale revient au testeur.
     static let testerLine = "\nTu es le seul à lancer tests et build, avec le brief du principal. Tu ne corriges rien et ne modifies aucun fichier source : tu signales. "
         + "Rends OK ou KO ; par échec, fichier:ligne et 3 lignes d'erreur, 20 lignes au plus. Ceci prime sur ton rôle ci-dessus."
-    static let otherLine = "\nNe lance ni tests ni build : note dans le tableau ce qui est à tester."
+    static let otherLine = "\nSi tu as un terminal, vérifie ta part avant de rendre (typage, build ciblé, capture d'écran pour une interface) ; "
+        + "la suite de tests complète revient au testeur s'il y en a un : note dans le tableau ce qui est à tester."
 
     /// Les sous-agents sont attendus par l'agent (pas de tâche de fond : `claude -p` resterait ouvert après son
     /// compte rendu), ne délèguent pas à leur tour, et `max` au plus tournent ensemble.
@@ -995,16 +996,19 @@ struct AgentTeam {
         return e
     }
 
+    /// Membres passés à --agents : le testeur seulement s'il a un terminal (voir `json`).
+    private func shown(_ tester: Bool) -> [Member] { members.filter { tester || $0.name != Self.testerName } }
+
     func prompt(edit: Bool, tester: Bool = false) -> String {
         "Tu peux déléguer à des sous-agents (outil Agent), \(max) au plus à la fois : exploration large, recherches indépendantes, parties sans fichier commun, relecture. "
         + "Seul pour une tâche courte ou d'un seul tenant. Un sous-agent ne voit pas cette conversation : donne-lui but, ce que tu sais déjà et as écarté, fichiers, critère de fini et forme du retour (bref : faits et chemins, sans code recopié). "
         + (edit ? "Il travaille dans ta copie : jamais deux sur le même fichier. " : "")
-        + (tester ? "Seul le testeur a Bash et lance tests et build. " : "")
+        + (tester ? "Chaque sous-agent qui modifie vérifie sa part ; le testeur lance la suite de tests et le build complets. " : "")
         + "Ne te fie pas à un retour sans l'avoir vérifié (ouvre les fichiers cités, relis le diff) ; "
         + (members.contains { $0.name == "relecteur" } ? "un changement non trivial passe par le relecteur avant ton compte rendu, et tu corriges ce qu'il trouve ; " : "")
         + "ton compte rendu dit qui a fait quoi."
-        + (members.isEmpty ? "" : " Spécialistes de l'utilisateur, à préférer quand leur rôle correspond : "
-            + members.map { "\($0.name) (\($0.description))" }.joined(separator: " ; ") + ".")
+        + (shown(tester).isEmpty ? "" : " Spécialistes de l'utilisateur, à préférer quand leur rôle correspond : "
+            + shown(tester).map { "\($0.name) (\($0.description))" }.joined(separator: " ; ") + ".")
     }
 }
 
@@ -1310,13 +1314,13 @@ enum AgentBoard {
                 """
             if tester {
                 s += """
-                    3. À leur retour, relis le tableau et réconcilie les contrats. Quand tout est rendu, un seul passage du testeur (seul à avoir Bash) \
+                    3. À leur retour, relis le tableau et réconcilie les contrats. Quand tout est rendu, un seul passage du testeur \
                     avec un brief court de ta main : but en une phrase, fichiers (git diff --name-only), commandes, fiche de contexte à lire, format de \
                     rendu (OK/KO ; par échec fichier:ligne + 3 lignes d'erreur ; 20 lignes au plus). Il signale sans corriger : corrige toi-même, puis \
-                    relance-le au plus une fois. Ne lance pas les tests toi-même.
+                    relance-le au plus une fois. Ne lance pas la suite de tests toi-même. Encore KO ou un sous-agent pas rendu : finis sur « Inachevé : … », pas sur « Commit: ».
                     """
             } else {
-                s += "3. À leur retour, relis le tableau, réconcilie les contrats, puis teste et relis l'ensemble toi-même."
+                s += "3. À leur retour, relis le tableau, réconcilie les contrats, puis teste et relis l'ensemble toi-même. Un sous-agent pas rendu ou un test KO : finis sur « Inachevé : … », pas sur « Commit: »."
             }
             s += "\nRéponds dans \(me) à qui t'y écrit. Ton compte rendu dit qui a fait quoi et ce qui reste à vérifier."
         }
@@ -1441,7 +1445,9 @@ enum AgentTuning {
             Si tu as modifié des fichiers du dépôt (installer ou lancer des commandes ne compte pas : alors, pas de ligne « Commit: »), la dernière ligne \
             de ton compte rendu, seule, est « Commit: type(portée): résumé » (Conventional Commits : feat, fix, refactor, docs, test, chore, perf, style, \
             build, ci ; à l'impératif, 72 caractères au plus, sans point final, en anglais sauf si le dépôt est rédigé dans une autre langue) ; elle \
-            décrit tous les changements de la copie, jamais la demande.
+            décrit tous les changements de la copie, jamais la demande. Cette ligne dit à Studio que la copie est prête à publier : ne l'écris \
+            que si tout est fini et vérifié (chaque partie de la demande faite, sous-agents rendus, typage, build et tests passés) ; sinon, la \
+            dernière ligne, seule, est « Inachevé : ce qui manque », et Studio ne proposera pas de pull request.
             """,
         "read": "Tu es en lecture seule : analyse et propose, sans modifier de fichier.",
         // Mémoire du dépôt : chaque agent repart de zéro et passait ses premiers tours à retrouver où sont les choses.

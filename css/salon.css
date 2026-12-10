@@ -1098,3 +1098,29 @@ button.sl-auto:active { scale: var(--mo-press); }
   .sl-add { min-height: 44px; }
   .sl-row { min-height: 48px; }
 }
+
+/* ---- Onglet « Pages » de la colonne de droite (artifacts.ts, préfixe af-) : pages publiées sur claude.ai par l'outil Artifact.
+   Pas d'aperçu (claude.ai refuse d'être affiché en cadre) : une carte par page, « Ouvrir » (lien) et « Copier le lien ». ---- */
+.sl-art { container: af / inline-size; flex: 1; min-height: 0; overflow: hidden auto; padding: 12px 14px 16px; display: flex; flex-direction: column; gap: 10px; animation: sl-fade var(--mo-d4) var(--mo-out); }
+.sl-art[hidden] { display: none; }
+.af-top h4 { margin: 0 0 2px; }
+.af-top p { margin: 0; font-size: var(--t-1); line-height: 1.4; color: var(--text-3); }
+.af-note { margin: 0; font-size: var(--t-1); color: var(--text-2); }
+.af-err { color: var(--danger); }
+.af-list { display: flex; flex-direction: column; gap: 8px; margin: 0; padding: 0; list-style: none; }
+.sl-card.af-card { flex-direction: column; align-items: stretch; gap: 6px; padding: 10px 12px; transition: border-color var(--mo-d2); }
+.sl-card.af-card:hover, .sl-card.af-card:focus-within { border-color: var(--text-3); }
+.af-head { display: flex; align-items: baseline; gap: 8px; min-width: 0; }
+.af-t { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-weight: 600; color: var(--text); }
+.af-anon { font-weight: 500; color: var(--text-2); }
+.af-head code, .af-meta code { font: 500 11px var(--mono); color: inherit; background: none; padding: 0; }
+.af-meta { flex: none; font-size: var(--t-1); color: var(--text-3); white-space: nowrap; font-variant-numeric: tabular-nums; }
+.af-q { margin: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: var(--t-1); color: var(--text-2); }
+.af-ql { color: var(--text-3); }
+.af-a { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 2px; }
+.af-a .btn { position: relative; height: 28px; text-decoration: none; }
+.af-copy.ok { color: var(--c-green); }
+.af-sr { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
+/* Colonne étroite : l'heure passe sous le titre, les deux boutons prennent la largeur. */
+@container af (max-width: 340px) { .af-head { flex-direction: column; gap: 2px; } .af-a .btn { flex: 1 1 auto; } }
+@media (prefers-reduced-motion: reduce) { .sl-art, .sl-card.af-card { animation: none; transition: none; } }

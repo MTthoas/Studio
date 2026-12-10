@@ -26,7 +26,7 @@ function parts(text: string): number {
 }
 
 /** Spécialistes utiles pour cette consigne, dans l'ordre où ils interviennent. `mode` : 'edit' (Modifier) ou 'read' (Analyser).
- *  `commands` : les commandes sont permises ; en mode Modifier, une équipe a alors toujours un testeur (seul à avoir Bash). */
+ *  `commands` : les commandes sont permises ; en mode Modifier, une équipe a alors toujours un testeur (suite de tests et build complets). */
 export function pick(prompt: string, mode: string, commands = true): Role[] {
   const text = prompt.trim();
   const edit = mode !== 'read', ui = edit && uiTask(text) === 2;

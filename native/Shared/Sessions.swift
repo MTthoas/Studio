@@ -60,6 +60,9 @@ final class ClaudeSessions {
         var actions: [Action] = []
         var quota: [String: Any]?
         var cwd = ""
+        /// Pages publiées par l'outil Artifact (claude.ai/code/artifact/…), dans l'ordre : url, heure, titre donné à l'outil, demande.
+        var artifacts: [[String: String]] = []
+        var artifactTitle = ""
         /// Journal : toutes les demandes de la personne (pas celles des sous-agents), sans la limite du fil affiché.
         var log: [Action] = []
         /// Par jour local (AAAA-MM-JJ) : tokens écrits (graphique du projet, Journal) et fichiers modifiés (Journal).
@@ -95,6 +98,12 @@ final class ClaudeSessions {
     }
 
     private func clip(_ s: String, _ n: Int) -> String { s.count > n ? String(s.prefix(n)) + "…" : s }
+    /// Comme `clip`, mais garde la dernière ligne : c'est là que l'agent écrit « Commit: » ou « Inachevé : » (lus par le Salon).
+    private func clipKeepingLast(_ s: String, _ n: Int) -> String {
+        guard s.count > n else { return s }
+        let last = String((s.split(separator: "\n").last ?? "").prefix(400))
+        return String(s.prefix(max(0, n - last.count - 2))) + "…\n" + last
+    }
 
     private func ingest(_ e: [String: Any], into st: State) {
         let ts = e["timestamp"] as? String ?? ""
@@ -150,10 +159,11 @@ final class ClaudeSessions {
                 if best[1] > old[1], let d = Self.localDay(ts) { st.dayTokens[d, default: 0] += best[1] - old[1] }
             }
             for b in m["content"] as? [[String: Any]] ?? [] {
-                if b["type"] as? String == "text", let t = b["text"] as? String, !t.isEmpty { st.lastText = clip(t, 4000); push(st, Action(at: ts, kind: "text", text: clip(t, 16000))) }
+                if b["type"] as? String == "text", let t = b["text"] as? String, !t.isEmpty { st.lastText = clip(t, 4000); push(st, Action(at: ts, kind: "text", text: clipKeepingLast(t, 16000))) }
                 if b["type"] as? String == "tool_use", let name = b["name"] as? String {
                     st.tools[name, default: 0] += 1
                     let input = b["input"] as? [String: Any] ?? [:]
+                    if name == "Artifact", let t = (input["title"] ?? input["name"]) as? String { st.artifactTitle = clip(t, 120) }
                     let path = input["file_path"] as? String ?? input["path"] as? String ?? ""
                     if ["Edit", "Write", "MultiEdit", "NotebookEdit"].contains(name), !path.isEmpty {
                         st.files.removeAll { $0 == path }; st.files.insert(path, at: 0); if st.files.count > 40 { st.files.removeLast() }
@@ -252,11 +262,37 @@ final class ClaudeSessions {
         guard let lastNL = data.lastIndex(of: 0x0A) else { states[url.path] = st; return st } // ligne incomplète : on attend
         let chunk = data[data.startIndex...lastNL]
         for line in chunk.split(separator: 0x0A) {
-            if let e = try? JSONSerialization.jsonObject(with: Data(line)) as? [String: Any] { ingest(e, into: st) }
+            guard let e = try? JSONSerialization.jsonObject(with: Data(line)) as? [String: Any] else { continue }
+            ingest(e, into: st)
+            // Pages d'artifact : relevées dans la ligne brute (résultat d'outil, texte de l'agent), comme `Agents.addArtifacts`
+            // pour un tour en cours, mais depuis le journal : elles survivent au redémarrage de Studio.
+            if line.count < 400_000, let raw = String(data: Data(line), encoding: .utf8), raw.contains("claude.ai/code/artifact/"), !said(e) { artifactsIn(raw, e, into: st) }
         }
         st.offset += UInt64(chunk.count)
         states[url.path] = st
         return st
+    }
+
+    /// Ligne écrite par l'utilisateur (consigne, résumé de compactage) : une adresse qu'il y colle n'est pas une page publiée.
+    private func said(_ e: [String: Any]) -> Bool {
+        guard e["type"] as? String == "user" else { return false }
+        return (e["message"] as? [String: Any])?["content"] is String || (e["isCompactSummary"] as? Bool) == true
+    }
+
+    private func artifactsIn(_ raw: String, _ e: [String: Any], into st: State) {
+        let ts = e["timestamp"] as? String ?? ""
+        for m in Agents.artifactRe.matches(in: raw, range: NSRange(raw.startIndex..., in: raw)) {
+            guard let r = Range(m.range, in: raw) else { continue }
+            let url = String(raw[r])
+            // Page republiée : on garde l'entrée, en lui donnant le titre qu'elle n'avait pas ; ce titre ne doit pas glisser sur la suivante.
+            if let i = st.artifacts.firstIndex(where: { $0["url"] == url }) {
+                if st.artifacts[i]["title"]?.isEmpty != false, !st.artifactTitle.isEmpty { st.artifacts[i]["title"] = st.artifactTitle }
+                st.artifactTitle = ""; continue
+            }
+            if st.artifacts.count >= 40 { st.artifacts.removeFirst() }
+            st.artifacts.append(["url": url, "at": ts, "title": st.artifactTitle, "prompt": clip(st.lastPrompt, 160)])
+            st.artifactTitle = ""
+        }
     }
 
     /// Dernière lecture de chaque état, et dernier passage du ménage.
@@ -315,6 +351,7 @@ final class ClaudeSessions {
             var r = self.summary(f, st)
             r["ok"] = true
             r["actions"] = st.actions.suffix(300).map { $0.json }
+            r["artifacts"] = st.artifacts
             r["subagents"] = self.subagents(folder, session)
             done(r)
         }

@@ -21,9 +21,10 @@ Consignes et lancement : agents.md. Interface (Salon, grille) : salon.md. Comman
 
 ## Testeur et orchestration (demande du 30 nov. 2026)
 - **Testeur dédié qui signale sans corriger** (demande du 30 nov. 2026) : `AgentTeam.testerName = "testeur"` ; `testerLine` (`Agents.swift`) = « ne corrige rien, OK/KO, 20 lignes au plus », prime sur le rôle du preset. `Agents.start` : testeur effectif si `hasTester` et (`tests` ou bulle).
-- **Non-testeurs sans Bash** (demande du 30 nov. 2026) : `AgentTeam.json` met `disallowedTools: ["Bash"]` à tout membre sauf le testeur (designer compris) ; `otherLine` : « ne lance ni tests ni build ». À vérifier en réel : `--agents` honore `disallowedTools`.
+- **Tous les sous-agents ont Bash** (demande du 11 déc. 2026, annule celle du 30 nov.) : `AgentTeam.json` n'interdit plus que `Artifact` ; `otherLine` : vérifier sa part (typage, build ciblé, capture), suite complète au testeur. Sans shell, `shown(tester)` retire le testeur de `--agents` et de la consigne.
 - `autoteam.pick(prompt, mode, commands)` ajoute `testeur` en dernier d'office en mode Modifier si `commands` ; `subagents.body(pid, texte, mode, commands)`, 4e argument = `body.tests` (`sessions.ts` ; `workspace.ts` ne le passe pas : défaut vrai).
 - Sans Bash (case « Commandes » décochée, pas de bulle) : pas de testeur, `AgentBoard.prompt` dit « teste toi-même » ; la consigne `tests` d'`AgentTuning` n'est ajoutée que si `!tester`.
 - **Orchestration** (`AgentBoard.prompt`) : 1 petite demande seul, sinon plan et contrats dans `principal.md` ; 2 lancer ensemble les indépendants ; 3 avec testeur : réconcilier, un seul passage du testeur sur un brief court (but, `git diff --name-only`, commandes, format) ; corriger soi-même.
 - Brief du testeur (étape 3) : ne pas lancer les tests soi-même. Ancienne étape 3 (tester et relire soi-même) = seulement sans testeur.
 - Explorateur sur Sonnet (choix du 6 déc. 2026, Haiku jugé trop juste) : `PRESETS` et ajout d'office dans `body()` (`subagents.ts`, niveau `standard` du routage). Un explorateur déjà enregistré dans un projet garde son modèle.
+- **« Commit: » = prêt à publier** : consigne `edit` (`AgentTuning`) et étape 3 d'`AgentBoard` : sans tout fini et vérifié, dernière ligne « Inachevé : ce qui manque ». Le Salon (`unfinished`, salon.ts) refuse alors la carte « prêt à publier ».

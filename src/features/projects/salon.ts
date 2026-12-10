@@ -23,6 +23,8 @@ import * as usage from '../../integrations/usage.ts';
 import { syncFeed, short, FEED_MAX, nameOf, live, working, copyStage, copyAct, answerHTML, modelName, modelOptions, loadLocalModels, EFFORTS, cleanUp, sideMenu, machineOptions, keepMachine, forceQueued } from './sessions.ts';
 import * as infra from './infra.ts';
 import * as monitor from './monitor.ts';
+import * as artifacts from './artifacts.ts';
+import type { Artifact } from './artifacts.ts';
 import * as pub from './pubcard.ts';
 import * as archived from './archive.ts';
 import { fold } from '../../lib/fuzzy.ts';
@@ -104,7 +106,7 @@ function setAlias(base: string, name: string): void {
 
 // ---------- État (rattaché à un projet : remis à zéro quand on en monte un autre) ----------
 interface Tok { input: number; output: number; cacheRead: number; cacheWrite: number }
-interface Detail { actions: Action[]; tokens?: Tok; subagents?: SubAgent[]; live?: boolean; worktree?: string; models?: string[]; files?: string[]; lines?: { add: number; del: number }; message?: string }
+interface Detail { actions: Action[]; tokens?: Tok; subagents?: SubAgent[]; live?: boolean; worktree?: string; models?: string[]; files?: string[]; lines?: { add: number; del: number }; message?: string; /** Pages publiées par l'outil Artifact (absent avec une app Mac ancienne). */ artifacts?: Artifact[] }
 interface Thread { id: string; pid: string; s: Session; group: 'work' | 'mine' | 'recent'; act: number }
 interface Who extends Persona { id: string; base: string; model?: string; me?: boolean; look?: string }
 const TICK = 2500, TICK_WORK = 1200, SEEN = 'studio.salon.seen', MORE = 8, TEAM_OFF = 'studio.salon.teamOff';
@@ -214,8 +216,11 @@ let openTech: (session: string) => void = () => undefined, openNote: (id: string
  *  garde toute la largeur. L'onglet est gardé d'un fil à l'autre et d'une ouverture à l'autre (`COL_TAB`) ; `wide` agrandit la
  *  colonne par-dessus la discussion (clic sur un fichier, bouton de la barre ; Échap referme). */
 // Le bureau (scène des chats) n'est plus un onglet : il ouvre l'onglet Team (un ancien choix « office » y retombe).
-type ColTab = 'team' | 'code' | 'look' | 'mon';
-const asTab = (v: string | null | undefined): ColTab => v === 'code' || v === 'look' || v === 'mon' ? v : 'team';
+// « Pages » (`art`) : pages publiées sur claude.ai par l'outil Artifact (artifacts.ts), onglet montré seulement si le fil en a.
+type ColTab = 'team' | 'code' | 'look' | 'mon' | 'art';
+const asTab = (v: string | null | undefined): ColTab => v === 'code' || v === 'look' || v === 'mon' || v === 'art' ? v : 'team';
+/** Pages du fil : celles lues dans son transcript, plus celles des tours lancés depuis Studio (fusion par adresse, récentes d'abord). */
+const pagesOf = (t: Thread, d: Detail | undefined): Artifact[] => artifacts.merge(d?.artifacts, stOf(t).runs.filter(r => r.session === t.id || `run:${r.run}` === t.id));
 const COL_TAB = 'studio.salon.colTab';
 let colTab: ColTab = ((): ColTab => { try { return asTab(localStorage.getItem(COL_TAB)); } catch { return 'team'; } })();
 const keepTab = (): void => { try { localStorage.setItem(COL_TAB, colTab); } catch { /* stockage bloqué */ } };
@@ -753,6 +758,8 @@ function resultHTML(t: Thread, d: Detail, ask: boolean, agent: string): string {
   const a = esc(w.name);
   const all = d.files ?? t.s.files, fl = all.length ? `<details class="sl-files"><summary>${icon('chevron')}<span>Fichiers</span></summary><div>${all.slice(0, 14).map(f => `<code title="${esc(f)}">${esc(shortPath(f))}</code>`).join('')}${all.length > 14 ? `<small>+${all.length - 14}</small>` : ''}</div></details>` : '';
   if (st === 'review' && (ask || waits(t))) return ''; // l'agent attend une réponse : rien à publier tant qu'il n'a pas fini
+  const left = st === 'review' ? unfinished(t) : '';
+  if (left) return `<div class="sl-card res"><span class="sl-pill" style="--c:var(--c-orange)">pas fini</span><div class="sl-card-t"><b>${esc(title)}</b><small><span>${esc(left)}</span>${meta ? ` · ${meta}` : ''}</small>${fl}</div><div class="sl-card-a">${termBtn(a)}<button class="btn" data-sl="review" data-wt="${a}">Relire</button><button class="btn btn-ghost" data-sl="publish" data-wt="${a}" title="Le travail n’a pas l’air fini : relis-le avant de publier">${icon('upload')}Publier quand même</button></div></div>`;
   if (st === 'review') return `<div class="sl-card res"><span class="sl-pill" style="--c:var(--c-green)">prêt à publier</span><div class="sl-card-t"><b>${esc(title)}</b>${meta ? `<small>${meta}</small>` : ''}${fl}</div><div class="sl-card-a">${termBtn(a)}<button class="btn" data-sl="review" data-wt="${a}">Relire</button><button class="btn btn-primary" data-sl="publish" data-wt="${a}">${icon('upload')}Publier la PR</button></div></div>`;
   // Étape « PR » héritée de la dernière branche livrée (la copie est repartie sur une autre, sans commit) : rien à montrer.
   if (st === 'pr' && !w.pushed && !(w.sisters ?? []).some(x => x.pushed && !x.merged)) return '';
@@ -950,7 +957,35 @@ function laneOf(t: Thread): Lane {
   if (t.group === 'work') return 'work';
   if (t.group === 'recent') return 'done';
   const w = t.s.worktree ? stOf(t).trees.find(x => x.name === t.s.worktree) : undefined;
-  return w && copyStage(w) === 'review' && !waits(t) ? 'ready' : 'ask';
+  return w && copyStage(w) === 'review' && !waits(t) && !unfinished(t) ? 'ready' : 'ask';
+}
+/** Pourquoi le travail d'un fil n'est pas fini, ou '' : son dernier tour s'est arrêté (erreur, arrêt, quota), ou le compte rendu
+ *  finit sur « Inachevé : … » ou sans la ligne « Commit: » que l'agent n'écrit que si tout est fait et vérifié (consigne `edit`,
+ *  Agents.swift). Tant que c'est le cas, pas de carte « prêt à publier » : seulement « Publier quand même ». Codex n'a pas cette consigne. */
+const EDITS = /^tool:(Edit|Write|MultiEdit|NotebookEdit)$/;
+function unfinished(t: Thread): string {
+  const st = stOf(t), r = st.runs.filter(x => x.session === t.id || `run:${x.run}` === t.id).sort((a, b) => b.started.localeCompare(a.started))[0];
+  if (r?.status === 'error') return 'arrêté sur une erreur';
+  if (r?.status === 'stopped') return 'arrêté avant la fin';
+  const d = st.detail.get(t.id);
+  if (!d || isCodex(t)) return '';
+  // Le dernier marqueur du fil tranche : un tour suivant sans modification (« merci ») n'écrit ni l'un ni l'autre.
+  let edited = false;
+  for (let i = d.actions.length - 1; i >= 0; i--) {
+    const a = d.actions[i];
+    if (a.kind === 'prompt') continue;
+    if (a.kind.startsWith('tool:')) { edited ||= EDITS.test(a.kind); continue; }
+    const ls = a.text.split('\n');
+    for (let j = ls.length - 1; j >= 0; j--) {
+      const x = ls[j].replace(/^[\s>*_`-]+/, '').replace(/[*_`]/g, '').trim();
+      if (/^commit\s*:/i.test(x)) return '';
+      const left = x.match(/^inachev[ée]\s*:\s*(.+)$/i)?.[1]?.trim();
+      if (left) return `inachevé : ${left.length > 90 ? left.slice(0, 89).trimEnd() + '…' : left}`;
+    }
+  }
+  // Aucun marqueur : suspect seulement si l'agent a modifié des fichiers dans ce qu'on voit du fil (un fil d'avant la consigne,
+  // ou une réponse sans modification, reste publiable).
+  return edited ? 'compte rendu sans ligne « Commit: »' : '';
 }
 /** La dernière réponse de l'agent pose une question : le fil attend l'utilisateur, même si sa copie a déjà des changements. */
 function waits(t: Thread): boolean {
@@ -963,8 +998,8 @@ function subLine(t: Thread, lane: Lane): string {
   if (lane === 'work') { const last = [...(d?.actions ?? [])].reverse().find(a => a.kind.startsWith('tool:') && doing(a.kind, a.text)); return last ? doing(last.kind, last.text) : 'au travail'; }
   if (lane === 'ready') return 'prêt à publier';
   if (lane !== 'ask') return '';
-  if (stOf(t).runs.some(r => (r.session === t.id || `run:${r.run}` === t.id) && r.status === 'error')) return 'arrêté sur une erreur';
-  return waits(t) ? 'attend ta réponse' : 'nouveau message';
+  if (waits(t)) return 'attend ta réponse';
+  return unfinished(t) || 'nouveau message';
 }
 function listHTML(th: Thread[], id: string): string {
   if (!th.length && !(scope ? S.loaded : projs().some(x => stFor(x.id).loaded))) return '<p class="sl-empty-s"><span class="spin"></span>Lecture des fils…</p>';
@@ -1248,13 +1283,13 @@ const skelHTML = (k: 'team' | 'tech'): string => k === 'team'
 /** Onglet Team de la colonne de droite, sous la scène du bureau : membres puis journal (Code et Aperçu sont peints par design.ts, dans [data-sl-design]). */
 const colHTML = (team: string, journal = ''): string => `<section class="sl-team" aria-label="Équipe">${team}</section>${journal ? `<section class="sl-ojr" aria-label="Journal de l’équipe">${journal}</section>` : ''}`;
 /** Onglets de la colonne de droite, avec l'équipe en pastilles (on garde « qui travaille » sous les yeux depuis Code ou Aperçu). */
-function tabsHTML(t: Thread, d: Detail | undefined, crew: Crew, shots: number): string {
+function tabsHTML(t: Thread, d: Detail | undefined, crew: Crew, shots: number, pages: number): string {
   const n = d?.worktree && p ? design.codeCount(p, d.worktree) : -1;
   const tab = (v: ColTab, label: string, extra = ''): string => `<button type="button" role="tab" data-sl="ctab" data-v="${v}" aria-selected="${colTab === v}">${label}${extra}</button>`;
   const work = t.group === 'work', faces = [crew.main, ...crew.subs.values()].slice(0, 4).map(w => face(w, work ? 'work' : 'idle')).join('');
   const full = colTab === 'team' ? `<button type="button" class="btn sl-play" data-sl="play" title="Travailler depuis le bureau, en plein écran">${icon('gamepad')}<span>Plein écran</span></button>` : '';
   const big = colTab !== 'team' ? `<button type="button" class="icon-btn sl-wide" data-sl="wide" aria-pressed="${wide}" title="${wide ? 'Réduire (Échap)' : 'Agrandir par-dessus la discussion'}" aria-label="${wide ? 'Réduire' : 'Agrandir'}">${icon(wide ? 'x' : 'focus')}</button>` : '';
-  return `<div class="sl-ctabs-row" role="tablist" aria-label="Colonne de droite">${tab('team', 'Team')}${tab('code', 'Code', n > 0 ? `<span>${n}</span>` : '')}${tab('look', 'Aperçu', shots ? `<span>${shots}</span>` : '')}${p && infra.knownServers(p.id).length ? tab('mon', 'Serveur') : ''}</div><span class="sl-cfaces" aria-hidden="true">${colTab === 'team' ? '' : faces}</span>${full}${big}`;
+  return `<div class="sl-ctabs-row" role="tablist" aria-label="Colonne de droite">${tab('team', 'Team')}${tab('code', 'Code', n > 0 ? `<span>${n}</span>` : '')}${tab('look', 'Aperçu', shots ? `<span>${shots}</span>` : '')}${pages ? tab('art', 'Pages', `<span>${pages}</span>`) : ''}${p && infra.knownServers(p.id).length ? tab('mon', 'Serveur') : ''}</div><span class="sl-cfaces" aria-hidden="true">${colTab === 'team' ? '' : faces}</span>${full}${big}`;
 }
 // Seul le chrono tourne, une fois par seconde : et seulement colonne visible, fenêtre au premier plan, agent au travail.
 let techTimer: ReturnType<typeof setInterval> | undefined;
@@ -1435,14 +1470,18 @@ function paint(): void {
   // Colonne de droite : Équipe puis Technique. Squelette tant que le fil démarre ; quand le vrai contenu
   // remplace le squelette, il entre une fois en fondu (pas à chaque mise à jour).
   // Onglets Code et Aperçu : la vue design.ts, dessinée seulement colonne visible (le cadre du site n'est jamais rechargé).
-  const col = need<HTMLElement>('[data-sl-team]', root), skel = !(cur && crew), wasSkel = col.dataset.skel === '1', ct = skel || (colTab === 'mon' && !infra.knownServers(p.id).length) ? 'team' : colTab;
-  morphIfChanged(need('[data-sl-ctabs]', root), cur && crew ? tabsHTML(cur, d, crew, shots.length) : '');
+  // Onglet Pages : seulement si le fil a au moins une page ; sinon (fil changé, page disparue) on retombe sur Team, comme Serveur.
+  const pages = cur ? pagesOf(cur, d) : [];
+  const col = need<HTMLElement>('[data-sl-team]', root), skel = !(cur && crew), wasSkel = col.dataset.skel === '1', ct = skel || (colTab === 'mon' && !infra.knownServers(p.id).length) || (colTab === 'art' && !pages.length) ? 'team' : colTab;
+  morphIfChanged(need('[data-sl-ctabs]', root), cur && crew ? tabsHTML(cur, d, crew, shots.length, pages.length) : '');
   const colH = cur && crew ? colHTML(nowHTML(cur, d, crew, ask), journalHTML(cur, d, crew)) : opening?.pid === p.id ? colHTML(skelHTML('team')) : '';
   need<HTMLElement>('[data-sl-ccol]', root).hidden = ct !== 'team';
   if (morphIfChanged(col, colH) && wasSkel && !skel && !calm()) { col.classList.remove('sl-reveal'); void col.offsetWidth; col.classList.add('sl-reveal'); }
   col.dataset.skel = skel ? '1' : '';
   const mn = need<HTMLElement>('[data-sl-mon]', root); mn.hidden = ct !== 'mon';
   if (ct === 'mon' && teamShown(root)) monitor.mount(mn, p, () => { if (root?.isConnected) paint(); }); else monitor.stop();
+  const af = need<HTMLElement>('[data-sl-art]', root); af.hidden = ct !== 'art';
+  if (ct === 'art') paintIfChanged(af, artifacts.html(pages, !d, d?.message ?? ''));
   const dz = need<HTMLElement>('[data-sl-design]', root), isDz = ct === 'code' || ct === 'look'; dz.hidden = !isDz;
   // La scène du bureau ouvre l'onglet Team. Plein écran ouvert : celle de la colonne est démontée (une seule boucle de dessin), le module reçoit l'état du fil.
   const pc = crew ?? crewOf([], []);
@@ -1656,6 +1695,8 @@ function bind(r: HTMLElement): void {
       const d0 = S.detail.get(curId()), c0 = d0 ? crewOf(d0.subagents ?? [], d0.models ?? []) : null;
       if (design.click(e, dz, shotsOf(d0, c0), text => { const ta = need<HTMLTextAreaElement>('.sl-comp textarea', r); if (!ta.value.trim()) ta.value = text; paint(); grow(ta); ta.focus(); ready(); showAuto(); }, p, d0?.worktree || S.sessions.find(x => x.id === curId())?.worktree || '')) { paint(); return; }
     }
+    // Onglet Pages : « Copier le lien » (« Ouvrir » est un vrai lien, laissé au navigateur).
+    if (el.closest('[data-sl-art]') && artifacts.click(e)) return;
     if (!t || !p) return;
     const act = t.dataset.sl, pid = p.id;
     if (pub.click(t, p)) return;
@@ -1953,7 +1994,7 @@ export function mount(box: HTMLElement, proj: Project, o: { openTech: (session: 
     <section class="sl-center"><header class="sl-top">${o.bar ?? ''}<button type="button" class="icon-btn sl-back" data-sl="threads" title="Fils" aria-label="Fils">${icon('back')}</button><button type="button" class="sl-proj sl-proj-mini" data-pj="proj-menu" data-sl-projbtn aria-haspopup="menu" title="Changer de projet" aria-label="Changer de projet">${projIcons.tile(proj)}</button><div class="sl-head" data-sl-head></div><div class="sl-modes" data-sl-modes></div></header><i class="sl-live" data-sl-live aria-hidden="true"></i><div class="sl-feed" data-sl-feed role="log" aria-live="polite" aria-label="Discussion"></div><button type="button" class="sl-down" data-sl="down" data-sl-down hidden>Nouveaux messages ${icon('chevron')}</button>
       <form class="sl-comp" autocomplete="off"><div class="sl-drop" aria-hidden="true">${icon('upload')}<span>Dépose tes images ici</span></div><textarea rows="1" aria-label="Ton message" placeholder="Dis à l’équipe ce que tu veux faire…"></textarea>${attach.stripHTML()}
         <div class="sl-comp-row"><label class="sl-mode" data-sl-mode hidden><select name="mode" aria-label="Mode"><option value="edit">Modifier</option><option value="read">Analyser</option></select></label><select name="machine" class="sl-machine" aria-label="Où travailler" title="Où l’équipe travaille : sur ce Mac, ou sur un serveur du projet, dans une copie isolée du dépôt distant" hidden></select><select name="model" aria-label="Modèle" title="Modèle de l’agent principal. Auto : le plus économe qui suffit au message">${models(tuneFor('').model)}</select><select name="effort" aria-label="Niveau d’effort" title="Plus l’effort est élevé, plus l’agent réfléchit, et plus il consomme">${EFFORTS.map(([v, l]) => `<option value="${v}">${esc(l)}</option>`).join('')}</select><button type="button" class="sl-auto" data-sl="routes" data-sl-auto hidden></button><span class="sl-hint" data-sl-hint></span><span class="sl-keys" aria-hidden="true"><span><kbd>↵</kbd> <span>envoyer</span></span><span><kbd>@</kbd> <span>agent</span></span><span><kbd>[[</kbd> <span>note</span></span><span><kbd>/</kbd> <span>commande</span></span></span>${voice.micHTML('Message vocal : touche pour parler, retouche pour envoyer')}${attach.buttonHTML()}<button type="button" class="sl-code" data-sl="code" title="Insérer un bloc de code (⌥⌘C)" aria-label="Insérer un bloc de code">${icon('code')}</button><button type="button" class="btn sl-force" data-sl="force" data-sl-force hidden title="Le portier remet ton message à l’agent pendant son tour, sans le couper (⇧⌘↵)"><span>Forcer</span></button><button type="submit" class="btn btn-primary sl-send" data-sl-send><svg class="ic" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 19V5M6 11l6-6 6 6"/></svg><span>Envoyer</span></button></div></form><p class="sl-codex" data-sl-codex hidden>${icon('terminal')}<span>Conversation Codex : reprends-la dans le Terminal ou dans l’app Codex.</span></p></section>
-    <aside class="sl-now" data-sl-now aria-label="En ce moment"><div class="sl-colgrip" data-sl-colgrip role="separator" aria-orientation="vertical" aria-label="Largeur de la colonne" title="Glisser pour régler la largeur · double-clic : par défaut" tabindex="0"></div><nav class="sl-ctabs" data-sl-ctabs></nav><div class="sl-ccol" data-sl-ccol><div class="sl-office" data-sl-office hidden></div><div class="sl-cteam" data-sl-team></div></div><div class="sl-design" data-sl-design hidden></div><div class="sl-mon" data-sl-mon hidden></div></aside><div class="sl-prof" data-sl-prof role="dialog" aria-label="Fiche de l’agent" hidden></div>
+    <aside class="sl-now" data-sl-now aria-label="En ce moment"><div class="sl-colgrip" data-sl-colgrip role="separator" aria-orientation="vertical" aria-label="Largeur de la colonne" title="Glisser pour régler la largeur · double-clic : par défaut" tabindex="0"></div><nav class="sl-ctabs" data-sl-ctabs></nav><div class="sl-ccol" data-sl-ccol><div class="sl-office" data-sl-office hidden></div><div class="sl-cteam" data-sl-team></div></div><div class="sl-design" data-sl-design hidden></div><div class="sl-mon" data-sl-mon hidden></div><div class="sl-art" data-sl-art role="tabpanel" aria-label="Pages publiées" hidden></div></aside><div class="sl-prof" data-sl-prof role="dialog" aria-label="Fiche de l’agent" hidden></div>
     <section class="sl-grid" data-sl-grid><header class="sl-top">${o.bar ?? ''}<div class="sl-head"><b>Agents</b></div><div class="sl-modes" data-sl-modes></div></header><div class="sl-gridbox" data-sl-gridbox></div></section>`;
   box.classList.add('sl-box', 'sl-solo');
   sizes(box);
