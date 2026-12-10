@@ -1651,8 +1651,21 @@ Les notes chiffrées et celles taguées \`#privé\` ne sont jamais envoyées à 
 #carnet`],
 ];
 
+// Note rapide de l'app Mac (⌃⌥N, panneau natif QuickNote.swift) : rangée comme la capture rapide, ouverte avec ⌘↩.
+// « locked » tant que le coffre n'est pas ouvert et la page prête : le brouillon reste dans le panneau.
+let booted = false;
+async function nativeQuickNote(text: string, open: boolean): Promise<'ok' | 'locked' | 'empty' | 'error'> {
+  if (!booted) return 'locked';
+  if (!text.trim()) return 'empty';
+  const c = parseCapture(text), todoOnly = c.isTodo && !text.trim().includes('\n');
+  const r = await quickCapture(text);
+  if (!r) return 'error';
+  if (open) { if (todoOnly) void setView({ type: 'tasks' }); else if ('id' in r) void openNote(r.id); }
+  return 'ok';
+}
+
 // Points d'entrée pour l'app native (menu Réglages, enregistrement avant de quitter).
-window.carnet = { flush: async () => { await flushAll(); }, settings: () => hub.openConnections('coffre'), voice: (p: unknown) => voice.onNative(p), bio: (p: unknown) => biometric.onNative(p as biometric.BioReply), reply: (p: unknown) => native.onReply(p),
+window.carnet = { quickNote: nativeQuickNote, flush: async () => { await flushAll(); }, settings: () => hub.openConnections('coffre'), voice: (p: unknown) => voice.onNative(p), bio: (p: unknown) => biometric.onNative(p as biometric.BioReply), reply: (p: unknown) => native.onReply(p),
   term: (p: unknown) => terminal.onNative(p), termClose: () => terminal.closeFocused() };
 
 async function start() {
@@ -1702,6 +1715,7 @@ async function start() {
   document.body.insertAdjacentHTML('beforeend', tabbarHTML()); syncTabbar();
   if (voice.available()) document.body.insertAdjacentHTML('beforeend', `<button class="fab-mic" data-act="voice" aria-label="Note vocale">${icon('mic')}</button>`);
   for (const g of gone.filter(g => g.expired)) toast(`« ${g.title.trim() || 'Sans titre'} » s’est autodétruite`);
+  booted = true;
   const params = new URLSearchParams(location.search);
   if (params.has('capture')) openCapture(); else if (params.has('new')) newNote(); else if (params.has('today')) setView({ type: 'today' });
   if (params.size) history.replaceState(null, '', location.pathname);

@@ -86,6 +86,8 @@ Pour **mettre à jour**, relance la même ligne : elle remplace l'app par la der
 - tente d'ouvrir l'app une fois, puis Réglages Système → Confidentialité et sécurité → tout en bas, « Ouvrir quand même » ;
 - ou lève la quarantaine : `xattr -dr com.apple.quarantine /Applications/Studio.app`.
 
+**Note rapide, depuis n'importe quelle app** : ⌃⌥N ouvre un petit panneau par-dessus la fenêtre en cours (aussi dans le menu Fenêtre). ↩ range la note (règles de la capture rapide : `#tag`, `#todo`), ⌘↩ la range et l'ouvre dans Studio, Échap ferme en gardant le brouillon. Studio doit être lancé.
+
 **Pour les agents Claude Code**, installe aussi [Claude Code](https://docs.anthropic.com/claude-code) et connecte-toi une fois (`claude` dans le Terminal). Le reste de l'app s'en passe.
 
 **Depuis les sources** (développeurs, outils en ligne de commande d'Apple : `xcode-select --install`) :
