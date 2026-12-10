@@ -397,6 +397,7 @@ final class ShellCoordinator: NSObject, WKNavigationDelegate, WKUIDelegate, WKDo
         case "guardAnswer": AgentGuard.shared.answer(id: body["ask"] as? String ?? "", allow: body["allow"] as? Bool == true, done: send)
         case "image": DispatchQueue.global(qos: .userInitiated).async { Agents.shared.image(project: pid, body: body, done: send) }
         case "unqueue": send(Agents.shared.unqueue(project: pid, id: body["queued"] as? String ?? ""))
+        case "forceQueued": send(Agents.shared.forceQueued(project: pid, id: body["queued"] as? String ?? "", prompt: body["prompt"] as? String ?? "", target: body["target"] as? String ?? ""))
         case "stop": send(Agents.shared.stop(body["run"] as? String ?? ""))
         case "worktrees": bg { folders.worktrees(pid, fresh: body["fresh"] as? Bool == true) }
         case "syncmain": bg { folders.syncMain(pid) }

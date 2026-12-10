@@ -63,7 +63,7 @@ const hasWork = (c: Pick<Worktree, 'changes' | 'ahead' | 'merged' | 'upToDate'>)
 
 let selected: string | null = null, timer: ReturnType<typeof setInterval> | undefined, tick = 0;
 /** Message secondaire : écrit pendant que l'agent travaillait, remis à la fin de son tour (voir Agents.swift). */
-export interface Queued { id: string; session: string; text: string; at: string; images?: string[] }
+export interface Queued { id: string; session: string; text: string; at: string; images?: string[]; /** Notes liées scellées : jamais forcé (part en fin de tour). */ sealed?: boolean }
 let runs: AgentRun[] = [], trees: Worktree[] = [], jobs: Job[] = [], queued: Queued[] = [];
 /** La liste des copies a été lue au moins une fois (sinon une copie absente n'est pas forcément supprimée). */
 let treesRead = false;
@@ -575,7 +575,7 @@ export function composerHTML(p: Project, { session = '', compact = false, machin
   // Chaque formulaire a son brouillon : un par conversation, un pour la nouvelle consigne, un pour celle de l'aperçu, un pour le serveur.
   const key = `${p.id}|${session ? `s:${session}` : machine === 'server' ? 'server' : compact ? 'quick' : 'new'}`, d = saved.draft(key);
   if (session) return `<form class="ag-compose ag-continue${setOpen() ? ' set-open' : ''}" data-draft="${esc(key)}" data-session="${esc(session)}"${machine ? ` data-machine="${esc(machine)}"` : ''}><textarea name="prompt" rows="2" placeholder="Réponds à Claude : précise, corrige, tranche, demande la suite…" aria-label="Répondre dans la session">${esc(d?.text ?? '')}</textarea>${attach.stripHTML()}
-    <div class="ag-opts"><div class="ag-tools">${setBtn()}<span class="ag-hint" data-hint></span></div><span class="ag-go">${attach.buttonHTML()}${voice.micHTML('Répondre à voix haute')}<button type="button" class="btn btn-danger ag-stop" data-ag="stop" hidden>${icon('stop')}Arrêter</button><button type="button" class="btn ag-cut" data-ag-cut hidden title="Message forcé : le portier le glisse à Claude pendant son tour, sans le couper (⌘⇧↩)">${icon('bolt')}Forcer</button><button class="btn btn-primary ag-send">${SEND_IDLE}</button></span></div>
+    <div class="ag-opts"><div class="ag-tools">${setBtn()}<span class="ag-hint" data-hint></span></div><span class="ag-go">${attach.buttonHTML()}${voice.micHTML('Répondre à voix haute')}<button type="button" class="btn btn-danger ag-stop" data-ag="stop" hidden>${icon('stop')}Arrêter</button><button type="button" class="btn ag-cut" data-ag-cut hidden title="Message forcé : le portier le glisse à Claude pendant son tour, sans le couper (⌘⇧↩)">Forcer</button><button class="btn btn-primary ag-send">${SEND_IDLE}</button></span></div>
     <div class="ag-set" data-ag-set${setOpen() ? '' : ' hidden'}><div class="ag-set-row">${tuneHTML(saved.ofSession(session) ?? { model: '', effort: '' })}${subHTML(p.id)}</div>${lims}</div></form>`;
   const pre = pending?.project === p.id ? pending : null; if (pre && !compact) pending = null;
   // Une note ou une tâche confiée à Claude s'ajoute au brouillon en cours, sans l'effacer.
@@ -981,6 +981,19 @@ function waitTag(session: string, id: string): string {
   return `<em class="ss-wait ss-routed" title="${esc(g.summary)}">${icon('arrowUp')}transmis à ${esc(g.to === 'principal' ? 'l’agent principal' : g.to)} · ${KIND_LABEL[g.kind]}<small>portier</small></em>`;
 }
 
+/** Force un message déjà en file : le portier l'emballe et le Mac le remet pendant le tour en cours, sans le couper
+ *  (`agent forceQueued`, boîte d'AgentGuard ; ses images suivent). Refusé (notes liées, serveur, tour fini) : il reste en file. */
+export async function forceQueued(pid: string, q: Queued): Promise<boolean> {
+  const t = saved.team(pid);
+  // La liste coupe le texte à 4000 caractères : au-delà, le Mac remet le texte entier, sans l'emballage du portier.
+  const f = q.text.length < 4000 ? await porter.force({ session: q.session, text: q.text, team: t.on ? t.members.map(m => m.name) : [] }) : null;
+  const r = await bridge.call('agent', 'forceQueued', { project: pid, queued: q.id, prompt: f?.prompt ?? '', target: f?.target ?? '' }, 15000);
+  if (!r.ok) { toast(r.message === 'Action inconnue.' ? 'Mets à jour l’app Mac pour forcer un message en attente.' : r.message ?? 'Impossible.'); return false; }
+  queued = queued.filter(x => x.id !== q.id);
+  toast(`Portier : ${f?.target ? `pour ${f.target}` : 'remis à Claude'} pendant son tour, sans le couper${f ? ` (${porter.LABEL[f.routed.kind]})` : ''}`);
+  return true;
+}
+
 export function feedBlocks(actions: Action[], root: string | null, working: boolean, waiting: Queued[] = [], stalled = false, sidechain = false, session = ''): Block[] {
   // Dans le fil d'un sous-agent, c'est Claude qui donne la consigne et le sous-agent qui répond.
   const asker = sidechain ? 'Claude' : 'Toi', answerer = sidechain ? 'Sous-agent' : 'Claude';
@@ -1018,7 +1031,7 @@ export function feedBlocks(actions: Action[], root: string | null, working: bool
   for (const e of echoes) out.push({ key: `echo|${e.id}`, html: echoHTML(e) });
   if (working || echoes.length) out.push({ key: 'working', html: `<div class="ss-working"><span class="fx-dots"><i></i><i></i><i></i></span>${sidechain ? 'Le sous-agent' : 'Claude'} ${echoes.some(e => e.state === 'sending') ? 'reçoit ton message…' : 'travaille…'}</div>` });
   // Messages secondaires, pas encore lus par Claude : remis ensemble à la fin de son tour.
-  for (const q of waiting) out.push({ key: `queued|${q.id}`, html: `<div class="ss-msg user queued"><header><strong>Toi</strong>${waitTag(session, q.id)}<time>${esc(clock(q.at))}</time><button class="icon-btn" data-ag="unqueue" data-q="${esc(q.id)}" title="Retirer ce message" aria-label="Retirer ce message">${icon('trash')}</button></header><p>${esc(q.text)}</p>${attach.galleryHTML(q.images)}</div>` });
+  for (const q of waiting) out.push({ key: `queued|${q.id}`, html: `<div class="ss-msg user queued"><header><strong>Toi</strong>${waitTag(session, q.id)}<time>${esc(clock(q.at))}</time>${working && !q.sealed ? `<button type="button" class="q-force" data-ag="forceq" data-q="${esc(q.id)}" title="Forcer : le portier le remet à l’agent maintenant, sans couper son tour">Forcer</button>` : ''}<button class="icon-btn" data-ag="unqueue" data-q="${esc(q.id)}" title="Retirer ce message" aria-label="Retirer ce message">${icon('trash')}</button></header><p>${esc(q.text)}</p>${attach.galleryHTML(q.images)}</div>` });
   // Le tour s'est fini sans eux (agent arrêté ou en erreur) : ils partent quand l'utilisateur le décide.
   if (waiting.length && stalled) out.push({ key: 'queued-send', html: `<p class="ss-cut">${waiting.length > 1 ? 'Ces messages n’ont pas été transmis' : 'Ce message n’a pas été transmis'} : l’agent s’est arrêté avant la fin de son tour. <button class="link-btn" data-ag="flush">${icon('play')}Envoyer maintenant</button></p>` });
   return out;
@@ -2066,6 +2079,12 @@ export function mount(box: HTMLElement, p: Project, folder: string | null): void
       const r = await bridge.call('agent', 'unqueue', { project: p.id, queued: b.dataset.q }, 10000);
       if (!r.ok) toast(r.message ?? 'Impossible.');
       else queued = queued.filter(q => q.id !== b.dataset.q);
+      void paint(box, p); return;
+    }
+    if (b.dataset.ag === 'forceq') {
+      const q = queued.find(x => x.id === b.dataset.q);
+      b.setAttribute('disabled', '');
+      if (!q || !await forceQueued(p.id, q)) b.removeAttribute('disabled'); // refusé : il reste en file, le bouton aussi
       void paint(box, p); return;
     }
     if (b.dataset.ag === 'flush' && selected) {

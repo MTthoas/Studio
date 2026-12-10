@@ -1298,4 +1298,7 @@ export default {
   'Discussion du fil': 'Thread conversation',
   'discussion du fil': 'thread conversation',
   'Rien n’a encore été dit : écris une consigne en bas, la discussion s’affiche ici.': 'Nothing said yet: write an instruction below, the conversation shows up here.',
+  // Forcer un message déjà en file (10 déc. 2026).
+  'Forcer : le portier le remet à l’agent maintenant, sans couper son tour': 'Force: the doorman hands it to the agent now, without cutting its turn',
+  'Mets à jour l’app Mac pour forcer un message en attente.': 'Update the Mac app to force a queued message.',
 } satisfies Record<string, string>;

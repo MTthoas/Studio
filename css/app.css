@@ -1523,6 +1523,13 @@ a.fx-pr:hover { text-decoration: underline; text-decoration-color: var(--border-
 .ss-msg.queued .ss-wait { display: inline-flex; align-items: center; gap: 4px; font-style: normal; color: var(--text-3); }
 .ss-msg.queued .ss-wait svg { width: 13px; height: 13px; }
 .ss-msg.queued .icon-btn { margin-left: auto; width: 24px; height: 24px; }
+/* « Forcer » un message en file : petit bouton texte, à la hauteur des badges de l'en-tête (Salon et onglet Claude Code). */
+.q-force { flex: none; height: 20px; padding: 0 8px; border: 1px solid var(--border-2); border-radius: 6px; background: none; color: var(--text-2); font: inherit; font-size: var(--t-1); font-weight: 500; line-height: 18px; cursor: pointer; transition: color var(--mo-d1, .12s), background var(--mo-d1, .12s), border-color var(--mo-d1, .12s); }
+.q-force:hover { color: var(--text); background: var(--hover); border-color: var(--text-3); }
+.q-force:focus-visible { outline: 2px solid var(--accent); outline-offset: 1px; }
+.q-force:disabled { opacity: .5; cursor: default; }
+.ss-msg.queued .q-force { margin-left: auto; }
+.ss-msg.queued .q-force + .icon-btn { margin-left: 0; }
 .ss-cut .link-btn { display: inline-flex; align-items: center; gap: 4px; margin-left: 4px; }
 .ss-msg.ai header strong { color: var(--c-violet); }
 .ss-msg.ai .md { font-size: var(--t-2); line-height: 1.6; overflow-wrap: anywhere; }
@@ -2075,7 +2082,6 @@ a.fx-pr:hover { text-decoration: underline; text-decoration-color: var(--border-
 /* « Intervenir » : coupe le tour en cours de Claude Code pour qu'il lise le message tout de suite. */
 .ag-opts .ag-cut { height: 32px; gap: 6px; }
 .ag-opts .ag-cut[hidden] { display: none; }
-.ag-opts .ag-cut .ic { width: 13px; height: 13px; color: var(--c-orange); }
 /* Sous-agents : le bouton de la consigne (réglage en cours) et sa fenêtre (subagents.ts). */
 .ag-compose .ag-sub { height: 30px; padding: 0 9px; border-radius: 8px; color: var(--text-2); font-size: var(--t-1); font-weight: 500; }
 .ag-compose .ag-sub:hover { color: var(--text); }
