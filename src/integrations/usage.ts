@@ -42,11 +42,23 @@ export function days(n: number): Day[] {
   return out;
 }
 
+// ---------- Réponses horodatées (abonnement) ----------
+// Les appels de Studio à Claude Code (`claude -p --no-session-persistence`) ne laissent aucune trace dans ses journaux :
+// on garde ici chaque réponse avec son heure, 8 jours, pour les tracer dans une fenêtre de 5 heures ou d'une semaine.
+/** Une réponse : `t` en ms, `k` = `fournisseur:modèle`, compteurs abrégés (i entrée, o sortie, r cache lu, w cache créé, n appels). */
+export interface Ev { t: number; k: string; i: number; o: number; r: number; w: number; n: number }
+const EV_KEY = 'carnet.ai.usage.events', EV_KEEP = 8 * 864e5, EV_MAX = 5000;
+function readEvents(): Ev[] {
+  try { const v = JSON.parse(localStorage.getItem(EV_KEY) || '[]') as Ev[]; return Array.isArray(v) ? v.filter(e => e && typeof e.t === 'number' && typeof e.k === 'string') : []; } catch { return []; }
+}
+/** Réponses de l'abonnement enregistrées depuis `from` (ms), les plus anciennes d'abord. */
+export const events = (from = 0): Ev[] => readEvents().filter(e => e.t >= from);
+
 const add = (row: Counts, c: Partial<Counts>): void => {
-  row.input += c.input ?? 0; row.output += c.output ?? 0; row.cacheRead += c.cacheRead ?? 0; row.cacheWrite += c.cacheWrite ?? 0; row.calls += 1;
+  row.input += c.input ?? 0; row.output += c.output ?? 0; row.cacheRead += c.cacheRead ?? 0; row.cacheWrite += c.cacheWrite ?? 0; row.calls += c.calls ?? 1;
 };
 
-/** Enregistre la consommation d'une réponse. */
+/** Enregistre la consommation d'une réponse (un appel, sauf `calls` donné : 0 pour la part d'un modèle annexe). */
 export function record(provider: string, model: string, c: Partial<Counts>): void {
   const all = read(), m = monthKey();
   let cur = all.find(x => x.month === m);
@@ -60,6 +72,11 @@ export function record(provider: string, model: string, c: Partial<Counts>): voi
   add(day.byModel[k] ??= zero(), c);
   ds.sort((a, b) => (a.day < b.day ? 1 : a.day > b.day ? -1 : 0));
   try { localStorage.setItem(DAY_KEY, JSON.stringify(ds.slice(0, MAX_DAYS))); } catch { /* stockage plein */ }
+  if (SUBSCRIPTION.test(k)) {
+    const now = Date.now(), evs = readEvents().filter(e => e.t >= now - EV_KEEP);
+    evs.push({ t: now, k, i: c.input ?? 0, o: c.output ?? 0, r: c.cacheRead ?? 0, w: c.cacheWrite ?? 0, n: c.calls ?? 1 });
+    try { localStorage.setItem(EV_KEY, JSON.stringify(evs.slice(-EV_MAX))); } catch { /* stockage plein */ }
+  }
   listeners.forEach(f => f());
 }
 

@@ -55,7 +55,10 @@ class State {
   title = ''; branch = ''; started = ''; updated = ''; lastPrompt = ''; firstPrompt = ''; cwd = '';
   /** Heure du dernier vrai échange (demande ou réponse), pour ranger les conversations. */
   active = '';
-  models = new Set<string>(); seen = new Set<string>();
+  models = new Set<string>();
+  /** Tokens déjà comptés par réponse (`message.id` → entrée, sortie, lectures, écritures du cache). Une réponse est écrite en
+   *  plusieurs lignes et seule la dernière porte le vrai `output_tokens` : on garde le maximum et on n'ajoute que la différence. */
+  usage = new Map<string, number[]>();
   /** Messages forcés déjà montrés (identifiant du bloc du portier) : un même message relu deux fois n'en fait qu'un. */
   forced = new Set<string>();
   tokIn = 0; tokOut = 0; tokCacheRead = 0; tokCacheWrite = 0; prompts = 0; added = 0; removed = 0;
@@ -214,11 +217,12 @@ function ingest(e: Obj, st: State): void {
     if (ts) st.active = ts;
     const id = str(msg.id) ?? `anon-${anon++}`, model = str(msg.model);
     if (model && !model.startsWith('<')) st.models.add(model);
-    if (!st.seen.has(id) && isObj(msg.usage)) {
-      const u = msg.usage;
-      st.seen.add(id);
-      st.tokIn += int(u.input_tokens); st.tokOut += int(u.output_tokens);
-      st.tokCacheRead += int(u.cache_read_input_tokens); st.tokCacheWrite += int(u.cache_creation_input_tokens);
+    if (isObj(msg.usage)) {
+      const u = msg.usage, cur = [int(u.input_tokens), int(u.output_tokens), int(u.cache_read_input_tokens), int(u.cache_creation_input_tokens)];
+      const old = st.usage.get(id) ?? [0, 0, 0, 0], best = cur.map((n, i) => Math.max(n, old[i] ?? 0));
+      st.usage.set(id, best);
+      st.tokIn += best[0]! - old[0]!; st.tokOut += best[1]! - old[1]!;
+      st.tokCacheRead += best[2]! - old[2]!; st.tokCacheWrite += best[3]! - old[3]!;
     }
     for (const b of objs(msg.content) ?? []) {
       const text = str(b.text), name = str(b.name);

@@ -55,6 +55,8 @@ final class Agents {
         var remotePid = 0
         /// Étapes reçues du flux (pour suivre un agent qui tourne sur un serveur).
         var actions: [[String: String]] = []
+        /// Garde-fou contre les boucles sans progrès (voir `AgentLoop`).
+        var loop = AgentLoop()
         init(id: String, project: String, mode: String, prompt: String) { self.id = id; self.project = project; self.mode = mode; self.prompt = prompt }
     }
     private var runs: [String: Run] = [:]
@@ -209,10 +211,11 @@ final class Agents {
     }
 
     /// Arrête un agent : Claude Code et tout ce qu'il a lancé (tests…), sur le Mac ou sur le serveur.
-    func stop(_ id: String) -> [String: Any] {
+    /// `reason` (garde-fou de boucle) remplace le compte rendu ; sinon il n'est rempli que s'il est vide.
+    func stop(_ id: String, reason: String? = nil) -> [String: Any] {
         lock.lock(); let r = runs[id]; let p = r?.process
         guard let r, let p, p.isRunning else { lock.unlock(); return ["ok": false, "message": "Cet agent ne tourne plus."] }
-        r.status = "stopped"; if r.result.isEmpty { r.result = "Arrêté à ta demande." }
+        r.status = "stopped"; if let reason { r.result = reason } else if r.result.isEmpty { r.result = "Arrêté à ta demande." }
         let remotePid = r.remotePid, server = r.server, onServer = r.machine == "server"
         lock.unlock()
         if onServer, remotePid > 0, let server {
@@ -799,6 +802,23 @@ final class Agents {
         for u in urls where !run.artifacts.contains(u) && run.artifacts.count < 20 { run.artifacts.append(u) }
     }
 
+    /// Suite donnée à `AgentLoop` (appelée verrou relâché) : avertir l'agent par sa boîte aux lettres, ou l'arrêter.
+    /// Sans boîte (serveur, pas de terminal), l'avertissement reste une note du fil ; l'arrêt vient au `.stop`, comme pour les autres.
+    private func loopAct(_ v: AgentLoop.Verdict, _ run: Run) {
+        let now = ISO8601DateFormatter().string(from: Date())
+        lock.lock(); let mailbox = run.mailbox, live = run.status == "running" || run.status == "starting"; lock.unlock()
+        guard live else { return }
+        switch v {
+        case .none: return
+        case .warn(let why):
+            let told = mailbox && AgentGuard.shared.post(run: run.id, text: AgentLoop.warning(why))
+            lock.lock(); run.actions.append(["at": now, "kind": "loop", "text": (told ? "Boucle repérée, agent prévenu : " : "Boucle repérée : ") + why]); lock.unlock()
+        case .stop(let why):
+            guard stop(run.id, reason: "Arrêté par Studio : \(why). Le tour tournait en rond et consommait des jetons sans avancer.")["ok"] as? Bool ?? true else { return }
+            lock.lock(); run.actions.append(["at": now, "kind": "loop", "text": "Boucle, agent arrêté : " + why]); lock.unlock()
+        }
+    }
+
     private func ingest(_ e: [String: Any], _ run: Run, _ answer: ([String: Any]) -> Void) {
         switch e["type"] as? String ?? "" {
         case "studio_pid":
@@ -813,6 +833,8 @@ final class Agents {
             lock.unlock()
             answer(withOk(run))
         case "assistant":
+            var verdicts: [AgentLoop.Verdict] = []
+            defer { for v in verdicts { loopAct(v, run) } }
             lock.lock(); run.turns += 1
             let now = ISO8601DateFormatter().string(from: Date())
             // Message d'un sous-agent : ses outils comptent dans l'activité, son texte n'est pas la réponse de l'agent.
@@ -831,6 +853,8 @@ final class Agents {
                         let delta = ClaudeSessions.lineDelta(name, input)
                         if delta.add > 0 { a["add"] = String(delta.add) }; if delta.del > 0 { a["del"] = String(delta.del) }
                         run.actions.append(a)
+                        let v = run.loop.see(id: b["id"] as? String ?? "", name: name, input: input, scope: e["parent_tool_use_id"] as? String ?? "")
+                        if v != .none { verdicts.append(v) }
                     }
                 }
                 if run.actions.count > 150 { run.actions.removeFirst(run.actions.count - 150) }
@@ -856,7 +880,8 @@ final class Agents {
             if !found.isEmpty { AgentItems.add(run: run.id, project: run.project, session: session, items: found) }
             lock.lock()
             run.sentTasks += found.filter { $0["kind"] == "task" }.count; run.sentNotes += found.filter { $0["kind"] == "note" }.count
-            run.result = String(text.prefix(8000))
+            // Arrêté par le garde-fou de boucle : sa raison reste le compte rendu.
+            if !(run.status == "stopped" && run.result.hasPrefix("Arrêté par Studio")) { run.result = String(text.prefix(8000)) }
             Self.addArtifacts(run, in: text)
             run.cost = e["total_cost_usd"] as? Double ?? 0
             run.denials = (e["permission_denials"] as? [[String: Any]] ?? []).compactMap { d in

@@ -42,7 +42,11 @@ final class ClaudeSessions {
         /// Heure du dernier vrai échange (demande ou réponse) : sert à ranger les conversations. La date du fichier
         /// et `updated` bougent aussi pour des lignes techniques (titre, résumé…) ajoutées à de vieilles conversations.
         var active = ""
-        var models = Set<String>(); var seen = Set<String>()
+        var models = Set<String>()
+        /// Tokens déjà comptés par réponse (`message.id` → entrée, sortie, lectures et écritures du cache). Claude Code écrit
+        /// une réponse en plusieurs lignes (une par bloc) ; seule la dernière porte le vrai `output_tokens`, les premières
+        /// gardent celui du début du flux. On garde le maximum de chaque compteur et on n'ajoute que la différence.
+        var usage: [String: [Int]] = [:]
         /// Messages forcés déjà montrés (identifiant du bloc du portier) : un même message relu deux fois n'en fait qu'un.
         var forced = Set<String>()
         var tokIn = 0, tokOut = 0, tokCacheRead = 0, tokCacheWrite = 0, prompts = 0
@@ -56,11 +60,9 @@ final class ClaudeSessions {
         var actions: [Action] = []
         var quota: [String: Any]?
         var cwd = ""
-        /// Tokens écrits par jour (AAAA-MM-JJ), pour les graphiques du projet.
-        var daily: [String: Int] = [:]
         /// Journal : toutes les demandes de la personne (pas celles des sous-agents), sans la limite du fil affiché.
         var log: [Action] = []
-        /// Journal : par jour local (AAAA-MM-JJ), tokens écrits et fichiers modifiés.
+        /// Par jour local (AAAA-MM-JJ) : tokens écrits (graphique du projet, Journal) et fichiers modifiés (Journal).
         var dayTokens: [String: Int] = [:]
         var dayFiles: [String: [String]] = [:]
     }
@@ -139,12 +141,13 @@ final class ClaudeSessions {
             if !ts.isEmpty { st.active = ts }
             let id = m["id"] as? String ?? UUID().uuidString
             if let model = m["model"] as? String, !model.hasPrefix("<") { st.models.insert(model) }
-            if !st.seen.contains(id), let u = m["usage"] as? [String: Any] {
-                st.seen.insert(id)
-                st.tokIn += u["input_tokens"] as? Int ?? 0; st.tokOut += u["output_tokens"] as? Int ?? 0
-                st.tokCacheRead += u["cache_read_input_tokens"] as? Int ?? 0; st.tokCacheWrite += u["cache_creation_input_tokens"] as? Int ?? 0
-                if ts.count >= 10 { st.daily[String(ts.prefix(10)), default: 0] += u["output_tokens"] as? Int ?? 0 }
-                if let d = Self.localDay(ts) { st.dayTokens[d, default: 0] += u["output_tokens"] as? Int ?? 0 }
+            if let u = m["usage"] as? [String: Any] {
+                let cur = [u["input_tokens"] as? Int ?? 0, u["output_tokens"] as? Int ?? 0, u["cache_read_input_tokens"] as? Int ?? 0, u["cache_creation_input_tokens"] as? Int ?? 0]
+                let old = st.usage[id] ?? [0, 0, 0, 0], best = zip(cur, old).map { max($0, $1) }
+                st.usage[id] = best
+                st.tokIn += best[0] - old[0]; st.tokOut += best[1] - old[1]
+                st.tokCacheRead += best[2] - old[2]; st.tokCacheWrite += best[3] - old[3]
+                if best[1] > old[1], let d = Self.localDay(ts) { st.dayTokens[d, default: 0] += best[1] - old[1] }
             }
             for b in m["content"] as? [[String: Any]] ?? [] {
                 if b["type"] as? String == "text", let t = b["text"] as? String, !t.isEmpty { st.lastText = clip(t, 4000); push(st, Action(at: ts, kind: "text", text: clip(t, 16000))) }
@@ -401,14 +404,30 @@ final class ClaudeSessions {
         }
     }
 
-    /// Tokens écrits par jour sur les `days` derniers jours, toutes sessions du projet confondues.
+    /// Journaux des sous-agents d'une session (compactage compris : il consomme aussi), modifiés depuis `limit`.
+    /// Leurs tokens ne figurent pas dans le journal de la session.
+    private func sideFiles(_ session: URL, since limit: Date) -> [URL] {
+        let dir = session.deletingPathExtension().appendingPathComponent("subagents", isDirectory: true)
+        return ((try? FileManager.default.contentsOfDirectory(at: dir, includingPropertiesForKeys: [.contentModificationDateKey])) ?? [])
+            .filter { $0.pathExtension == "jsonl" && self.mtime($0) > limit }
+    }
+
+    /// Tokens écrits par jour local (AAAA-MM-JJ, comme les graphiques) sur les `days` derniers jours, toutes sessions
+    /// du projet et leurs sous-agents confondus ; seuls les jours de la période sont rendus.
     func daily(project folder: String, days: Int, done: @escaping ([String: Any]) -> Void) {
         queue.async {
+            self.prune()
             var sum: [String: Int] = [:], sessions: [String: Int] = [:]
-            for f in self.files(for: folder, maxAge: TimeInterval(days + 1) * 86400) {
+            let age = TimeInterval(days + 1) * 86400, limit = Date().addingTimeInterval(-age)
+            let first = Self.dayFormat.string(from: Calendar.current.date(byAdding: .day, value: -(max(1, days) - 1), to: Date()) ?? Date())
+            for f in self.files(for: folder, maxAge: age) {
                 guard let st = self.refresh(f) else { continue }
-                for (d, n) in st.daily { sum[d, default: 0] += n }
-                if let d = st.started.split(separator: "T").first { sessions[String(d), default: 0] += 1 }
+                for (d, n) in st.dayTokens where d >= first { sum[d, default: 0] += n }
+                for s in self.sideFiles(f, since: limit) {
+                    guard let ss = self.refresh(s) else { continue }
+                    for (d, n) in ss.dayTokens where d >= first { sum[d, default: 0] += n }
+                }
+                if let d = Self.localDay(st.started), d >= first { sessions[d, default: 0] += 1 }
             }
             done(["ok": true, "tokens": sum, "sessions": sessions])
         }
@@ -438,6 +457,7 @@ final class ClaudeSessions {
     /// et l'activité de chaque projet par jour (sessions, tokens écrits, fichiers modifiés).
     func journal(projects: [(id: String, dir: String)], since: String, done: @escaping ([String: Any]) -> Void) {
         queue.async {
+            self.prune()
             let start = Self.dayFormat.date(from: since) ?? Date().addingTimeInterval(-30 * 86400)
             let age = min(400 * 86400, max(86400, Date().timeIntervalSince(start) + 2 * 86400))
             var prompts: [[String: Any]] = [], stats: [[String: Any]] = []
@@ -454,6 +474,10 @@ final class ClaudeSessions {
                         sessions[d, default: []].insert(sid)
                     }
                     for (d, n) in st.dayTokens where d >= since { tokens[d, default: 0] += n }
+                    for s in self.sideFiles(f, since: start) {
+                        guard let ss = self.refresh(s) else { continue }
+                        for (d, n) in ss.dayTokens where d >= since { tokens[d, default: 0] += n }
+                    }
                     for (d, list) in st.dayFiles where d >= since {
                         var cur = files[d] ?? []
                         for p in list.map({ self.relative($0, dir) }) where !cur.contains(p) && cur.count < 120 { cur.append(p) }

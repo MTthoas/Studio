@@ -45,7 +45,11 @@ const PROVIDER_NAMES: Record<string, Provider> = { claude: 'anthropic', anthropi
 export interface CcStatus { installed: boolean; loggedIn?: boolean; version?: string; plan?: string; source?: string; path?: string; authMethod?: string }
 export interface CcCounts { input: number; output: number; cacheRead: number; cacheWrite: number; calls: number }
 /** Tokens consommés par Claude Code sur ce Mac (journaux locaux, tous projets). */
-export interface CcLocal { h5: CcCounts; today: CcCounts; d7: CcCounts; models: (CcCounts & { model: string })[] }
+export interface CcLocal { h5: CcCounts; today: CcCounts; d7: CcCounts; models: (CcCounts & { model: string })[]; /** Par jour local, origine et modèle, 90 jours. */ days?: CcRow[];
+  /** Tranches de 10 minutes sur 7 jours (`t` en secondes), par origine et modèle. */ slots?: CcRow[] }
+/** Origine d'une session Claude Code : `claude -p` (agents de Studio), terminal interactif, ou autre (extension d'IDE…). */
+export type CcSrc = 'agents' | 'terminal' | 'other';
+export interface CcRow extends CcCounts { model: string; src?: CcSrc; /** absent avec une app Mac ancienne */ day?: string; t?: number }
 /** Limites de l'abonnement : part utilisée (0 à 100) de chaque fenêtre, et heure de réinitialisation (secondes). */
 export interface CcLimits { enabled: boolean; ready?: boolean; message?: string; windows?: { key: string; pct: number; resetsAt?: number }[] }
 export const cc = {
@@ -415,7 +419,15 @@ async function loopAnthropic(cfg: AiConfig, system: string, user: string, tools:
 
 // Claude Code installé sur le Mac, en mode non interactif et sans ses propres outils.
 // Les outils de Studio passent par une réponse structurée : la liste des appels à faire, ou le compte rendu final.
-interface CcReply { ok: boolean; message?: string; cancelled?: boolean; text?: string; structured?: { actions?: { outil?: string; entree?: Input }[]; reponse?: string }; models?: string[]; usage?: { input_tokens?: number; output_tokens?: number; cache_read_input_tokens?: number; cache_creation_input_tokens?: number } }
+interface CcReply { ok: boolean; message?: string; cancelled?: boolean; text?: string; structured?: { actions?: { outil?: string; entree?: Input }[]; reponse?: string }; models?: string[]; modelUsage?: Record<string, { inputTokens?: number; outputTokens?: number; cacheReadInputTokens?: number; cacheCreationInputTokens?: number }>; usage?: { input_tokens?: number; output_tokens?: number; cache_read_input_tokens?: number; cache_creation_input_tokens?: number } }
+/** Compte une réponse de Claude Code modèle par modèle : il appelle aussi Haiku pour des tâches annexes, en plus du modèle
+ *  choisi (Opus, Sonnet). L'appel revient au modèle principal (`models[0]`) ; sans `modelUsage` (vieille app), tout lui revient. */
+function recordCc(r: CcReply, cfg: AiConfig): void {
+  const main = r.models?.[0] ?? (cfg.ccModel || 'claude-code'), per = Object.entries(r.modelUsage ?? {});
+  if (per.length) {
+    for (const [model, u] of per) usage.record('claudecode', model, { input: u.inputTokens, output: u.outputTokens, cacheRead: u.cacheReadInputTokens, cacheWrite: u.cacheCreationInputTokens, calls: model === main ? 1 : 0 });
+  } else if (r.usage) usage.record('claudecode', main, { input: r.usage.input_tokens, output: r.usage.output_tokens, cacheRead: r.usage.cache_read_input_tokens, cacheWrite: r.usage.cache_creation_input_tokens });
+}
 
 async function loopClaudeCode(cfg: AiConfig, system: string, user: string, tools: Tool[], exec: Exec, signal?: AbortSignal): Promise<string> {
   if (!cc.onMac()) throw new Error('Claude Code s’utilise depuis l’app Studio pour Mac.');
@@ -425,7 +437,7 @@ async function loopClaudeCode(cfg: AiConfig, system: string, user: string, tools
   const ask = async (sys: string, prompt: string, structured: boolean): Promise<CcReply> => {
     if (signal?.aborted) throw new Error('Arrêté.');
     const r = await native.call('claude', 'run', { run, system: sys, prompt, model: cfg.ccModel, effort: cfg.effort, tools: structured }, 620000) as unknown as CcReply;
-    if (r.usage) usage.record('claudecode', r.models?.[0] ?? (cfg.ccModel || 'claude-code'), { input: r.usage.input_tokens, output: r.usage.output_tokens, cacheRead: r.usage.cache_read_input_tokens, cacheWrite: r.usage.cache_creation_input_tokens });
+    recordCc(r, cfg);
     if (!r.ok) { if (r.message?.includes('pas connecté')) cc.last = { ...(cc.last ?? { installed: true }), loggedIn: false }; throw new Error(r.message ?? 'Erreur de Claude Code.'); }
     return r;
   };
@@ -576,7 +588,7 @@ export async function vision<T = unknown>({ system, prompt, images, schema, prov
     signal?.addEventListener('abort', stop, { once: true });
     try {
       const r = await native.call('claude', 'run', { run, system, prompt, model: cfg.ccModel, effort: cfg.effort, images, ...(schema ? { schema: JSON.stringify(schema) } : {}) }, 620000) as unknown as CcReply & { structured?: unknown };
-      if (r.usage) usage.record('claudecode', r.models?.[0] ?? (cfg.ccModel || 'claude-code'), { input: r.usage.input_tokens, output: r.usage.output_tokens, cacheRead: r.usage.cache_read_input_tokens, cacheWrite: r.usage.cache_creation_input_tokens });
+      recordCc(r, cfg);
       if (!r.ok) { if (r.message?.includes('pas connecté')) cc.last = { ...(cc.last ?? { installed: true }), loggedIn: false }; throw new Error(r.message ?? 'Erreur de Claude Code.'); }
       return done((r.text ?? '').trim(), (r.structured as T | undefined) ?? null);
     } finally { signal?.removeEventListener('abort', stop); }

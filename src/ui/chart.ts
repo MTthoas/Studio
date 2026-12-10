@@ -52,7 +52,8 @@ function ticks(points: Point[]): string {
  * Histogramme empilé : une couleur par série (ex. un dépôt par rôle), lignes de repère, une date par semaine,
  * infobulle détaillée par jour. Une seule série donne un histogramme simple.
  */
-export function stacked(series: Series[], { unit, units = unit + 's', summary }: { unit: string; units?: string; summary: string }): string {
+/** `marks` remplace les repères par semaine (colonnes qui ne sont pas des jours : heures d'une fenêtre…) : index de colonne et texte. */
+export function stacked(series: Series[], { unit, units = unit + 's', summary, marks }: { unit: string; units?: string; summary: string; marks?: { at: number; label: string }[] }): string {
   const days = series[0]?.points ?? [];
   const totals = days.map((_, i) => series.reduce((a, s) => a + (s.points[i]?.value ?? 0), 0));
   const max = Math.max(1, ...totals), peak = Math.max(0, ...totals);
@@ -64,7 +65,7 @@ export function stacked(series: Series[], { unit, units = unit + 's', summary }:
     return `<span class="ch-col${i === days.length - 1 ? ' now' : ''}" data-tip="${esc(`${d.label} · ${word(tot)}${detail ? ` (${detail})` : ''}`)}"><b style="height:${tot ? Math.max(4, tot / max * 100) : 0}%">${segs}</b></span>`;
   }).join('');
   return `<figure class="ch ch-stack" role="img" aria-label="${esc(summary)}">
-    <div class="ch-plot"><span class="ch-grid" aria-hidden="true"><i></i><i></i><i></i></span>${peak ? `<span class="ch-max">${esc(fmt(peak))}</span>` : ''}${cols}</div>${ticks(days)}
+    <div class="ch-plot"><span class="ch-grid" aria-hidden="true"><i></i><i></i><i></i></span>${peak ? `<span class="ch-max">${esc(fmt(peak))}</span>` : ''}${cols}</div>${marks ? `<figcaption class="ch-ticks">${marks.map(m => `<span style="--x:${((m.at + .5) / Math.max(1, days.length) * 100).toFixed(2)}%">${esc(m.label)}</span>`).join('')}</figcaption>` : ticks(days)}
     <table class="sr-only"><caption>${esc(summary)}</caption>${days.map((d, i) => totals[i] ? `<tr><th>${esc(d.label)}</th><td>${esc(word(totals[i] ?? 0))}</td></tr>` : '').join('')}</table></figure>`;
 }
 /** Somme des `n` derniers jours, et des `n` d'avant (pour une tendance). */

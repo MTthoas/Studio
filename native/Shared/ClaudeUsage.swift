@@ -31,7 +31,16 @@ final class ClaudeUsage {
 
     // MARK: Tokens consommés (journaux locaux)
 
-    private struct Entry { let id: String; let at: TimeInterval; let model: String; let input: Int; let output: Int; let cacheRead: Int; let cacheWrite: Int }
+    private struct Entry {
+        let id: String; let at: TimeInterval; let model: String
+        /// Qui a lancé Claude Code : "agents" (`claude -p`, comme les agents de Studio), "terminal" (session interactive), "other" (IDE…).
+        let src: String
+        let input: Int; let output: Int; let cacheRead: Int; let cacheWrite: Int
+        func merged(_ o: Entry) -> Entry {
+            Entry(id: id, at: min(at, o.at), model: model, src: src, input: max(input, o.input), output: max(output, o.output), cacheRead: max(cacheRead, o.cacheRead), cacheWrite: max(cacheWrite, o.cacheWrite))
+        }
+    }
+    private static let dayFormat: DateFormatter = { let f = DateFormatter(); f.locale = Locale(identifier: "en_US_POSIX"); f.dateFormat = "yyyy-MM-dd"; return f }()
     private struct Sum {
         var input = 0, output = 0, cacheRead = 0, cacheWrite = 0, calls = 0
         mutating func add(_ e: Entry) { input += e.input; output += e.output; cacheRead += e.cacheRead; cacheWrite += e.cacheWrite; calls += 1 }
@@ -42,7 +51,7 @@ final class ClaudeUsage {
     private var states: [String: FileState] = [:]
     private var cached: (at: Date, value: [String: Any])?
     private let queue = DispatchQueue(label: "studio.claude-usage")
-    private static let keep: TimeInterval = 8 * 86400
+    private static let keep: TimeInterval = 91 * 86400 // la page Utilisation montre jusqu'à 90 jours
     private static let needle = Data("\"usage\"".utf8)
 
     /// Journaux de session modifiés depuis `limit`, tous projets confondus.
@@ -79,17 +88,22 @@ final class ClaudeUsage {
             if model.isEmpty || model.hasPrefix("<") { continue }
             let mid = m["id"] as? String ?? "", rid = e["requestId"] as? String ?? ""
             let id = mid.isEmpty && rid.isEmpty ? UUID().uuidString : mid + ":" + rid
-            let entry = Entry(id: id, at: at, model: model, input: u["input_tokens"] as? Int ?? 0, output: u["output_tokens"] as? Int ?? 0,
+            // `entrypoint` : « sdk-cli » pour `claude -p` (agents de Studio), « cli » pour le terminal ; absent des vieux journaux.
+            let ep = e["entrypoint"] as? String ?? ""
+            let src = ep.hasPrefix("sdk") ? "agents" : ep.isEmpty || ep == "cli" ? "terminal" : "other"
+            let entry = Entry(id: id, at: at, model: model, src: src, input: u["input_tokens"] as? Int ?? 0, output: u["output_tokens"] as? Int ?? 0,
                               cacheRead: u["cache_read_input_tokens"] as? Int ?? 0, cacheWrite: u["cache_creation_input_tokens"] as? Int ?? 0)
-            // Une même réponse est écrite sur plusieurs lignes (une par bloc) : on garde la plus complète.
-            if let i = st.index[id] { if entry.output >= st.entries[i].output { st.entries[i] = entry } }
+            // Une même réponse est écrite sur plusieurs lignes (une par bloc) : on garde le maximum de chaque compteur.
+            if let i = st.index[id] { st.entries[i] = st.entries[i].merged(entry) }
             else { st.index[id] = st.entries.count; st.entries.append(entry) }
         }
         st.offset += UInt64(chunk.count)
         return st
     }
 
-    /// Tokens consommés par Claude Code sur ce Mac : 5 dernières heures, aujourd'hui, 7 jours, et par modèle sur 7 jours.
+    /// Tokens consommés par Claude Code sur ce Mac : 5 dernières heures, aujourd'hui, 7 jours, par modèle sur 7 jours,
+    /// `days` : chaque jour local (AAAA-MM-JJ) des 90 derniers, par origine et par modèle ; `slots` : tranches de 10 minutes (`t` en secondes)
+    /// sur 7 jours, par origine (`src`) et par modèle.
     func local(done: @escaping ([String: Any]) -> Void) {
         queue.async {
             if let c = self.cached, Date().timeIntervalSince(c.at) < 20 { return done(c.value) }
@@ -99,11 +113,15 @@ final class ClaudeUsage {
                 alive.insert(f.path)
                 guard let st = self.read(f, since: limit) else { continue }
                 // Une session reprise recopie son historique : chaque réponse n'est comptée qu'une fois.
-                for e in st.entries { if let o = best[e.id], o.output >= e.output { continue }; best[e.id] = e }
+                for e in st.entries where e.at >= limit { best[e.id] = best[e.id]?.merged(e) ?? e }
             }
             self.states = self.states.filter { alive.contains($0.key) }
             let h5 = t - 5 * 3600, day = Calendar.current.startOfDay(for: now).timeIntervalSince1970, d7 = t - 7 * 86400
-            var last5 = Sum(), today = Sum(), week = Sum(), models: [String: Sum] = [:]
+            var last5 = Sum(), today = Sum(), week = Sum(), models: [String: Sum] = [:], perDay: [String: Sum] = [:]
+            // Tranches de 10 minutes sur 7 jours (et 10 minutes de marge) : de quoi tracer une fenêtre de 5 heures ou d'une semaine.
+            var perSlot: [String: Sum] = [:]
+            for e in best.values where e.at >= d7 - 600 { perSlot["\(Int(e.at / 600) * 600)|\(e.src)|\(e.model)", default: Sum()].add(e) }
+            for e in best.values { perDay[Self.dayFormat.string(from: Date(timeIntervalSince1970: e.at)) + "|" + e.src + "|" + e.model, default: Sum()].add(e) }
             for e in best.values where e.at >= d7 {
                 week.add(e); models[e.model, default: Sum()].add(e)
                 if e.at >= day { today.add(e) }
@@ -111,7 +129,15 @@ final class ClaudeUsage {
             }
             let rows: [[String: Any]] = models.sorted { ($0.value.input + $0.value.output + $0.value.cacheWrite) > ($1.value.input + $1.value.output + $1.value.cacheWrite) }
                 .prefix(8).map { var r = $0.value.json; r["model"] = $0.key; return r }
-            let value: [String: Any] = ["ok": true, "local": ["h5": last5.json, "today": today.json, "d7": week.json, "models": rows]]
+            let days: [[String: Any]] = perDay.sorted { $0.key < $1.key }.map { kv in
+                let parts = kv.key.split(separator: "|", maxSplits: 2).map(String.init)
+                var r = kv.value.json; r["day"] = parts[0]; r["src"] = parts[1]; r["model"] = parts[2]; return r
+            }
+            let slots: [[String: Any]] = perSlot.map { kv in
+                let parts = kv.key.split(separator: "|", maxSplits: 2).map(String.init)
+                var r = kv.value.json; r["t"] = Int(parts[0]) ?? 0; r["src"] = parts[1]; r["model"] = parts[2]; return r
+            }
+            let value: [String: Any] = ["ok": true, "local": ["h5": last5.json, "today": today.json, "d7": week.json, "models": rows, "days": days, "slots": slots]]
             self.cached = (at: now, value: value)
             done(value)
         }

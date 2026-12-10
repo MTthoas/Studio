@@ -212,8 +212,13 @@ final class ClaudeCode {
             guard let j = parsed else { return done(["ok": false, "message": "Réponse illisible de Claude Code (code \(r.status))."]) }
             let isError = j["is_error"] as? Bool ?? false
             let text = j["result"] as? String ?? ""
+            // Modèle principal en tête (le plus coûteux, puis le plus bavard) : Claude Code appelle aussi Haiku pour des
+            // tâches annexes, et l'ordre des clés d'un dictionnaire est quelconque. `modelUsage` donne les tokens de chacun : la page Utilisation les range modèle par modèle, l'appel sous `models[0]`.
+            let mu = j["modelUsage"] as? [String: Any] ?? [:]
+            let weight = { (k: String) -> (Double, Int) in let v = mu[k] as? [String: Any] ?? [:]; return ((v["costUSD"] as? NSNumber)?.doubleValue ?? 0, (v["outputTokens"] as? NSNumber)?.intValue ?? 0) }
             var out: [String: Any] = ["ok": !isError, "text": text, "usage": j["usage"] ?? [:],
-                                      "models": Array((j["modelUsage"] as? [String: Any] ?? [:]).keys),
+                                      "models": mu.keys.sorted { weight($0) != weight($1) ? weight($0) > weight($1) : $0 < $1 },
+                                      "modelUsage": mu,
                                       "durationMs": j["duration_ms"] ?? 0]
             if let s = j["structured_output"] { out["structured"] = s }
             if isError {
