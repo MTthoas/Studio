@@ -367,7 +367,7 @@ export function detail(dir: string, session: string): Promise<Record<string, unk
     await prune();
     const f = await file(dir, session), st = f && await refresh(f);
     if (!f || !st) return null;
-    return { ...summary(f, st), actions: st.actions.slice(-80), subagents: await subagents(dir, session) };
+    return { ...summary(f, st), actions: st.actions.slice(-300), subagents: await subagents(dir, session) };
   });
 }
 
@@ -378,7 +378,7 @@ export function subagent(dir: string, session: string, agent: string): Promise<R
     if (!AGENT_ID.test(agent)) return null;
     const f = (await subagentFiles(dir, session)).find(x => agentID(x.path) === agent), st = f && await refresh(f.path);
     if (!f || !st) return null;
-    return { ...summary(f.path, st), agent: await subSummary(f.path, st), actions: st.actions.slice(-80), subagents: await subagents(dir, session) };
+    return { ...summary(f.path, st), agent: await subSummary(f.path, st), actions: st.actions.slice(-300), subagents: await subagents(dir, session) };
   });
 }
 

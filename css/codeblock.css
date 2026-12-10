@@ -1,0 +1,12 @@
+/* Blocs de code des discussions : en-tête (langage, Copier) et code. Voir src/ui/codeblock.ts. */
+.cb { margin: 8px 0; border: 1px solid var(--border); border-radius: 8px; background: var(--surface-2); overflow: hidden; white-space: normal; text-align: left; }
+.cb-h { display: flex; align-items: center; justify-content: space-between; min-height: 28px; padding: 0 4px 0 12px; border-bottom: 1px solid var(--border); font: var(--t-1) var(--mono); color: var(--text-3); }
+.cb-h::before { content: attr(data-lang); }
+.cb-h[data-lang=""]::before { content: "code"; }
+.cb pre, .md .cb pre { margin: 0; padding: 10px 12px; border: 0; border-radius: 0; background: none; overflow-x: auto; max-height: 420px; font: var(--t-1)/1.55 var(--mono); white-space: pre; user-select: text; -webkit-user-select: text; }
+.cb pre code { background: none; border: 0; padding: 0; font: inherit; }
+.cb-copy { display: inline-grid; place-items: center; flex: none; width: 24px; height: 24px; padding: 0; border: 0; border-radius: 6px; background: none; color: var(--text-3); cursor: pointer; }
+.cb-copy:hover { background: var(--hover); color: var(--text); }
+.cb-copy:focus-visible { outline: none; box-shadow: 0 0 0 2px var(--accent-soft); }
+.cb-copy.ok { color: var(--ok, var(--text)); }
+.cb-copy .ic { width: 14px; height: 14px; }

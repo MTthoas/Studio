@@ -56,6 +56,7 @@ import { $, $$, el, icon, agentIcon, logo, kbd, keys, matches, isMac, rel, until
 import type { MenuItem } from './ui/kit.ts';
 import * as sky from './ui/sky.ts';
 import * as motion from './ui/motion.ts';
+import * as codeblock from './ui/codeblock.ts';
 import * as cat from './ui/cat.ts';
 import type { Block, Note, NoteDoc, Version, ViewState } from './types.ts';
 import type { Graph, GraphInput } from './lib/graph.ts';
@@ -243,7 +244,7 @@ let zonePick: Zone | '' = '';
 const zone = (): Zone => zonePick || zoneOf(ui.view.type);
 
 function renderRail(z: Zone, dots: Partial<Record<Zone, number>>) {
-  const btn = (k: Zone) => `<button class="rail-btn" data-zone="${k}" title="${ZONES[k].label}" aria-label="${ZONES[k].label}">${ZONES[k].icon === 'agent' ? agentIcon('rail') : icon(ZONES[k].icon)}${dots[k] ? `<i class="rail-dot${k === 'pilot' ? ' live' : ''}"></i>` : ''}</button>`;
+  const btn = (k: Zone) => `<button class="rail-btn" data-zone="${k}" title="${ZONES[k].label}" aria-label="${ZONES[k].label}">${ZONES[k].icon === 'agent' ? agentIcon('rail') : icon(ZONES[k].icon)}<span class="rail-lb">${ZONES[k].label}</span>${dots[k] ? `<i class="rail-dot${k === 'pilot' ? ' live' : ''}"></i>` : ''}</button>`;
   paintIfChanged(need('#rail'), `
     <button class="ws rail-logo" data-act="workspace" aria-label="Menu Studio" title="Studio">${logo()}</button>
     <button class="rail-btn" data-act="palette" title="Rechercher (${keys(SC.palette)})" aria-label="Rechercher">${icon('search')}</button>
@@ -1605,7 +1606,7 @@ window.carnet = { flush: async () => { await flushAll(); }, settings: () => hub.
   term: (p: unknown) => terminal.onNative(p), termClose: () => terminal.closeFocused() };
 
 async function start() {
-  i18n.init(); i18n.guard(k => store.findByTitle(k)?.title.trim() === k); applyTheme(); motion.init(); cat.init();
+  i18n.init(); i18n.guard(k => store.findByTitle(k)?.title.trim() === k); applyTheme(); motion.init(); codeblock.init(); cat.init();
   if (!VIEWS[ui.view?.type] && ui.view?.type !== 'tag') ui.view = { type: 'home' };
   await hub.gate(); // coffre : rien n'est lu avant le déverrouillage
   const pbHost = $('#projbar'); if (pbHost) projbar.mount(pbHost); // squelette jusqu'à `configure`, plus bas

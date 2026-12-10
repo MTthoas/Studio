@@ -292,7 +292,7 @@ final class CodexSessions {
             guard let (f, m, sub) = self.find(s, session), let st = self.refresh(f) else { return done(["ok": false, "message": "Conversation Codex introuvable."]) }
             var r = self.summary(f, m, st, sub: sub)
             r["ok"] = true
-            r["actions"] = st.actions.suffix(80).map { $0.json }
+            r["actions"] = st.actions.suffix(300).map { $0.json }
             r["subagents"] = [Any]()
             done(r)
         }

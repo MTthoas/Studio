@@ -5,7 +5,7 @@ Agents et copies : agents.md. Salon : salon.md.
 ## Page projet et barre latérale
 - **Cockpit Stack** : `native/Shared/Stack.swift` (`project stack`, corps `{project, op?, repo?, rel?, script?}`) ↔ `src/features/projects/stack.ts` (onglets `archi`, `api`, `data`, `tests`, `env`, préfixe `sk-`, `css/stack.css`).
 - Stack, sûreté : analyse en lecture seule, noms des variables `.env*` jamais leurs valeurs, ne lance que des scripts déclarés dans un `package.json`.
-- **Onglets** (`page.ts`) : une seule rangée (`tabsHTML` : les principaux, le reste dans « Plus ▾ » `moreTabs`, `data-pj="tabs-more"`, jamais de titres de familles) ; dossier = un bouton + « … » (`folderMenu`) ; aperçu en blocs `<details>` repliés (`fold`).
+- **Onglets** (`page.ts`) : rangée `tabsHTML` (`.lv-tabs.pj-tabs`, texte seul) sous l’en-tête des pages d’outils, Agents en tête ; Claude Code, Tâches et Flux n’y figurent que si on y est (`HIDDEN_TABS`). Le Salon plein écran garde le menu `moreTabs` (`data-pj="tabs-more"`). Dossier = un bouton + « … » (`folderMenu`) ; aperçu en `<details>` (`fold`).
 - **Barre latérale d'un projet** : seulement « Salon » (`.side-salon`, en tête, mis en avant ; dessous les conversations de `sideSessions`, `data-pj-salon` → `salon.openThread`), « Serveur » s'il y en a, et l'onglet ouvert.
 - « Claude Code » retiré de la barre le 24 nov. 2026 (le Salon est l'entrée centrale) ; l'onglet reste dans la fiche. Une entrée « Salon » ouvre le Salon du dernier projet (`studio.salon.last`) en tête de « Piloter » (`.side-salon-top`).
 - **Couleur d'un projet** : `page.ts` pose `--c:var(--c-<hue>)` sur `.pj-head` et `.pj-card` ; tout ce qui est dedans peut s'en teinter en CSS.

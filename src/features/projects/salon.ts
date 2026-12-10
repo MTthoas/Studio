@@ -20,7 +20,7 @@
 import * as bridge from '../../integrations/remote.ts';
 import * as quota from '../../integrations/quota.ts';
 import * as usage from '../../integrations/usage.ts';
-import { syncFeed, nameOf, live, working, copyStage, copyAct, answerHTML, modelName, modelOptions, loadLocalModels, EFFORTS, cleanUp, sideMenu, machineOptions, keepMachine } from './sessions.ts';
+import { syncFeed, short, FEED_MAX, nameOf, live, working, copyStage, copyAct, answerHTML, modelName, modelOptions, loadLocalModels, EFFORTS, cleanUp, sideMenu, machineOptions, keepMachine } from './sessions.ts';
 import * as infra from './infra.ts';
 import * as monitor from './monitor.ts';
 import * as pub from './pubcard.ts';
@@ -31,7 +31,8 @@ import * as subagents from './subagents.ts';
 import * as attach from './attach.ts';
 import * as choices from './choices.ts';
 import { AUTO, pickFor, label as autoLabel, TIERS, routes, setRoute } from './autopick.ts';
-import { exchanges } from './team.ts';
+import { exchanges, diffHTML, hasDiff } from './team.ts';
+import * as codeblock from '../../ui/codeblock.ts';
 import * as flux from './flux.ts';
 import * as catface from '../../ui/catface.ts';
 import * as projIcons from '../../ui/projicons.ts';
@@ -131,13 +132,14 @@ const pjColor = (pid: string): string => { const h = model.byId(pid)?.hue; retur
 //   - sur disque (localStorage, une clé par projet, CACHE_PROJECTS projets au plus), un instantané allégé : la liste
 //     des fils, les lancements, les copies et les CACHE_THREADS derniers fils lus, sans les étapes techniques.
 // Écrit au plus toutes les 5 s, et quand la fenêtre passe en arrière-plan. Trop gros : on retire des fils jusqu'à passer.
-const CACHE = 'studio.salon.cache', CACHE_PROJECTS = 6, CACHE_THREADS = 8, CACHE_BYTES = 1_200_000, CACHE_ACTIONS = 250;
+const CACHE = 'studio.salon.cache', CACHE_PROJECTS = 6, CACHE_THREADS = 8, CACHE_BYTES = 1_200_000, CACHE_ACTIONS = 300;
 const states = new Map<string, State>();
 interface Snap { at: number; sessions: Session[]; runs: AgentRun[]; queued: Queued[]; trees: Worktree[]; detail: [string, Detail][]; board: [string, BoardMsg[]][] }
-/** Ce que le Salon montre d'un fil : messages, passations, tests lancés et dernière action (pour « lit app.ts »). */
-const keep = (a: Action, i: number, all: Action[]): boolean => !a.kind.startsWith('tool:') || a.kind === 'tool:Agent' || a.kind === 'tool:Task' || (a.kind === 'tool:Bash' && TESTS.test(a.text)) || i === all.length - 1;
+/** Ce que le cache garde d'un fil : messages, passations et étapes d'outils (une ligne chacune, sans le texte des diffs). */
 function slim(d: Detail): Detail {
-  const actions = d.actions.filter(keep).slice(-CACHE_ACTIONS).map(a => ({ at: a.at, kind: a.kind, text: a.text.slice(0, 20000), ...(a.to ? { to: a.to } : {}), ...(a.body ? { body: a.body.slice(0, 4000) } : {}) }));
+  const actions = d.actions.slice(-CACHE_ACTIONS).map(a => a.kind.startsWith('tool:') && a.kind !== 'tool:Agent' && a.kind !== 'tool:Task'
+    ? { at: a.at, kind: a.kind, text: a.text.slice(0, 400), ...(a.add != null ? { add: a.add } : {}), ...(a.del != null ? { del: a.del } : {}) }
+    : { at: a.at, kind: a.kind, text: a.text.slice(0, 20000), ...(a.to ? { to: a.to } : {}), ...(a.body ? { body: a.body.slice(0, 4000) } : {}) });
   return { ...d, actions, subagents: d.subagents?.map(x => ({ ...x, report: x.report?.slice(0, 8000), prompt: x.prompt?.slice(0, 4000) })) };
 }
 function fromDisk(pid: string): State | null {
@@ -543,7 +545,30 @@ function msgHTML(w: Who, at: number, body: string, o: { cls?: string; tag?: stri
 const noteHTML = (html: string, at: number, brief = ''): string => brief
   ? `<details class="sl-note"><summary><span>${html}</span><time>${esc(hm(at))}</time>${icon('chevron')}</summary><div class="sl-brief">${esc(brief)}</div></details>`
   : `<p class="sl-note"><span>${html}</span><time>${esc(hm(at))}</time></p>`;
-const plain = (t: string): string => `<p class="sl-plain">${esc(t)}</p>`;
+/** Mon message : texte brut, et ses ```blocs``` rendus en blocs de code (copiables). */
+const plain = (t: string): string => {
+  const parts = codeblock.split(t);
+  return parts ? `<div class="sl-plain sl-mine">${parts.map(x => x.code ? codeblock.html(x.lang, x.text) : `<span>${esc(x.text)}</span>`).join('')}</div>` : `<p class="sl-plain">${esc(t)}</p>`;
+};
+
+// ---------- Étapes de l'agent (outils), comme dans Claude Code : une ligne par étape, le diff d'une écriture dessous ----------
+const STEP: Record<string, string> = { Read: 'Lu', Grep: 'Cherché', Glob: 'Cherché', Bash: 'Lancé', Edit: 'Modifié', MultiEdit: 'Modifié', NotebookEdit: 'Modifié', Write: 'Fichier écrit', WebSearch: 'Cherché sur le web', WebFetch: 'Page lue', TodoWrite: 'Plan mis à jour' };
+/** Au-delà, le groupe d'étapes se replie sous son résumé. */
+const STEPS_OPEN = 4;
+const brief = (t: string, n: number): string => { const one = t.replace(/\s*\n\s*/g, ' ⏎ ').trim(); return one.length > n ? `${one.slice(0, n - 1)}…` : one; };
+function actHTML(a: Action): string {
+  const k = a.kind.slice(5), file = FILE_TOOL.test(k);
+  if (hasDiff(a)) return `<li class="sl-tool sl-tool-diff">${diffHTML(a, short(a.file ?? '', null)).replace('<details class="tm-diff" open>', '<details class="tm-diff">')}</li>`; // replié dans le fil : la ligne suffit, le diff est à un clic
+  const text = file ? short(a.text, null) : k === 'Bash' ? noCd(a.text) : a.text, n = file && (a.add != null || a.del != null) ? `<span class="tm-n"><b class="tm-add">+${esc(String(a.add ?? 0))}</b><b class="tm-del">−${esc(String(a.del ?? 0))}</b></span>` : '';
+  return `<li class="sl-tool" data-copy="${esc(a.text)}"><b>${esc(STEP[k] ?? k)}</b>${text.trim() ? `<code title="${esc(a.text.slice(0, 600))}">${esc(brief(text, 140))}</code>` : ''}${n}${a.text.trim() ? codeblock.copyBtn() : ''}</li>`;
+}
+function stepsHTML(g: Action[]): string {
+  const rows = `<ul>${g.map(actHTML).join('')}</ul>`;
+  if (g.length <= STEPS_OPEN) return `<div class="sl-tools">${rows}</div>`;
+  const files = [...new Set(g.filter(a => FILE_TOOL.test(a.kind.slice(5))).map(a => (a.file ?? a.text).split('/').pop() ?? '').filter(Boolean))];
+  const gist = files.length ? `${files.slice(0, 3).join(', ')}${files.length > 3 ? ` +${files.length - 3}` : ''}` : brief(g[0]?.text ?? '', 60);
+  return `<details class="sl-tools"><summary>${icon('chevron')}<strong>${g.length} étapes</strong><span data-no-i18n>${esc(gist)}</span></summary>${rows}</details>`;
+}
 /** Markdown d'un paragraphe, gardé en mémoire : le fil est recalculé à chaque relecture (toutes les secondes quand
  *  l'équipe travaille), le texte déjà rendu ne l'est pas une seconde fois. */
 const rendered = new Map<string, string>();
@@ -639,10 +664,15 @@ const hashOf = (t: string): string => { let h = 5381; for (let i = 0; i < t.leng
 function itemsOf(d: Detail, crew: Crew, board: BoardMsg[]): { items: Item[]; ask: boolean } {
   const out: Item[] = [], seq = new Map<string, number>(), nth = new Map<string, number>();
   const add = (at: number, k: string, html: string, who = '', id = String(at)): void => { const key = `${k}|${id}`, n = seq.get(key) ?? 0; seq.set(key, n + 1); out.push({ at, key: n ? `${key}|${n}` : key, html, who }); };
-  let lastTests = 0, lastText = -1;
+  let lastText = -1, steps: Action[] = [];
   const spoken: string[] = [];
+  // Étapes d'outils consécutives : un seul bloc, posé avant ce qui les suit (clé = première étape, stable quand le groupe grandit).
+  const flush = (): void => { const f = steps[0]; if (f) add(ms(f.at), 'steps', stepsHTML(steps)); steps = []; };
+  if (d.actions.length >= FEED_MAX) add(ms(d.actions[0]?.at ?? '') - 1, 'cut', '<p class="sl-note"><span>Début du fil masqué : seules les dernières étapes sont affichées</span></p>');
   d.actions.forEach((a, i) => {
     const at = ms(a.at);
+    if (a.kind.startsWith('tool:') && a.kind !== 'tool:Agent' && a.kind !== 'tool:Task') { steps.push(a); return; }
+    flush();
     if (a.kind === 'prompt') { const u = porter.unwrap(a.text); add(at, 'me', msgHTML(crew.me, at, plain(u.text) + attach.galleryHTML(a.images), u.forced ? { tag: `${icon('bolt')}forcé` } : {}), 'me'); return; }
     if (a.kind === 'compact') { add(at, 'compact', noteHTML('Contexte plein : conversation résumée', at)); return; }
     if (a.kind === 'tool:Agent' || a.kind === 'tool:Task') {
@@ -655,16 +685,12 @@ function itemsOf(d: Detail, crew: Crew, board: BoardMsg[]): { items: Item[]; ask
       add(at, 'delegate', noteHTML(`${face(crew.main, 'idle', 'mini')}${nameBtn(crew.main)} a confié${what} à ${face(w, 'idle', 'mini')}${nameBtn(w, 'sl-nm')}`, at, a.body ?? ''));
       return;
     }
-    if (a.kind.startsWith('tool:')) {
-      // Un seul événement lisible : les tests ont été lancés (pas la commande).
-      if (a.kind === 'tool:Bash' && TESTS.test(a.text) && at - lastTests > 90e3) { lastTests = at; add(at, 'tests', noteHTML('Les tests sont lancés', at)); }
-      return;
-    }
     lastText = i; spoken.push(norm(a.text));
     // Le message suivant de l'utilisateur : la réponse à ses questions à choix, marquée d'un ✓.
     const next = a.text.includes('```studio-question') ? d.actions.slice(i + 1).find(x => x.kind === 'prompt') : undefined;
     add(at, 'ai', msgHTML(crew.main, at, talk(a.text, next ? porter.unwrap(next.text).text : ''), { cls: 'ai' }), 'main');
   });
+  flush();
   // Comptes rendus des sous-agents : un message de leur part à l'agent principal, replié s'il est long.
   for (const s of d.subagents ?? []) {
     const w = crew.subs.get(s.id); if (s.live || !s.report || !w) continue;
@@ -1092,7 +1118,7 @@ let chatMemo: { d: Detail; b: BoardMsg[]; work: boolean; html: string } | null =
 function chatOf(d: Detail, crew: Crew, work: boolean): string {
   const b = d.worktree ? S.board.get(d.worktree) ?? [] : [];
   if (chatMemo?.d === d && chatMemo.b === b && chatMemo.work === work) return chatMemo.html;
-  const html = itemsOf(d, crew, b).items.slice(-60).map(i => i.html).join('') + (work ? typing(crew, d) : '');
+  const html = itemsOf(d, crew, b).items.slice(-120).map(i => i.html).join('') + (work ? typing(crew, d) : '');
   chatMemo = { d, b, work, html };
   return html;
 }
@@ -1644,6 +1670,7 @@ function bind(r: HTMLElement): void {
     if (act === 'ctab') { const v = t.dataset.v; colTab = asTab(v); keepTab(); if (colTab === 'team') wide = false; showCol(r); paint(); return; }
     if (act === 'wide') { wide = !wide; paint(); return; }
     if (act === 'play') { openPlay(); return; }
+    if (act === 'code') { codeblock.insert(need<HTMLTextAreaElement>('.sl-comp textarea', r)); return; }
     if (act === 'copy' || act === 'quote' || act === 'keep') {
       // Le texte du message tel qu'il est lu, sans l'en-tête ni les gestes ; les blocs repliés sont compris.
       const bd = t.closest('.sl-msg')?.querySelector('.sl-bd'); if (!bd) return;
@@ -1764,6 +1791,9 @@ function bind(r: HTMLElement): void {
     if (target(e) instanceof HTMLTextAreaElement && e.key === 'Enter' && !e.shiftKey && !e.isComposing) { e.preventDefault(); void send(); }
     // ⇧⌘↵ : message forcé (le tour en cours est coupé, le portier le remet à l'agent tout de suite).
     if (target(e) instanceof HTMLTextAreaElement && e.key === 'Enter' && e.shiftKey && (e.metaKey || e.ctrlKey) && !e.isComposing) { e.preventDefault(); void send('', true); }
+    // ⌥⌘C : bloc de code autour de la sélection (ou vide, curseur dedans).
+    const tc = target(e);
+    if (tc instanceof HTMLTextAreaElement && tc.closest('.sl-comp') && e.code === 'KeyC' && e.altKey && (e.metaKey || e.ctrlKey)) { e.preventDefault(); codeblock.insert(tc); return; }
     // ↑ dans un champ vide : reprend le dernier message envoyé dans ce fil, pour le corriger ou le renvoyer.
     const ta0 = target(e);
     if (ta0 instanceof HTMLTextAreaElement && e.key === 'ArrowUp' && !ta0.value && !e.altKey) {
@@ -1912,7 +1942,7 @@ export function mount(box: HTMLElement, proj: Project, o: { openTech: (session: 
   box.innerHTML = `<aside class="sl-side" aria-label="Fils du projet"><div class="sl-side-h"><button type="button" class="sl-proj" data-pj="proj-menu" data-sl-projbtn aria-haspopup="menu" title="Changer de projet">${projIcons.tile(proj)}<span>${esc(proj.name)}</span>${icon('chevron')}</button><span class="sl-n" data-sl-n title="Fils"></span></div><button type="button" class="sl-add" data-sl="new" title="Nouveau fil (⌥N)"><i aria-hidden="true">${icon('plus')}</i><span>Nouveau fil</span></button><label class="sl-q">${icon('search')}<input type="search" data-sl-q placeholder="Chercher un fil…" aria-label="Chercher un fil" value="${esc(query)}"><kbd aria-hidden="true">/</kbd></label><div class="sl-filt" data-sl-filt role="toolbar" aria-label="Filtrer les fils"></div><div class="sl-list" data-sl-list></div><details class="sl-side-x" data-sl-x hidden><summary title="Ranger les fils, VPS, consommation du fil">${icon('more')}<span>Plus</span></summary><div class="sl-side-tools" data-sl-tools></div><button type="button" class="sl-vps" data-sl="vps" data-sl-vps hidden></button><div class="sl-side-cons" data-sl-cons></div></details></aside>
     <section class="sl-center"><header class="sl-top">${o.bar ?? ''}<button type="button" class="icon-btn sl-back" data-sl="threads" title="Fils" aria-label="Fils">${icon('back')}</button><button type="button" class="sl-proj sl-proj-mini" data-pj="proj-menu" data-sl-projbtn aria-haspopup="menu" title="Changer de projet" aria-label="Changer de projet">${projIcons.tile(proj)}</button><div class="sl-head" data-sl-head></div><div class="sl-modes" data-sl-modes></div></header><i class="sl-live" data-sl-live aria-hidden="true"></i><div class="sl-feed" data-sl-feed role="log" aria-live="polite" aria-label="Discussion"></div><button type="button" class="sl-down" data-sl="down" data-sl-down hidden>Nouveaux messages ${icon('chevron')}</button>
       <form class="sl-comp" autocomplete="off"><div class="sl-drop" aria-hidden="true">${icon('upload')}<span>Dépose tes images ici</span></div><textarea rows="1" aria-label="Ton message" placeholder="Dis à l’équipe ce que tu veux faire…"></textarea>${attach.stripHTML()}
-        <div class="sl-comp-row"><label class="sl-mode" data-sl-mode hidden><select name="mode" aria-label="Mode"><option value="edit">Modifier</option><option value="read">Analyser</option></select></label><select name="machine" class="sl-machine" aria-label="Où travailler" title="Où l’équipe travaille : sur ce Mac, ou sur un serveur du projet, dans une copie isolée du dépôt distant" hidden></select><select name="model" aria-label="Modèle" title="Modèle de l’agent principal. Auto : le plus économe qui suffit au message">${models(tuneFor('').model)}</select><select name="effort" aria-label="Niveau d’effort" title="Plus l’effort est élevé, plus l’agent réfléchit, et plus il consomme">${EFFORTS.map(([v, l]) => `<option value="${v}">${esc(l)}</option>`).join('')}</select><button type="button" class="sl-auto" data-sl="routes" data-sl-auto hidden></button><span class="sl-hint" data-sl-hint></span><span class="sl-keys" aria-hidden="true"><span><kbd>↵</kbd> <span>envoyer</span></span><span><kbd>@</kbd> <span>agent</span></span><span><kbd>[[</kbd> <span>note</span></span><span><kbd>/</kbd> <span>commande</span></span></span>${voice.micHTML('Message vocal : touche pour parler, retouche pour envoyer')}${attach.buttonHTML()}<button type="button" class="btn sl-force" data-sl="force" data-sl-force hidden title="Le portier remet ton message à l’agent pendant son tour, sans le couper (⇧⌘↵)">${icon('bolt')}<span>Forcer</span></button><button type="submit" class="btn btn-primary sl-send" data-sl-send><svg class="ic" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 19V5M6 11l6-6 6 6"/></svg><span>Envoyer</span></button></div></form><p class="sl-codex" data-sl-codex hidden>${icon('terminal')}<span>Conversation Codex : reprends-la dans le Terminal ou dans l’app Codex.</span></p></section>
+        <div class="sl-comp-row"><label class="sl-mode" data-sl-mode hidden><select name="mode" aria-label="Mode"><option value="edit">Modifier</option><option value="read">Analyser</option></select></label><select name="machine" class="sl-machine" aria-label="Où travailler" title="Où l’équipe travaille : sur ce Mac, ou sur un serveur du projet, dans une copie isolée du dépôt distant" hidden></select><select name="model" aria-label="Modèle" title="Modèle de l’agent principal. Auto : le plus économe qui suffit au message">${models(tuneFor('').model)}</select><select name="effort" aria-label="Niveau d’effort" title="Plus l’effort est élevé, plus l’agent réfléchit, et plus il consomme">${EFFORTS.map(([v, l]) => `<option value="${v}">${esc(l)}</option>`).join('')}</select><button type="button" class="sl-auto" data-sl="routes" data-sl-auto hidden></button><span class="sl-hint" data-sl-hint></span><span class="sl-keys" aria-hidden="true"><span><kbd>↵</kbd> <span>envoyer</span></span><span><kbd>@</kbd> <span>agent</span></span><span><kbd>[[</kbd> <span>note</span></span><span><kbd>/</kbd> <span>commande</span></span></span>${voice.micHTML('Message vocal : touche pour parler, retouche pour envoyer')}${attach.buttonHTML()}<button type="button" class="sl-code" data-sl="code" title="Insérer un bloc de code (⌥⌘C)" aria-label="Insérer un bloc de code">${icon('code')}</button><button type="button" class="btn sl-force" data-sl="force" data-sl-force hidden title="Le portier remet ton message à l’agent pendant son tour, sans le couper (⇧⌘↵)">${icon('bolt')}<span>Forcer</span></button><button type="submit" class="btn btn-primary sl-send" data-sl-send><svg class="ic" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 19V5M6 11l6-6 6 6"/></svg><span>Envoyer</span></button></div></form><p class="sl-codex" data-sl-codex hidden>${icon('terminal')}<span>Conversation Codex : reprends-la dans le Terminal ou dans l’app Codex.</span></p></section>
     <aside class="sl-now" data-sl-now aria-label="En ce moment"><div class="sl-colgrip" data-sl-colgrip role="separator" aria-orientation="vertical" aria-label="Largeur de la colonne" title="Glisser pour régler la largeur · double-clic : par défaut" tabindex="0"></div><nav class="sl-ctabs" data-sl-ctabs></nav><div class="sl-ccol" data-sl-ccol><div class="sl-office" data-sl-office hidden></div><div class="sl-cteam" data-sl-team></div></div><div class="sl-design" data-sl-design hidden></div><div class="sl-mon" data-sl-mon hidden></div></aside><div class="sl-prof" data-sl-prof role="dialog" aria-label="Fiche de l’agent" hidden></div>
     <section class="sl-grid" data-sl-grid><header class="sl-top">${o.bar ?? ''}<div class="sl-head"><b>Agents</b></div><div class="sl-modes" data-sl-modes></div></header><div class="sl-gridbox" data-sl-gridbox></div></section>`;
   box.classList.add('sl-box', 'sl-solo');
@@ -1928,6 +1958,8 @@ export function mount(box: HTMLElement, proj: Project, o: { openTech: (session: 
     box.addEventListener('toggle', e => { const el = e.target; if (el instanceof HTMLDetailsElement && el.matches('[data-sl-use]')) useOpen = el.open; }, true);
   }
   pub.onChange(() => { if (root?.isConnected) paint(); }, () => p ? loadTrees(p.id) : Promise.resolve());
+  // Un long collage (12 lignes et plus) arrive dans un bloc de code : il reste lisible, pour moi comme pour l'agent.
+  box.addEventListener('paste', e => { const ta = e.target; if (ta instanceof HTMLTextAreaElement && ta.closest('.sl-comp')) codeblock.paste(e, ta); }, true);
   attach.bind(box); // coller, déposer ou choisir des images : par fil (`data-at-key`, posé par paint)
   const ta = need<HTMLTextAreaElement>('.sl-comp textarea', box);
   compose.bind(need('.sl-comp', box), ta, composeSource, () => { grow(ta); drafts.set(shown, ta.value); ready(); showAuto(); });
