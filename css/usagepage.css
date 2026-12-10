@@ -71,6 +71,36 @@
 .up-hint { margin: 4px 0 0; color: var(--text-2); font-size: var(--t-2); }
 .up-loading { display: flex; align-items: center; gap: 10px; color: var(--text-3); font-size: var(--t-2); }
 
+/* Fenêtre de l'abonnement */
+.up-wins { margin: 0 0 12px; flex-wrap: wrap; max-width: 100%; }
+.up-wchart { display: flex; flex-direction: column; gap: 10px; }
+.up-legend { list-style: none; margin: 0; padding: 0; display: flex; flex-wrap: wrap; gap: 6px 18px; font-size: var(--t-1); color: var(--text-2); }
+.up-legend li { display: inline-flex; align-items: center; gap: 6px; }
+.up-legend b { color: var(--text); font-weight: 600; font-variant-numeric: tabular-nums; }
+.up-gauge { display: grid; grid-template-columns: minmax(0, 1fr); gap: 4px; padding-top: 6px; border-top: 1px dashed var(--border); }
+.up-gl { display: flex; justify-content: space-between; color: var(--text-3); font-size: var(--t-1); }
+.up-gl b { color: var(--text); font-variant-numeric: tabular-nums; }
+.up-gauge svg { width: 100%; height: 48px; overflow: visible; }
+.up-gauge svg line { stroke: var(--border); stroke-width: 1; vector-effect: non-scaling-stroke; }
+.up-gauge svg line.up-now { stroke: var(--text-3); stroke-dasharray: 2 3; }
+.up-gauge svg path { fill: none; stroke: var(--c-red); stroke-width: 2; vector-effect: non-scaling-stroke; stroke-linejoin: round; }
+.up-gnote { color: var(--text-3); font-size: 11px; }
+.up-wnote { margin: 10px 0 0; line-height: 1.5; max-width: 80ch; }
+
+/* Tableau par origine et modèle */
+.up-tbl { margin-top: 12px; overflow-x: auto; border: 1px solid var(--border); border-radius: calc(var(--r) * 1.5); background: var(--surface); }
+.up-tbl table { width: 100%; border-collapse: collapse; font-size: var(--t-1); }
+.up-tbl th, .up-tbl td { padding: 7px 10px; text-align: left; white-space: nowrap; border-bottom: 1px solid var(--border); }
+.up-tbl thead th { color: var(--text-3); font-weight: 500; }
+.up-tbl tbody th { font-weight: 500; color: var(--text); }
+.up-tbl tbody th .up-dot { display: inline-block; margin-right: 7px; vertical-align: 1px; }
+.up-tbl tfoot th, .up-tbl tfoot td { border-bottom: 0; font-weight: 600; color: var(--text); }
+.up-tbl tr:hover td, .up-tbl tr:hover th { background: var(--hover); }
+.up-num { text-align: right !important; font-variant-numeric: tabular-nums; }
+.up-model { font-family: var(--mono); font-size: 11px; color: var(--text-2); }
+.up-pc { min-width: 110px; }
+.up-pc .up-share { display: inline-block; vertical-align: middle; width: 48px; margin-right: 8px; }
+
 /* États vides */
 .up-empty { margin: 48px auto 8px; }
 .up-empty .btn { margin-top: 4px; }

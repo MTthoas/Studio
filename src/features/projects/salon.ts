@@ -677,6 +677,7 @@ function itemsOf(d: Detail, crew: Crew, board: BoardMsg[]): { items: Item[]; ask
     flush();
     if (a.kind === 'prompt') { const u = porter.unwrap(a.text); add(at, 'me', msgHTML(crew.me, at, plain(u.text) + attach.galleryHTML(a.images), u.forced ? { tag: `${icon('bolt')}forcé` } : {}), 'me'); return; }
     if (a.kind === 'compact') { add(at, 'compact', noteHTML('Contexte plein : conversation résumée', at)); return; }
+    if (a.kind === 'loop') { add(at, 'loop', noteHTML(esc(a.text), at)); return; } // garde-fou de boucle (Agents.swift, AgentLoop)
     if (a.kind === 'tool:Agent' || a.kind === 'tool:Task') {
       // Passation : « Moka a confié … à Filou » ; la consigne complète se déplie. Le n-ième envoi d'un rôle est le n-ième agent de ce rôle.
       if (!a.body && !a.to) return;
@@ -857,7 +858,7 @@ function shotsOf(d: Detail | undefined, crew: Crew | null): design.Shot[] {
   if (!d || !crew) return [];
   const out: design.Shot[] = [], had = new Set<string>();
   const take = (text: string, at: number, who: string): void => { for (const path of captures(text).shots) if (!had.has(path)) { had.add(path); out.push({ path, at, who }); } };
-  for (const a of d.actions) if (a.kind !== 'prompt' && a.kind !== 'compact' && !a.kind.startsWith('tool:')) take(a.text, ms(a.at), crew.main.name);
+  for (const a of d.actions) if (a.kind !== 'prompt' && a.kind !== 'compact' && a.kind !== 'loop' && !a.kind.startsWith('tool:')) take(a.text, ms(a.at), crew.main.name);
   for (const x of d.subagents ?? []) if (x.report) take(x.report, ms(x.updated), crew.subs.get(x.id)?.name ?? x.title);
   return out.sort((a, b) => b.at - a.at);
 }

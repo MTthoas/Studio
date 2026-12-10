@@ -17,7 +17,7 @@ export interface UsageApi { tbLeft(): string; crumb(cur: string): string; setVie
 
 type Measure = 'tokens' | 'calls';
 type Period = 7 | 30 | 90;
-const K_DAYS = 'studio.usage.days', K_MEASURE = 'studio.usage.measure';
+const K_DAYS = 'studio.usage.days', K_MEASURE = 'studio.usage.measure', K_WIN = 'studio.usage.window';
 
 function readPeriod(): Period { try { const v = Number(localStorage.getItem(K_DAYS)); return v === 7 ? 7 : v === 90 ? 90 : 30; } catch { return 30; } }
 function readMeasure(): Measure { try { return localStorage.getItem(K_MEASURE) === 'calls' ? 'calls' : 'tokens'; } catch { return 'tokens'; } }
@@ -25,7 +25,7 @@ const save = (k: string, v: string): void => { try { localStorage.setItem(k, v);
 
 let app: UsageApi | null = null, root: HTMLElement | null = null, bar: HTMLElement | null = null;
 let period: Period = 30, measure: Measure = 'tokens', pending = false, subscribed = false;
-let riseTimer = 0;
+let riseTimer = 0, win = '', localState: 'idle' | 'loading' | 'done' = 'idle';
 
 // ---------- Fournisseurs ----------
 /** Une couleur par fournisseur, toujours la même d'une page à l'autre. */
@@ -172,6 +172,135 @@ function limits(d: Data): string {
   return `<section class="up-sec" data-mo="in" data-mo-key="up-limits" aria-labelledby="up-limits-h"><header class="up-h"><h2 id="up-limits-h">Limites et budget</h2></header>${lead}<div class="up-limits">${parts.join('')}</div></section>`;
 }
 
+// ---------- Origines (abonnement Claude) ----------
+// Studio : l'assistant, compté par usage.ts (ses appels ne vont pas dans les journaux de Claude Code).
+// Les autres : les journaux de Claude Code sur ce Mac, triés par `entrypoint` (ClaudeUsage.swift).
+type Src = 'studio' | ai.CcSrc;
+const SRC: Record<Src, { label: string; color: string }> = {
+  studio: { label: 'Studio · assistant', color: 'violet' },
+  agents: { label: 'Agents · claude -p', color: 'blue' },
+  terminal: { label: 'Claude Code · terminal', color: 'orange' },
+  other: { label: 'Autres outils (IDE…)', color: 'teal' },
+};
+const SRCS = Object.keys(SRC) as Src[];
+interface Row { src: Src | string; model: string; c: Counts }
+const countsOf = (r: ai.CcCounts): Counts => ({ input: r.input, output: r.output, cacheRead: r.cacheRead, cacheWrite: r.cacheWrite, calls: r.calls });
+const evCounts = (e: usage.Ev): Counts => ({ input: e.i, output: e.o, cacheRead: e.r, cacheWrite: e.w, calls: e.n });
+/** Regroupe par origine et modèle. */
+function group(rows: Row[]): Row[] {
+  const m = new Map<string, Row>();
+  for (const r of rows) { const k = `${r.src}|${r.model}`, cur = m.get(k) ?? { src: r.src, model: r.model, c: zero() }; addTo(cur.c, r.c); m.set(k, cur); }
+  return [...m.values()].sort((a, b) => value(b.c) - value(a.c) || usage.billable(b.c) - usage.billable(a.c));
+}
+const srcLabel = (s: string): string => (SRC as Record<string, { label: string } | undefined>)[s]?.label ?? nameOf(s);
+const srcColor = (s: string): string => (SRC as Record<string, { color: string } | undefined>)[s]?.color ?? hueOf(s);
+
+/** Tableau détaillé : une ligne par origine et modèle, tous les compteurs, part du total dans la mesure choisie. */
+function detail(rows: Row[], caption: string): string {
+  if (!rows.length) return '';
+  const tot = rows.reduce((n, r) => n + value(r.c), 0), sum = usage.sumCounts(rows.map(r => ['', r.c]));
+  const n = (v: number) => `<td class="up-num">${esc(usage.fmt(v))}</td>`;
+  const tr = (r: Row) => {
+    const share = tot ? value(r.c) / tot * 100 : 0;
+    return `<tr style="--c:var(--c-${srcColor(String(r.src))})"><th scope="row"><span class="up-dot" aria-hidden="true"></span><span>${esc(srcLabel(String(r.src)))}</span></th>
+      <td class="up-model" data-no-i18n>${esc(r.model)}</td>${n(r.c.input)}${n(r.c.cacheRead)}${n(r.c.cacheWrite)}${n(r.c.output)}<td class="up-num">${esc(int(r.c.calls))}</td>
+      <td class="up-num up-pc"><span class="up-share" aria-hidden="true"><i style="width:${share.toFixed(1)}%"></i></span>${esc(pct(Math.round(share * 10) / 10))}</td></tr>`;
+  };
+  return `<div class="up-tbl"><table><caption class="sr-only">${esc(caption)}</caption>
+    <thead><tr><th scope="col">Origine</th><th scope="col">Modèle</th><th scope="col" class="up-num">Jetons d’entrée</th><th scope="col" class="up-num">Cache lu</th><th scope="col" class="up-num">Cache créé</th><th scope="col" class="up-num">Sortie</th><th scope="col" class="up-num">Réponses</th><th scope="col" class="up-num">Part</th></tr></thead>
+    <tbody>${rows.map(tr).join('')}</tbody>
+    <tfoot><tr><th scope="row">Total</th><td></td>${n(sum.input)}${n(sum.cacheRead)}${n(sum.cacheWrite)}${n(sum.output)}<td class="up-num">${esc(int(sum.calls))}</td><td></td></tr></tfoot></table></div>`;
+}
+
+// ---------- Fenêtre de l'abonnement ----------
+const H = 36e5, WIN_LEN: Record<string, number> = { five_hour: 5 * H, seven_day: 168 * H, seven_day_opus: 168 * H, seven_day_sonnet: 168 * H, seven_day_fable: 168 * H };
+const WIN_LABEL: Record<string, string> = { five_hour: 'Session · 5 h', seven_day: 'Semaine', seven_day_opus: 'Semaine · Opus', seven_day_sonnet: 'Semaine · Sonnet', seven_day_fable: 'Semaine · Fable' };
+/** Fenêtres réservées à une famille de modèles : seuls ses modèles y comptent. */
+const FAMILY: Record<string, string> = { seven_day_opus: 'opus', seven_day_sonnet: 'sonnet', seven_day_fable: 'fable' };
+interface Win { key: string; label: string; start: number; end: number; slot: number; family?: string; pct?: number; official: boolean }
+function windows(): Win[] {
+  const now = Date.now(), meters = quota.sources().find(x => x.id === 'claudecode')?.meters ?? [];
+  const out: Win[] = meters.filter(m => m.pct !== null && WIN_LEN[m.key]).map(m => {
+    const len = WIN_LEN[m.key] ?? 5 * H, end = m.resetsAt && m.resetsAt > now ? m.resetsAt : now;
+    // Début calé sur 10 minutes, comme les tranches lues par l'app Mac.
+    return { key: m.key, label: WIN_LABEL[m.key] ?? m.label, start: Math.floor((end - len) / 6e5) * 6e5, end, slot: len > 5 * H ? 4 * H : H / 6, family: FAMILY[m.key], pct: m.pct ?? undefined, official: true };
+  });
+  // Limites non lues : fenêtres glissantes, qui finissent maintenant.
+  if (!out.some(w => w.key === 'five_hour')) out.unshift({ key: 'five_hour', label: '5 dernières heures', start: now - 5 * H, end: now, slot: H / 6, official: false });
+  if (!out.some(w => w.key === 'seven_day')) out.push({ key: 'seven_day', label: '7 derniers jours', start: now - 168 * H, end: now, slot: 4 * H, official: false });
+  return out;
+}
+
+/** Réponses de la fenêtre, par origine et modèle, avec leur heure (ms). */
+function windowRows(w: Win): (Row & { t: number })[] {
+  const fam = (m: string) => !w.family || m.toLowerCase().includes(w.family);
+  const studio = usage.events(w.start).filter(e => e.k.startsWith('claudecode:') && e.t < w.end).map(e => ({ src: 'studio' as Src, model: e.k.slice(11), c: evCounts(e), t: e.t }));
+  // Une tranche de 10 minutes compte si elle commence dans la fenêtre (au plus 10 minutes d'écart au bord).
+  const local = (ai.cc.local?.slots ?? []).map(r => ({ src: r.src ?? 'other', model: r.model, c: countsOf(r), t: (r.t ?? 0) * 1000 })).filter(r => r.t >= w.start && r.t < w.end);
+  return [...studio, ...local].filter(r => fam(r.model));
+}
+
+/** Part officielle de la fenêtre (relevés des limites), en escalier, sous les barres. */
+function gauge(w: Win, n: number): string {
+  if (!w.official) return '';
+  const pts = quota.samples(w.key).filter(x => x.t >= w.start && x.t <= w.end);
+  const now = Math.min(n, (Date.now() - w.start) / w.slot), y = (p: number) => (100 - Math.max(0, Math.min(100, p))).toFixed(1);
+  let d = '';
+  pts.forEach((x, i) => { const px = ((x.t - w.start) / w.slot).toFixed(2); d += i ? ` H${px} V${y(x.pct)}` : `M${px} ${y(x.pct)}`; });
+  if (pts.length && w.pct !== undefined) d += ` H${now.toFixed(2)} V${y(w.pct)}`;
+  const last = w.pct ?? pts[pts.length - 1]?.pct;
+  return `<div class="up-gauge" role="img" aria-label="${esc(`Part utilisée selon Anthropic : ${last ?? 0} %`)}">
+    <span class="up-gl">Part utilisée, tous appareils<b>${last === undefined ? '—' : esc(`${Math.round(last)} %`)}</b></span>
+    <svg viewBox="0 0 ${n} 100" preserveAspectRatio="none" aria-hidden="true"><line x1="0" x2="${n}" y1="0" y2="0"/><line x1="0" x2="${n}" y1="50" y2="50"/>${d ? `<path d="${d}"/>` : ''}<line class="up-now" x1="${now.toFixed(2)}" x2="${now.toFixed(2)}" y1="0" y2="100"/></svg>
+    ${pts.length < 2 ? '<span class="up-gnote">La courbe se remplit à chaque lecture des limites (à l’ouverture de cette page, des réglages…).</span>' : ''}</div>`;
+}
+
+function windowSec(): string {
+  const ws = windows(), w = ws.find(x => x.key === win) ?? ws[0];
+  if (!w) return '';
+  const n = Math.max(1, Math.ceil((w.end - w.start) / w.slot)), rows = windowRows(w);
+  const series: Series[] = SRCS.map(src => {
+    const v = new Array<number>(n).fill(0);
+    for (const r of rows) if (r.src === src) { const i = Math.floor((r.t - w.start) / w.slot); if (i >= 0 && i < n) v[i] = (v[i] ?? 0) + value(r.c); }
+    return { src, v };
+  }).filter(x => x.v.some(Boolean)).map(({ src, v }) => ({
+    label: SRC[src].label, color: SRC[src].color,
+    points: v.map((val, i) => { const a = new Date(w.start + i * w.slot), b = new Date(w.start + (i + 1) * w.slot);
+      const hm = (d: Date) => d.toLocaleTimeString(loc(), { hour: '2-digit', minute: '2-digit' });
+      return { key: String(i), label: w.slot < H ? `${hm(a)}–${hm(b)}` : `${a.toLocaleDateString(loc(), { weekday: 'short', day: 'numeric' })} ${hm(a)}–${hm(b)}`, value: val }; }),
+  }));
+  // Repères : chaque heure pleine (fenêtre de 5 h), chaque minuit (semaine).
+  const marks: { at: number; label: string }[] = [];
+  for (let i = 0; i < n; i++) {
+    const a = new Date(w.start + i * w.slot), prev = new Date(w.start + (i - 1) * w.slot);
+    if (w.slot < H ? a.getHours() !== prev.getHours() && i > 0 : a.getDate() !== prev.getDate() && i > 0) marks.push({ at: i - .5, label: w.slot < H ? `${a.getHours()} h` : a.toLocaleDateString(loc(), { weekday: 'short', day: 'numeric' }) });
+  }
+  const tot = usage.sumCounts(rows.map(r => ['', r.c])), unitWord = measure === 'tokens' ? 'jeton' : 'appel';
+  const summaryText = `${w.label} : ${measure === 'tokens' ? usage.fmt(usage.billable(tot)) : int(tot.calls)} ${unitWord}s comptés sur ce Mac`;
+  const chips = ws.length > 1 ? `<div class="ag-seg up-seg up-wins" role="radiogroup" aria-label="Fenêtre">${ws.map(x => `<label><input type="radio" name="up-win" value="${esc(x.key)}"${x.key === w.key ? ' checked' : ''}><span>${esc(x.label)}</span></label>`).join('')}</div>` : '';
+  const span = `<span class="up-sub">${esc(new Date(w.start).toLocaleString(loc(), { weekday: 'short', hour: '2-digit', minute: '2-digit' }))} → ${esc(new Date(w.end).toLocaleString(loc(), { weekday: 'short', hour: '2-digit', minute: '2-digit' }))}${w.official ? '' : ' · fenêtre glissante'}</span>`;
+  const legend = `<ul class="up-legend">${SRCS.map(sv => { const c = usage.sumCounts(rows.filter(r => r.src === sv).map(r => ['', r.c])); return c.calls || usage.billable(c) ? `<li style="--c:var(--c-${SRC[sv].color})"><span class="up-dot" aria-hidden="true"></span>${esc(SRC[sv].label)}<b>${esc(measure === 'tokens' ? usage.fmt(usage.billable(c)) : int(c.calls))}</b></li>` : ''; }).join('')}</ul>`;
+  const wait = localState === 'loading' && !ai.cc.local ? '<p class="up-loading" role="status"><span class="spin"></span><span>Lecture des journaux de Claude Code…</span></p>' : '';
+  const off = !ai.cc.onMac() ? '<p class="up-hint">Les journaux de Claude Code ne se lisent que dans l’app Studio pour Mac : seul l’assistant de Studio est compté ici.</p>' : '';
+  const plot = series.length ? `<div class="up-plot">${stacked(series, { unit: unitWord, summary: summaryText, marks })}</div>` : `<div class="up-nochart"><p>Rien de consommé sur ce Mac dans cette fenêtre.</p></div>`;
+  return `<section class="up-sec" data-mo="in" data-mo-key="up-win" aria-labelledby="up-win-h">
+    <header class="up-h"><h2 id="up-win-h">Fenêtre de l’abonnement Claude</h2>${span}</header>${chips}
+    <div class="up-chart up-wchart">${legend}${wait}${plot}${gauge(w, n)}</div>
+    <p class="up-sub up-wnote">Barres : ce que Claude Code a consommé sur ce Mac, par origine${w.family ? `, modèles ${esc(w.family)} seulement` : ''}. Courbe : la part officielle de la fenêtre, qui compte aussi claude.ai, l’appli mobile et les autres machines du compte ; si elle monte sans barre en dessous, la consommation vient d’ailleurs.</p>${off}
+    ${detail(group(rows), `Détail de la fenêtre ${w.label}`)}</section>`;
+}
+
+/** Période choisie (7, 30, 90 jours) : Studio (tous fournisseurs) et Claude Code sur ce Mac, par modèle. */
+function modelsSec(d: Data): string {
+  const first = d.days[0]?.day ?? '', studio: Row[] = d.mode === 'month' ? [] : d.rows.map(([k, c]) => ({ src: provOf(k) === 'claudecode' ? 'studio' : provOf(k), model: k.slice(provOf(k).length + 1), c }));
+  const local: Row[] = (ai.cc.local?.days ?? []).filter(r => (r.day ?? '') >= first).map(r => ({ src: r.src ?? 'other', model: r.model, c: countsOf(r) }));
+  const rows = group([...studio, ...local]);
+  if (!rows.length) return '';
+  return `<section class="up-sec" data-mo="in" data-mo-key="up-models" aria-labelledby="up-models-h">
+    <header class="up-h"><h2 id="up-models-h">Par origine et par modèle</h2><span class="up-sub">${period} derniers jours · Studio et Claude Code sur ce Mac</span></header>
+    ${detail(rows, `Consommation par origine et par modèle, ${period} derniers jours`)}</section>`;
+}
+
 function empty(d: Data): string {
   if (d.mode === 'empty-period') {
     const wider = period < 90 ? `<button type="button" class="btn" data-up="days" data-v="90">${icon('history')}<span>Voir 90 jours</span></button>` : '';
@@ -186,11 +315,11 @@ function empty(d: Data): string {
 
 function body(): string {
   const d = data();
-  const foot = '<p class="up-foot">Compté par Studio à chaque réponse de l’IA qu’il appelle lui-même (assistant, automatisations). Les agents lancés dans les projets n’y figurent pas. Aucun montant en argent : les fournisseurs ne l’exposent pas à Studio.</p>';
-  if (d.mode === 'none' || d.mode === 'empty-period') return `<div class="up-in">${empty(d)}${limits(d)}${d.mode === 'none' ? '' : foot}</div>`;
+  const foot = '<p class="up-foot">Compté par Studio à chaque réponse de l’IA qu’il appelle lui-même (assistant, automatisations). Les agents et Claude Code au terminal n’y figurent pas : ils sont lus dans les journaux de ce Mac (fenêtre et tableau par origine). Aucun montant en argent : les fournisseurs ne l’exposent pas à Studio.</p>';
+  if (d.mode === 'none' || d.mode === 'empty-period') return `<div class="up-in">${empty(d)}${windowSec()}${modelsSec(d)}${limits(d)}${d.mode === 'none' ? '' : foot}</div>`;
   const provs = byProvider(d.rows).sort((a, b) => value(b.c) - value(a.c) || usage.billable(b.c) - usage.billable(a.c));
   const total = usage.sumCounts(d.rows);
-  return `<div class="up-in"><div class="up-top">${summary(d, provs, total)}${chart(d, provs, total)}</div>${totals(d, total)}${limits(d)}${foot}</div>`;
+  return `<div class="up-in"><div class="up-top">${summary(d, provs, total)}${chart(d, provs, total)}</div>${windowSec()}${modelsSec(d)}${totals(d, total)}${limits(d)}${foot}</div>`;
 }
 
 function paint(): void {
@@ -217,6 +346,7 @@ function setPeriod(v: number): void {
 
 export function mount(main: HTMLElement, api: UsageApi): void {
   app = api; period = readPeriod(); measure = readMeasure();
+  try { win = localStorage.getItem(K_WIN) ?? ''; } catch { win = ''; }
   main.innerHTML = `<header class="toolbar">${api.tbLeft()}${api.crumb('Utilisation')}<div class="tb-side tb-right up-tb">${tools()}</div></header><div class="up-page up-rise"></div>`;
   root = main.querySelector<HTMLElement>('.up-page'); bar = main.querySelector<HTMLElement>('.toolbar');
   if (!root || !bar) return;
@@ -233,11 +363,19 @@ export function mount(main: HTMLElement, api: UsageApi): void {
     else if (act === 'limits') void quota.limits('enable');
     else if (act === 'days') setPeriod(Number(b?.dataset.v));
   });
+  root.addEventListener('change', e => {
+    const t = e.target;
+    if (t instanceof HTMLInputElement && t.name === 'up-win') { win = t.value; save(K_WIN, win); root?.classList.remove('up-rise'); paint(); }
+  });
   bindTips(root);
   if (!subscribed) { subscribed = true; usage.onChange(paint); quota.onChange(paint); }
   pending = true;
   paint();
   void quota.refresh().finally(() => { pending = false; paint(); });
+  if (ai.cc.onMac() && localState !== 'loading') {
+    localState = 'loading';
+    void ai.cc.usage().catch(() => null).finally(() => { localState = 'done'; paint(); });
+  }
   clearTimeout(riseTimer);
   riseTimer = window.setTimeout(() => root?.classList.remove('up-rise'), 1200);
 }

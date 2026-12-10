@@ -50,6 +50,31 @@ export function refresh(force = false): Promise<void> {
   return running;
 }
 
+// ---------- Relevés des limites ----------
+// Chaque lecture des limites de l'abonnement est gardée 8 jours : la page Utilisation trace la part officielle de chaque
+// fenêtre dans le temps. C'est la seule mesure qui compte aussi claude.ai, l'appli et les autres machines du compte.
+/** Un relevé : `t` en ms, `pct` part utilisée (0-100), `resetsAt` en secondes. */
+export interface Sample { t: number; pct: number; resetsAt?: number }
+const SAMPLES_KEY = 'studio.usage.limitSamples';
+function readSamples(): Record<string, Sample[]> {
+  try { const v = JSON.parse(localStorage.getItem(SAMPLES_KEY) || '{}') as Record<string, Sample[]>; return v && typeof v === 'object' && !Array.isArray(v) ? v : {}; } catch { return {}; }
+}
+function keepSamples(wins: { key: string; pct: number; resetsAt?: number }[]): void {
+  if (!wins.length) return;
+  const all = readSamples(), now = Date.now(), old = now - 8 * 864e5;
+  for (const w of wins) {
+    if (!Number.isFinite(w.pct)) continue;
+    const list = (Array.isArray(all[w.key]) ? all[w.key] ?? [] : []).filter(x => x && x.t >= old), last = list[list.length - 1];
+    // Même valeur relue moins d'une minute après : rien de nouveau.
+    if (last && last.pct === w.pct && now - last.t < 60000) continue;
+    list.push({ t: now, pct: w.pct, resetsAt: w.resetsAt });
+    all[w.key] = list.slice(-800);
+  }
+  try { localStorage.setItem(SAMPLES_KEY, JSON.stringify(all)); } catch { /* stockage plein */ }
+}
+/** Relevés d'une fenêtre (`five_hour`, `seven_day`…), les plus anciens d'abord. */
+export const samples = (key: string): Sample[] => { const v = readSamples()[key]; return Array.isArray(v) ? v : []; };
+
 /** Fenêtre de 5 h de l'abonnement : `known` faux tant qu'elle n'est pas lue (limites non activées, pas sur Mac…). */
 export function fiveHour(): { known: boolean; pct: number; resetsAt: number | null; exhausted: boolean } {
   const m = cache.get('claudecode')?.meters.find(x => x.key === 'five_hour');
@@ -86,12 +111,13 @@ const claudecode: Reader = {
     if (onMac && !ai.cc.usable() && !ai.cc.last) await ai.cc.status();
     if (onMac && !ai.cc.usable()) return null;
     const meters: Meter[] = [];
-    let lim = ai.cc.limits;
+    let lim = ai.cc.limits, fresh = false;
     try {
-      if (onMac) lim = await ai.cc.limitsCall(force && lim?.enabled ? 'refresh' : '');
-      else { const r = await native.call('claude', 'limits', { op: '' }, 30000); if (r.ok) lim = r as unknown as ai.CcLimits; }
+      if (onMac) { const was = lim; lim = await ai.cc.limitsCall(force && lim?.enabled ? 'refresh' : ''); fresh = !!lim && lim !== was; } // échec : l'ancien objet revient
+      else { const r = await native.call('claude', 'limits', { op: '' }, 30000); if (r.ok) { lim = r as unknown as ai.CcLimits; fresh = true; } }
     } catch { /* garde l'ancien */ }
     const wins = lim?.enabled ? lim.windows ?? [] : [];
+    if (fresh) keepSamples(wins); // un ancien relevé gardé n'est pas une nouvelle mesure
     for (const w of wins) meters.push({ key: w.key, label: LABELS[w.key] ?? w.key, pct: clamp(w.pct), resetsAt: w.resetsAt ? w.resetsAt * 1000 : undefined });
     let note: string | undefined;
     if (!lim?.enabled) note = 'limits-off';
